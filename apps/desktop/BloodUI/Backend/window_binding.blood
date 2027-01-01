@@ -43,10 +43,11 @@ priv fn org_enter(mut b: Backend, org: str) needs { Workers } fails { Issue } {
     assert b.active == 0 && b.organization == org
 }
 
-// Previews still pass org_check. A window without a workspace can also
-// cancel the search it kept until installing an empty organization.
+// Search and preview still check each destination against the current grants.
 priv fn org_free_op(op: StoreOp) -> bool {
     match op {
+        .ListPins | .MovePin | .RemovePin | .ToggleFavorite |
+        .StartSearch | .PollSearch | .PreviewResult | .PollPreview | .ValidatePreview | .CancelPreview |
         .FollowTab | .RetainOpen | .Panel | .PollPanel | .Presence | .Logout | .EditingDocuments | .CancelSearch |
         .SetDisplayName | .RefreshPicture | .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview |
         .CancelTransfer | .CreationChoices | .Archive | .PollArchive => true

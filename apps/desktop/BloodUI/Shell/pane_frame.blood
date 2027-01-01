@@ -12,7 +12,7 @@ priv fn cut_for(s: Shell, id: u64) -> Option<PaneSplit> {
 // If a resize leaves no room for every child, temporarily show the focused
 // pane. Keep the complete split tree and the ratios for the next resize.
 priv fn pane_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
-    if s.zoom { return [PaneRect { id: s.active, rect: body }] }
+    if s.zoom { return [PaneRect { id: find_display_pane(s), rect: body }] }
     split_geometry(s, body)
 }
 
@@ -22,7 +22,7 @@ priv fn split_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
 }
 
 priv fn split_frames(s: Shell, body: Box, limits: Map<u64, PaneLimits>) -> Vec<PaneRect> {
-    let single = PaneRect { id: s.active, rect: body }
+    let single = PaneRect { id: find_display_pane(s), rect: body }
     let root = limits.lookup(s.root) ?? PaneLimits {}
     if body.w < root.width || body.h < root.height { return [single] }
     let items: Vec<PaneRect> = [PaneRect { id: s.root, rect: body }]
@@ -85,6 +85,7 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
 
 priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let tab_height = if strip.y == 0.0 { 0.0f32 } else { strip.h.to_f32() }
+    let search = s.field == .Search && find_display_pane(s) == p.id && s.find.target.is_some()
     let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
     let header = cells[1]
     let rect = cells[2]
@@ -94,11 +95,12 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         header.x += TAB_ACTION_SPACE
         header.w -= TAB_ACTION_SPACE
     }
-    if s.field == .Search && s.active == p.id {
-        if s.find.peek is .Some(peek) {
-            draw_find_tab(mut f, s, p, strip, header, rect, peek)
-            return
-        }
+    if search && s.find.target is .Some(target) {
+        let display = find_tab_display(p, target.document)
+        pane_tabs(mut f, s, display, strip)
+        if has_find_context(s) { draw_find_context(mut f, s.find.rows[s.cursor], header) }
+        f.panes.push(Viewport { id: p.id, tab: display.tab, document: target.document, rect, search: true })
+        return
     }
     pane_tabs(mut f, s, p, strip)
     if p.document == 0 {

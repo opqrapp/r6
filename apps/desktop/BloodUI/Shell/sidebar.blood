@@ -151,7 +151,6 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
 }
 
 priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
-    let search = mode == 3 && document_search(s.find, rect)
     fill_shell(mut f, rect, BROWSE_SIDE, 0.0)
     let y = side_header(mut f, s, rect, mode)
     let r = area(rect.x, y, rect.w, rect.y + rect.h - y)
@@ -159,7 +158,7 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
     if mode == 1 { f.tree_body = .Some(r) }
     match mode {
         1 | 2 => explorer_list(mut f, s, r, mode)
-        3 => find_list(mut f, s, r, search)
+        3 => find_list(mut f, s, r)
         4 => draw_directory(mut f, s, r)
         5 => panel_list(mut f, s, r, s.inbox, mode)
         6 => settings_list(mut f, s, r)

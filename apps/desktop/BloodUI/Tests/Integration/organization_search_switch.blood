@@ -98,10 +98,94 @@ priv fn exercise_organization_search_switch()
                                vacant: space_handle(mut b, empty.id), doc }
     assert k.home == start && doc != 0
     check_search_switch(mut b, k)?
+    check_search_destinations(mut b, k)?
+    // An empty organization has no local origin. It can still search and open another space.
+    assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && b.active == 0
+    let scoped = std.json.encode(SearchOptions { term: "문서", flags: 1 })
+    assert (try call_desktop(mut b, .StartSearch, 1, .None, scoped)).is_err()
+    let ticket = switch_search(mut b, 0)?
+    let index = search_index_for(b, ticket)?
+    let page = results_page(b.finding.windows[index].results, ticket, true, false)
+    assert b.active == 0 && page.rows.len() == 8
+    assert (try call_desktop(mut b, .PreviewResult, doc, .None)).is_err()
+    assert call_desktop(mut b, .ValidatePreview, 0, .Value(ticket))?.is_empty()
+    let first = for row in page.rows {
+        if row.excerpt.heading == "홈 문서" { break arg_value(row.a) }
+    } else { fail worker_error() }
+    assert call_desktop(mut b, .PreviewResult, first, .Value(ticket))?.is_empty()
+    let preview = ""
+    let deadline = FindText.clock() + 4_000_000_000
+    while preview.is_empty() && FindText.clock() < deadline {
+        preview = call_desktop(mut b, .PollPreview, first + 1, .Value(ticket))?
+    }
+    let .Ok(viewed) = try std.json.decode<SearchDocument>(preview) else { fail worker_error() }
+    assert viewed.marks.len() == 2 && viewed.marks[1].selected && b.active == 0 && b.selected == 0
+    assert call_desktop(mut b, .CancelPreview, 0, .Value(ticket))?.is_empty()
+    let opened = open_named_result(mut b, page, "홈 문서", "개인 공간")?
+    assert opened.switched && b.active == k.home && opened.jump == k.doc && search_index_for(b, ticket)? == index
 }
 
 test "an organization choice keeps the window's search until the window installs it" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
         if (try exercise_organization_search_switch()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
+}
+
+priv fn open_named_result(mut b: Backend, page: SearchPage, title: str, path: str)
+    -> PanelState needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let document = b.selected
+    let deadline = FindText.clock() + 4_000_000_000
+    for row in page.rows {
+        if row.excerpt.heading != title || row.detail != path { continue }
+        let query = PanelRequest { window: 1, panel: .Search, command: .FindResult, target: arg_value(row.b),
+                                   text: std.text.show(arg_value(row.a)), ranges: [] }
+        let data = call_desktop(mut b, .Panel, document, .None, std.json.encode(query))?
+        // Dispatch blurs the field after submitting the open. The first fetch must
+        // survive so PollPanel can collect that same worker without restarting it.
+        let i = search_index_for(b, query.target)?
+        let .Some(job) = b.finding.windows[i].preview.clone() else { fail worker_error() }
+        assert job.opening && b.search_document == document && b.opening_search is .Some(owner) && owner.window == query.window
+        let _ = call_desktop(mut b, .CancelSearch, query.window, .Cancel(.ClosePanel))?
+        assert b.finding.windows[i].closed && b.finding.windows[i].preview is .Some(pending) && pending.generation == job.generation
+        while FindText.clock() < deadline {
+            let .Ok(state) = try std.json.decode<PanelState>(data) else { fail worker_error() }
+            if !state.pending { return move state }
+            data = call_desktop(mut b, .PollPanel, document, .Panel(.Search))?
+        }
+    }
+    fail find_changed()
+}
+
+priv fn check_search_destinations(mut b: Backend, k: SearchSwitchKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    defer reset_attachments(mut b)
+    assert b.active == k.plan
+    let before = b.selected
+    for key in [k.plan, k.home] {
+        let store = open_cached_space(mut b, key)?
+        let asset = import_bytes(store, "text/plain", std.bytes.of_str("공간 $key"))?
+        let _ = create_entry(store, "file", "문서.txt", .None, [], .Some(asset))?
+    }
+    let ticket = switch_search(mut b, before)?
+    let index = search_index_for(b, ticket)?
+    let page = results_page(b.finding.windows[index].results, ticket, true, false)
+    let inspected = false
+    for row in page.rows {
+        if row.excerpt.heading != "문서.txt" || row.detail != "팀 계획" { continue }
+        let data = search_select(mut b, .PreviewResult, ticket, arg_value(row.a))?
+        let .Ok(preview) = try std.json.decode<SearchDocument>(data) else { fail invalid_entry() }
+        assert preview.body.contains("문서.txt") && preview.marks.len() == 1 && preview.marks[0].length == 2
+        assert b.active == k.plan && b.selected == before
+        inspected = true
+    }
+    assert inspected
+    let file = open_named_result(mut b, page, "문서.txt", "개인 공간")?
+    assert !file.switched && file.jump == 0 && b.active == k.plan && b.selected == before
+    assert file_read(file.searchFilePath, 4096)? == std.bytes.of_str("공간 ${k.home}")
+    let home = open_named_result(mut b, page, "홈 문서", "개인 공간")?
+    assert home.switched && b.active == k.home && home.jump == k.doc
+    let again = search_index_for(b, ticket)?
+    assert results_page(b.finding.windows[again].results, ticket, true, false).identities == page.identities
+    let team = open_named_result(mut b, page, "계획 문서", "팀 계획")?
+    assert team.switched && b.active == k.plan && space_for(b, team.jump) == k.plan
 }

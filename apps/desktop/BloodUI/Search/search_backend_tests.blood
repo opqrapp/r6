@@ -30,7 +30,7 @@ test "search backend preserves the seven example documents, ten occurrences and 
     provide { RankEntropy, FindText } {
         let items = example_documents(uuid())
         let docs = search_demo_docs(items)
-        let query = SearchOptions { term: example_seed().query, allHits: true }
+        let query = SearchOptions { term: example_seed().query }
         let results = search_test_results(docs, query)
         assert results.hits.len() == 10 && results.documents.len() == 7
         let page = results_page(results, 31, false, false)
@@ -44,12 +44,11 @@ test "search backend preserves the seven example documents, ten occurrences and 
         assert page.rows[7].excerpt.ordinal == "1/2" && page.rows[8].excerpt.ordinal == "2/2"
         assert page.identities[7] != page.identities[8] && page.rows[8].excerpt.matches == [15, 2]
         for option in [(1u64, 0u64, 2u64), (4, 0, 8), (0, 1, 8), (0, 2, 1), (0, 3, 1)] {
-            let scoped = SearchOptions { term: "검색", allHits: true, flags: option.0, kind: option.1 }
+            let scoped = SearchOptions { term: "검색", flags: option.0, kind: option.1 }
             assert search_test_results(docs, scoped).hits.len() == option.2
         }
-        assert search_test_results(docs, SearchOptions { term: "검색" }).hits.len() == 7
-        assert search_test_results(docs, SearchOptions { term: "API", allHits: true }).hits.len() == 2
-        assert search_test_results(docs, SearchOptions { term: "API", flags: 2, allHits: true }).hits.len() == 1
+        assert search_test_results(docs, SearchOptions { term: "API" }).hits.len() == 2
+        assert search_test_results(docs, SearchOptions { term: "API", flags: 2 }).hits.len() == 1
         for term in ["디자인 회의", "제품팀", "개발 노트"] {
             assert search_test_results(docs, SearchOptions { term: term.clone() }).hits.is_empty()
         }
@@ -65,7 +64,7 @@ test "search backend locates the selected occurrence and refuses a changed previ
     provide { RankEntropy, FindText } {
         let items = example_documents(uuid())
         let docs = search_demo_docs(items)
-        let options = SearchOptions { term: "검색", allHits: true }
+        let options = SearchOptions { term: "검색" }
         let session = FindSession { window: 1, ticket: 3, revision: 0, origin: 2, options: options.clone(),
                                     results: search_test_results(docs, options) }
         let home = test_document(items[0].rows)

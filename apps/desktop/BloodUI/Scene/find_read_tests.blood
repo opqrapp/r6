@@ -1,0 +1,67 @@
+namespace outline
+
+priv fn loaded_search_fixture() -> Editor needs { Store, StoreScript, GlyphMeasure } {
+    let app = search_input_fixture()
+    repeated_search_rows(mut app)
+    app.shell.find.rows.push(PanelRow {
+        title: "다른 문서", op: .FindResult, a: .Value(2), b: .Value(42),
+        excerpt: FindExcerpt { slot: 3, heading: "다른 공간" }
+    })
+    app.shell.find.identities.push("third")
+    expect_store(.PreviewResult, 0, .Value(42), "")
+    reply_store(repeated_search_document(app, false))
+    assert read_search_choice(mut app)
+    expect_store(.ValidatePreview, 0, .Value(42), "")
+    assert step_find(mut app, .NextChoice)
+    assert app.shell.find.selection == 1 && app.shell.find.requested_slot == 1
+    app
+}
+
+test "a failed workspace load restores the last highlighted occurrence after validating the visible document" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for delayed in [true, false] {
+            let app = loaded_search_fixture()
+            expect_store(.PreviewResult, 2, .Value(42), "")
+            if !delayed { reply_store("읽기 실패", true) }
+            if delayed {
+                assert step_find(mut app, .NextChoice)
+                assert app.shell.find.fetching == .Some(2) && app.shell.cursor == 2
+                assert app.shell.find.target is .Some(p) && p.document == 2 && p.selected[0].start == 8
+                app.shell.find.commit = true
+                expect_store(.ValidatePreview, 0, .Value(42), "")
+                expect_store(.PollPreview, 2, .Value(42), "")
+                reply_store("읽기 실패", true)
+            }
+            expect_store(.ValidatePreview, 0, .Value(42), "1")
+            if delayed { assert poll_search_read(mut app) }
+            else { assert step_find(mut app, .NextChoice) }
+            assert app.shell.find.notice == "읽기 실패" && !app.shell.find.commit
+            assert app.shell.find.fetching.is_none() && app.shell.find.requested_slot == 1
+            assert app.shell.find.selection == 1 && app.shell.cursor == 1
+            assert app.shell.find.target is .Some(restored) && restored.selected[0].start == 8
+            expect_store(.ValidatePreview, 0, .Value(42), "")
+            assert step_find(mut app, .PreviousChoice)
+            assert app.shell.find.target is .Some(first) && first.selected[0].start == 0
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "revoking the displayed document during a remote read clears both the body and the queued open" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = loaded_search_fixture()
+        expect_store(.PreviewResult, 2, .Value(42), "")
+        assert step_find(mut app, .NextChoice)
+        app.shell.find.commit = true
+        expect_store(.ValidatePreview, 0, .Value(42), "")
+        reply_store("권한 변경", true)
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        assert poll_search_read(mut app)
+        assert app.shell.find.rows.is_empty() && app.shell.find.identities.is_empty()
+        assert app.shell.find.ticket == 0 && app.shell.find.target.is_none() && app.shell.find.fetching.is_none()
+        assert !app.shell.find.commit && app.shell.find.notice == "권한 변경"
+        assert StoreScript.finish() == 0
+    }
+}

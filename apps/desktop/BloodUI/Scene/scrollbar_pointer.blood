@@ -41,10 +41,10 @@ priv fn track_side_scrollbars(mut app: Editor, frame: ShellFrame, old_x: f64, ol
 }
 
 // Only invalidate presentation here. The actual pick still checks blockers
-// and drag ownership, including the preview above an inactive sheet.
+// and drag ownership on all visible sheets.
 priv fn page_hover_changed(app: Editor, old_x: f64, old_y: f64, x: f64, y: f64) -> bool {
     if !scrollbars_shown(app) || !thumbs_allowed(app) { return false }
-    for t in page_thumbs(app, preview_rect(app)) {
+    for t in page_thumbs(app) {
         if !scrollbar_shown(app, page_scrollbar(t)) { continue }
         let zone = scrollbar_strip(t.bounds, t.rect)
         if within(zone, old_x, old_y) != within(zone, x, y) { return true }

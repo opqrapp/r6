@@ -16,7 +16,7 @@ priv struct PageThumb {
     height: f64 = 0.0
 }
 
-priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb || g.op == .ShortcutThumb }
+priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .ShortcutThumb }
 
 // Drawing, hovering and dragging share this geometry.
 priv fn thumb_rect(bounds: Box, height: f64, scroll: f64) -> Option<Box> {
@@ -47,9 +47,8 @@ priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, heig
     out.push(PageThumb { rect, height: height + top, ..page })
 }
 
-// The pages draw_page gives a scrollbar: the body, inactive splits and the
-// find preview in the active pane. A filtered page shows only a message.
-priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
+// Filtered pages show only a message.
+priv fn page_thumbs(app: Editor) -> Vec<PageThumb> {
     let out = Vec.new<PageThumb>()
     if !thumbs_allowed(app) { return out }
     let i = app.active
@@ -60,31 +59,24 @@ priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
     for j in 0..app.others.len() {
         let sheet: view Sheet = app.others[j]
         let filtered = if sheet.local is .Some(input) { input.base.filtered_empty }
-                       else { app.docs[sheet.index].input.base.filtered_empty }
+                       else if sheet.index is .Some(i) { app.docs[i].input.base.filtered_empty }
+                       else if app.shell.find.target is .Some(target) && target.detached is .Some(doc) { doc.input.base.filtered_empty }
+                       else { true }
         if filtered { continue }
         let page = PageThumb {
-            op: .SheetThumb, slot: j, tab: sheet.tab, document: app.docs[sheet.index].id, bounds: sheet.bounds
+            op: .SheetThumb, slot: j, tab: sheet.tab, document: sheet.document, bounds: sheet.bounds
         }
-        let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
+        let height = scroll_height(sheet.layout, sheet.bounds.h, sheet_end(app, sheet))
         add_thumb(mut out, page, sheet.layout, height, sheet.scroll, sheet_scroll_top(app.shell, sheet))
     }
-    if peek is .Some(rect) && app.shell.find.peek is .Some(p) && !p.buffer.input.base.filtered_empty {
-        add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.layout.height, p.scroll)
-    }
     out
-}
-
-priv fn preview_rect(app: Editor) -> Option<Box> {
-    if app.shell.find.peek.is_none() { return .None }
-    shell_frame(app.shell, app.width, app.height).peek
 }
 
 // The whole track answers hover; only the thumb's span takes a press.
 @derive(Copy, Eq)
 priv enum StripSpan { Thumb, Track }
 
-// The variable-width bar has a fixed hit zone, clipped to its own viewport. page_thumbs
-// appends the find preview last so the frontmost visible thumb wins.
+// Clip the hit zone to its own viewport.
 priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
     let zones = Vec.with_capacity<Box>(pages.len())
     for t in pages {
@@ -96,23 +88,20 @@ priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64, span: StripSpan) 
 }
 
 // Disabled scopes have no click message but still cover the scrollbar.
-// Only the preview's unlabeled open action sits behind its own thumb.
-priv fn thumb_blocked(frame: ShellFrame, t: PageThumb, x: f64, y: f64) -> bool {
+priv fn thumb_blocked(frame: ShellFrame, x: f64, y: f64) -> bool {
     let pick = shell_pick(frame, x, y)
-    if pick.part.is_some() { return true }
-    let .Some(hit) = pick.hit else { return false }
-    t.op != .PreviewThumb || hit.op != .Submit
+    pick.part.is_some() || pick.hit.is_some()
 }
 
 // The page whose strip holds a point, unless another control is drawn over it.
 priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
-    let t = pick_page_thumb(page_thumbs(app, preview_rect(app)), x, y, span)?
+    let t = pick_page_thumb(page_thumbs(app), x, y, span)?
     if over_presented_popover(app.shell, x, y) { return .None }
-    if editor_controls(app) is .Some(tools) && thumb_blocked(tools, t, x, y) { return .None }
+    if editor_controls(app) is .Some(tools) && thumb_blocked(tools, x, y) { return .None }
     if t.op == .BodyThumb && image_tools(app) is .Some(image) &&
        view_pick_index([image.toolbar], x, y).is_some() { return .None }
     let frame = shell_frame(app.shell, app.width, app.height)
-    if thumb_blocked(frame, t, x, y) { return .None }
+    if thumb_blocked(frame, x, y) { return .None }
     .Some(t)
 }
 
@@ -146,7 +135,7 @@ priv fn grab_thumb(mut app: Editor, e: Event) -> bool {
 }
 
 priv fn grabbed_thumb(app: Editor, g: Hit) -> Option<PageThumb> {
-    for t in page_thumbs(app, preview_rect(app)) {
+    for t in page_thumbs(app) {
         if t.op == g.op && t.tab == arg_value(g.a) && t.document == arg_value(g.b) { return .Some(t) }
     }
     .None
@@ -160,21 +149,16 @@ priv fn move_thumb(mut app: Editor, t: PageThumb, y: f64, grip: f64) -> f64 need
         set_scroll(mut app, offset)
         return scroll_height(app.layout, app.bounds.h, end)
     }
-    if t.op == .SheetThumb {
-        let j = t.slot
-        assert j < app.others.len()
-        let inset = sheet_scroll_top(app.shell, app.others[j])
-        let end = page_end(app.docs[app.others[j].index])
-        let height = scroll_height(app.others[j].layout, app.others[j].bounds.h, end)
-        let offset = thumb_offset(t.bounds, height + inset, y, grip) - inset
-        let delta = app.others[j].scroll - offset
-        scroll_inactive(mut app, j, delta)
-        return scroll_height(app.others[j].layout, app.others[j].bounds.h, end) + inset
-    }
-    let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, y, grip) }
-                else { 0.0 }
-    let _ = scroll_preview(mut app.shell.find, t.bounds.h, delta)
-    t.height
+    assert t.op == .SheetThumb
+    let j = t.slot
+    assert j < app.others.len()
+    let inset = sheet_scroll_top(app.shell, app.others[j])
+    let end = sheet_end(app, app.others[j])
+    let height = scroll_height(app.others[j].layout, app.others[j].bounds.h, end)
+    let offset = thumb_offset(t.bounds, height + inset, y, grip) - inset
+    let delta = app.others[j].scroll - offset
+    scroll_inactive(mut app, j, delta)
+    scroll_height(app.others[j].layout, app.others[j].bounds.h, end) + inset
 }
 
 priv fn drag_thumb(mut app: Editor, g: Hit, e: Event) -> bool needs { GlyphMeasure } {

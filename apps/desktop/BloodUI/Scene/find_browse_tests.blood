@@ -1,0 +1,142 @@
+namespace outline
+
+priv fn repeated_search_document(app: Editor, second: bool) -> str {
+    std.json.encode(SearchDocument {
+        document: 2, revision: 7, title: "주간 회의", detail: "개인 › 주간 회의", body: encode(app.docs[1].input.saved.tree),
+        line: 1, start: if second { 8 } else { 0 }, length: 2, tokens: [],
+        marks: [FindMark { row: 0, start: 0, length: 2, selected: !second },
+                FindMark { row: 0, start: 8, length: 2, selected: second, index: 1 }]
+    })
+}
+
+priv fn repeated_search_rows(mut app: Editor) {
+    for i in 0..2 {
+        app.shell.find.rows[i].title = "예산 검토 후 예산 확정"
+        app.shell.find.rows[i].detail = "개인"
+        app.shell.find.rows[i].excerpt = FindExcerpt {
+            slot: 1, heading: "주간 회의", matches: [i * 8, 2], kind: 1
+        }
+    }
+}
+
+test "global search previews the first hit and moves the highlight without reloading the same document" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        repeated_search_rows(mut app)
+        let original = current_tab(app.shell)
+        let page = SearchPage { rows: app.shell.find.rows.clone(), identities: ["one", "two"], more: false, invalid: false, notice: "" }
+        app.shell.find.rows.clear()
+        app.shell.find.identities.clear()
+        app.shell.find.pending = true
+        app.shell.find.activate_result = true
+        expect_store(.PollSearch, app.window, .Value(42), "")
+        reply_store(std.json.encode(page))
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        reply_store(repeated_search_document(app, false))
+        assert poll_find(mut app)
+        reflow(mut app)
+        assert app.shell.find.target is .Some(first) && first.selected[0].start == 0 && first.matches[0].start == 8
+        assert app.others.len() == 1 && app.others[0].search && app.others[0].index == .Some(1)
+        assert app.others[0].tab == original && app.docs.len() == 2
+        let assert .Some(panel) = tool_rect(shell_frame(app.shell, app.width, app.height), 3)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let excerpts = 0u64
+        for d in frame.draws {
+            if d.rect.x >= panel.x + panel.w { continue }
+            assert d.text != "개인 › 주간 회의"
+            if d.text == "예산 검토 후 예산 확정" { excerpts += 1 }
+        }
+        assert excerpts == 2
+        assert app.shell.find.rows[0].excerpt.marks[0] < app.shell.find.rows[1].excerpt.marks[0]
+        expect_store(.ValidatePreview, 0, .Value(42), "")
+        assert step_find(mut app, .NextChoice)
+        reflow(mut app)
+        assert app.shell.find.target is .Some(second) && second.matches[0].start == 0 && second.selected[0].start == 8
+        assert app.shell.find.target is .Some(current) && current.detached.is_none()
+        assert app.shell.field == .Search && current_tab(app.shell) == original
+        assert app.docs[1].input.saved.selection.span == caret_at(3) && StoreScript.finish() == 0
+    }
+}
+
+test "a pending search preview follows the last selected occurrence and never duplicates a permanent tab" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        repeated_search_rows(mut app)
+        for row in mut app.shell.find.rows { row.excerpt.knownDocument = 2 }
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert read_search_choice(mut app) && app.shell.find.fetching == .Some(0)
+        assert step_find(mut app, .NextChoice) && app.shell.find.fetching == .Some(1)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for part in frame.parts { assert part.role != TAB_ITEM || part.op != .Submit }
+        expect_store(.ValidatePreview, 0, .Value(42), "")
+        expect_store(.PollPreview, 1, .Value(42), "")
+        reply_store(repeated_search_document(app, true))
+        assert poll_search_read(mut app)
+        assert app.shell.find.target is .Some(p) && p.selected[0].start == 8
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        cancel_search_read(mut app.shell.find)
+        assert app.shell.find.target.is_none() && app.shell.find.requested_slot == 0
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "search next and previous cross a page boundary without losing the query" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.shell.find.rows.push(PanelRow { title: "결과 더 보기", op: .MoreResults, a: .MoreResults })
+        app.shell.cursor = 1
+        app.shell.find.next = ["cursor"]
+        let options = app.shell.find.options.clone()
+        options.after = ["cursor"]
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(options))
+        reply_store("43")
+        assert step_find(mut app, .NextChoice) && app.shell.find.options.pages.len() == 1
+        assert app.shell.find.ticket == 43 && app.shell.find.options.after == ["cursor"]
+        app.shell.find.pending = false
+        app.shell.find.rows = [PanelRow { title: "예산", op: .FindResult, b: .Value(43) }]
+        options.after.clear()
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(options))
+        reply_store("44")
+        assert step_find(mut app, .PreviousChoice) && app.shell.find.previous_page
+        assert app.shell.find.options.after.is_empty() && app.shell.find.options.pages.is_empty()
+        assert app.shell.query == "예산" && StoreScript.finish() == 0
+    }
+}
+
+test "a search hit drops stale offsets without hiding the editor when the open document changes" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for reload in [false, true] {
+            let app = loaded_search_fixture()
+            reflow(mut app)
+            assert app.others[0].search && app.others[0].index == .Some(1)
+            if reload { invalidate_buffer_state(mut app, 2) }
+            else { app.docs[1].input.version += 1 }
+            reflow(mut app)
+            assert app.shell.find.target.is_none() && app.shell.find.lost && app.shell.find.stale
+            assert app.others.len() == 1 && !app.others[0].search && app.others[0].document == 2
+            assert app.shell.field == .Search && app.docs[1].input.saved.selection.span == caret_at(3)
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a current document title keeps the open section and the ordinary editor pointer" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.docs[1].section = true
+        app.shell.find.options.flags = 1
+        app.shell.find.rows = [PanelRow { title: "예산", op: .OpenDocument, a: .Value(2) }]
+        assert read_search_choice(mut app)
+        reflow(mut app)
+        assert active_find_result(app.shell) && app.shell.find.target.is_none()
+        assert app.others.len() == 1 && !app.others[0].search && app.others[0].index == .Some(1)
+        assert app.docs[1].section && app.docs[1].input.saved.selection.span == caret_at(3)
+        blur_field(mut app.shell)
+        assert !app.shell.find.current_title && StoreScript.finish() == 0
+    }
+}

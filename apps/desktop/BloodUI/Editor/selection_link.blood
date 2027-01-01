@@ -47,7 +47,8 @@ priv fn refresh_link_field(mut app: Editor) -> Option<Box> {
     if app.shell.field != .EditLink || link.tab != current_tab(app.shell) { return .None }
     for sheet in app.others {
         if sheet.pane != app.shell.active || sheet.tab != link.tab { continue }
-        let doc: view Buffer = app.docs[sheet.index]
+        let .Some(index) = sheet.index else { continue }
+        let doc: view Buffer = app.docs[index]
         if doc.id != app.shell.target || doc.input.saved.selection.span != link.span ||
            sheet.layout.lines.is_empty() { return .None }
         let bounds = sheet.bounds

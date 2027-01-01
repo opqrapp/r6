@@ -54,11 +54,11 @@ test "a search result scrolls the strip without creating a drop position after t
     app.shell = shell_fixture()
     for _ in 0..10 { assert open_tab(mut app.shell, 2, 1, true) }
     assert show_field(mut app.shell, .Search, 0)
-    let page = PreviewPage {
+    let page = SearchDocument {
         title: "책", detail: "", document: 3, body: encode(Tree { rows: [Row { id: 1, depth: 0, text: "책" }], next_id: 2 }),
         line: 1, start: 0, length: 3, tokens: [], marks: []
     }
-    assert show_find_page(mut app, std.json.encode(page))
+    assert accept_search_document(mut app, std.json.encode(page))
     let frame = shell_frame(app.shell, 1120.0, 744.0)
     let found = false
     for part in frame.parts {

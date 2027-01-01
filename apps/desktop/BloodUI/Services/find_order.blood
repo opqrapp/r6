@@ -11,6 +11,8 @@ priv struct SearchPart {
     offset: u64 = 0
     kind: u64 = FIND_BODY
     text: str
+    skip: u64 = 0
+    consumed: bool = false
 }
 
 priv struct SearchOccurrence {

@@ -1,0 +1,35 @@
+namespace outline
+
+test "a failed search destination leaves the previous grant and image assets bound to the displayed document" {
+    provide { Workers, SQLite, Disk, RankEntropy, DocumentImages, Defaults, FindText } {
+        let b = Backend { phase: "ready", active: 1 }
+        b.spaces.push(Workspace { id: "home", name: "공간", key: 1, root: "", db: 0 })
+        let results = FindResults {
+            documents: [
+                FindDocument { workspace: "home", id: "first", title: "첫 문서", path: "공간" },
+                FindDocument { workspace: "missing", id: "second", title: "다음 문서", path: "다른 공간" }
+            ],
+            hits: [
+                FindHit { document: 0, part: 0, occurrence: 0, ranges: [] },
+                FindHit { document: 0, part: 0, occurrence: 1, ranges: [] },
+                FindHit { document: 1, part: 0, occurrence: 0, ranges: [] }
+            ]
+        }
+        let session = FindSession {
+            window: 1, ticket: 42, revision: b.access_revision, origin: 1, options: SearchOptions {},
+            home: "home", results, viewing: .Some(0), asset_space: 1
+        }
+        session.assets.insert(7, "그림")
+        b.finding.windows.push(move session)
+        assert (try search_select(mut b, .PreviewResult, 42, 2)).is_err()
+        assert b.finding.windows[0].viewing == .Some(0) && b.finding.windows[0].asset_space == 1
+        assert b.finding.windows[0].assets.lookup(7) == .Some("그림")
+        assert (try search_service(mut b, .ValidatePreview, 0, 42, "1")).is_ok()
+        assert (try search_service(mut b, .ValidatePreview, 0, 42, "2")).is_err()
+        b.spaces[0].grant = "different"
+        assert (try search_service(mut b, .ValidatePreview, 0, 42, "1")).is_err()
+        assert (try search_select(mut b, .CancelPreview, 42, 0)).is_ok()
+        assert b.finding.windows[0].viewing.is_none() && b.finding.windows[0].assets.is_empty()
+        assert (try search_service(mut b, .ValidatePreview, 0, 42, "1")).is_err()
+    }
+}

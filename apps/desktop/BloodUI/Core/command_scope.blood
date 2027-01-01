@@ -5,7 +5,7 @@ priv fn native_command(op: CommandOp) -> bool {
     if trash_action(op) || op == .ArchiveCommit { return false }
     match op {
         .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
-        .OpenPanePublication | .BodyThumb | .SheetThumb | .PreviewThumb | .ShortcutThumb |
+        .OpenPanePublication | .BodyThumb | .SheetThumb | .ShortcutThumb |
         .OrganizationFilter | .OrganizationToggle | .OrganizationMore | .OrganizationResume |
         .OrganizationConfirm | .RenameOrganization | .Wizard | .WizardInvite => false
         _ => true

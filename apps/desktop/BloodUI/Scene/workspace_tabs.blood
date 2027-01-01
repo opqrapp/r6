@@ -36,7 +36,7 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     install_switched_catalog(mut app, catalog.clone())
 }
 
-priv fn install_switched_catalog(mut app: Editor, move next: Catalog) needs { Store } {
+priv fn install_switched_catalog(mut app: Editor, move next: Catalog, keep_search: bool = false) needs { Store } {
     let selected = app.shell.catalog.selected
     let source = app.shell.catalog.activeSpace
     let scroll = begin_space_switch(mut app, mut next)
@@ -58,9 +58,11 @@ priv fn install_switched_catalog(mut app: Editor, move next: Catalog) needs { St
         app.shell.explorer_offset = 0
     }
     app.shell.files = ExplorerSelection {}
-    if app.shell.find.ticket != 0 { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
-    reset_find_space(mut app.shell)
-    app.shell.results.clear()
+    if !keep_search {
+        if app.shell.find.ticket != 0 { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
+        reset_find_space(mut app.shell)
+        app.shell.results.clear()
+    }
     app.shell.rows.clear()
     app.shell.inbox.clear()
     forget_organization_edit(mut app.shell)
@@ -79,8 +81,8 @@ priv fn install_switched_catalog(mut app: Editor, move next: Catalog) needs { St
     prune_missing(mut app)
     // The first workspace since an empty launch brings the device-wide rules and font.
     if !app.settings_read && !app.shell.file && !no_workspace(app.shell.catalog) { read_device_settings(mut app) }
-    // Pinned branches and favorites are the bound workspace's own, not the ones left.
-    if !app.shell.file && !no_workspace(app.shell.catalog) { let _ = branch_pins(mut app, .ListPins, 0) }
+    // Revalidate account pins against the newly opened copy and its grants.
+    if !app.shell.file && can_list_pins(app.shell.catalog) { let _ = branch_pins(mut app, .ListPins, 0) }
     // Unread conversations are counted per workspace. Invitations are the account's.
     app.shell.unread_count = 0
     let (ok, data) = request(.Poll, 0, .None, "")
@@ -148,12 +150,12 @@ priv fn show_empty_workspace(mut s: Shell, skip_reveal: bool) -> bool {
     true
 }
 
-priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool needs { Store } {
+priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool, keep_search: bool = false) -> bool needs { Store } {
     let .Some(catalog) = switch_catalog(mut app, .Catalog, 0) else { return false }
     if foreign_catalog(app, catalog) { return keep_organization(mut app) }
     blur_field(mut app.shell)
     let id = catalog.selected
-    install_switched_catalog(mut app, move catalog)
+    install_switched_catalog(mut app, move catalog, keep_search)
     if jump != 0 { return true }
     if id == 0 { return show_empty_workspace(mut app.shell, skip_reveal) }
     if !load_buffer(mut app, id, false) { return false }

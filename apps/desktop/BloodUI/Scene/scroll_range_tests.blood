@@ -164,7 +164,7 @@ test "an inactive split wheels to its raised last line, keeps it on reflow and s
         let bounds = app.others[0].bounds
         let .Some(bar) = drawn_thumb(app, bounds) else { assert false; return }
         assert std.f64.abs(bar.y + bar.h - bounds.y - bounds.h) < 0.01
-        let index = app.others[0].index
+        let assert .Some(index) = app.others[0].index
         app.docs[index].section = true
         app.docs[index].at_last = false
         scroll_inactive(mut app, 0, -1000000.0)

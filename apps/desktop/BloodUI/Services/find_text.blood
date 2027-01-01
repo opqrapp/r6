@@ -7,5 +7,5 @@ priv shareable extern service FindText {
     fn map(text: [u8], lower: bool, mut spans: [u64]) -> bool = "dp_find_map"
     fn category(c: u32) -> u64 = "dp_find_category"
     fn valid(pattern: [u8], exact: bool) -> bool = "dp_find_valid"
-    fn matches(pattern: [u8], exact: bool, deadline: u64, text: [u8], mut out: [u64]) -> u64 = "dp_find_matches"
+    fn matches(pattern: [u8], exact: bool, deadline: u64, text: [u8], skip: u64, mut out: [u64]) -> u64 = "dp_find_matches"
 }

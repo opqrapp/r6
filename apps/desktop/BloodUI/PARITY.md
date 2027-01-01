@@ -44,7 +44,7 @@
 | 문서와 탐색기 | ⌘N과 ⌥⌘N으로 문서·폴더 이름을 입력한다. ⌃⌘S로 사이드바를 전환한다. 보기 메뉴에서 현재 문서를 탐색기에 표시한다. 파일 메뉴에서 새 개요 파일 만들기, 열기, 가져오기, 사본 저장과 내보내기를 이용한다. | [탐색기](Shell/explorer.blood) · [명령](Scene/editor_menu.blood) · [별도 파일](Scene/standalone.blood) · [파일 검사](Tests/WorkspaceDriver.m) |
 | 파일 저장과 충돌 복구 | 독립 창에서 ⌘N으로 새 개요를 만든 뒤 ⌘S로 위치를 정한다. ⇧⌘S는 독립 창에서 다른 이름으로 저장하고 워크스페이스에서는 사본을 만든다. 충돌 중인 탭은 편집한 내용을 새 문서에 저장한 뒤 그 사본으로 전환한다. | [개요 저장](Backend/standalone_service.blood) · [충돌 복구](Scene/rescue.blood) · [검사](Tests/Integration/outline_file_tests.blood) |
 | 서식, 코드, 치환과 키 설정 | ⌘L로 웹 링크를 편집한다. 설정에서 글꼴·모양·입력 치환과 단축키를 변경한다. 코드 언어 29개의 문법과 분석기를 Blood로 실행한다. | [서식](Editor/formatting.blood) · [치환](Editor/replacements.blood) · [단축키 검사](Shell/bindings_tests.blood) · [조건식 검사](Services/shortcut_conditions_tests.blood) · [구문 검사](Editor/syntax_tests.blood) |
-| 워크스페이스 검색과 미리보기 | ⌘K로 모든 공간의 문서 제목과 본문을 검색한다. 방향키는 결과 선택만 바꾸고 Return으로 문서를 연다. | [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Search/search_example.blood) · [서비스 검사](Tests/Integration/search_preview_tests.blood) |
+| 모든 공간 검색과 편집기 강조 | ⌘K로 모든 공간의 문서 제목, 본문과 독립 파일 이름을 검색한다. 검색창에 다시 포커스하면 현재 문서를 유지한다. 방향키나 Return으로 일치 위치를 옮기면 기존 영구 탭 또는 임시 탭 하나에서 해당 구절을 강조한다. ⌘Return으로 편집을 시작한다. | [검색 위치 표시](Scene/find_view.blood) · [개발용 검색 예시](Search/search_example.blood) · [서비스 검사](Tests/Integration/search_preview_tests.blood) |
 | 문서에서 찾기와 바꾸기 | ⌘F로 편집 중인 본문을 찾고 ⌥⌘F로 한 건씩 바꾼다. 별도 파일에서도 동작한다. | [입력과 이동](Scene/document_find_commands.blood) · [찾기 상자](Shell/document_find_frame.blood) · [검사](Scene/document_find_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
@@ -85,7 +85,7 @@
 - 새 개요 파일은 첫 저장 전까지 메모리에서 편집한다. 제목이 없는 파일의 비정상 종료 후 복구는 지원하지 않는다. 개발 앱은 외부 개요의 원본을 보호하고 저장 후 전용 사본에서 편집을 이어 간다.
 - 검색 예시는 원본과 같은 일곱 문서를 매번 새로 만든다. 계정, 동기화, 사용자 설정, 일반 파일 열기 및 내보내기는 차단한다. 예시에서 편집한 내용은 워크트리의 전용 `.find-example-*` 폴더에 남는다.
 - 완료 처리와 같은 625ms를 [행별로 계산](Editor/completion_delay.blood)한다. 마지막 가지는 활성 편집 영역만 [190ms 동안 흐리게 한다](Editor/completion_fade.blood). 편집·실행 취소·탭 전환은 이전 효과를 취소한다. 여러 가지의 만료 시각이 겹치면 한 번에 배치를 갱신할 수 있다.
-- 기존 즐겨찾기 목록의 이동 메뉴는 [Blood 목록](Shell/pin_list.blood)에서 우클릭이나 ⌥↓로 연다. 기존 순서는 WorkspaceNavigation에서 읽고 구버전 Blood 문서 즐겨찾기는 한 번만 목록 끝에 추가한다.
+- 기존 즐겨찾기 목록의 이동 메뉴는 [Blood 목록](Shell/pin_list.blood)에서 우클릭이나 ⌥↓로 연다. [즐겨찾기 저장](Backend/pin_collection.blood)은 공간별로 기존 순서와 구버전 Blood 문서 즐겨찾기를 한 번 읽어 계정별 목록에 합친다.
 - [공간 트리](Shell/space_tree.blood)에 문서와 파일이 함께 표시된다. 이름이나 화살표로 컬렉션을 펼치고 문서를 한 번 눌러 편집한다. [방향키](Scene/explorer_keys.blood)로 이동하고 Return으로 문서를 연다.
 - 기존 드롭 규칙에 따라 활성 공간 안에서는 한 항목을 다른 폴더나 최상위로 옮긴다. 본문으로는 활성 공간의 문서 한 개만 끌어 열 수 있다. 다른 공간으로 보낼 때는 여러 항목을 선택하거나 ⌥로 복사할 수 있다. 클립보드 명령과 드래그는 별개다.
 - [전송 검토](Components/transfer_sheet.blood)에서는 경로, 공유 범위, 항목과 원본에 미치는 영향을 표시한다. 항목을 추가하거나 제외하면 계획을 새로 계산한다. [전송 서비스](Account/transfer_plan.blood)는 검토 중 원래 작업 공간을 유지하고 확정 전에 권한과 변경 내용을 다시 확인한다. [다른 창으로 끌기](Scene/explorer_windows_tests.blood)는 다른 공간의 탐색기만 대상으로 삼는다.

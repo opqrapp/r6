@@ -3,13 +3,27 @@ namespace outline
 // Store an occurrence identity, not a list offset. A rerun may insert
 // unrelated results before it, or remove access to the entire document.
 priv fn remember_find_position(mut s: Shell) {
-    if s.find.history || s.cursor >= s.find.rows.len() { return }
+    if s.find.history || s.find.lost || s.cursor >= s.find.rows.len() { return }
     let .Some(pin) = search_index(s.find.pins, s.find.options) else { return }
     let row: view PanelRow = s.find.rows[s.cursor]
     if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return }
     s.find.pins[pin].occurrence = s.find.identities[arg_value(row.a)].clone()
+    if s.find.pins[pin].after != s.find.options.after {
+        s.find.pins[pin].after = s.find.options.after.clone()
+        s.find.pins[pin].pages = s.find.options.pages.clone()
+    }
     s.find.pins[pin].offset = s.dock_offsets[3]
     s.find.pins[pin].document = s.catalog.selected
+}
+
+priv fn retain_find_position(mut s: Shell) {
+    if s.find.history || s.find.lost || !s.find.options.occurrence.is_empty() { return }
+    let selected = if s.field == .Search { s.cursor } else { s.find.selection }
+    if selected >= s.find.rows.len() { return }
+    let row: view PanelRow = s.find.rows[selected]
+    if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return }
+    s.find.options.occurrence = s.find.identities[arg_value(row.a)].clone()
+    s.find.options.offset = s.dock_offsets[3]
 }
 
 priv fn restore_find_position(mut s: Shell) -> bool {
@@ -22,7 +36,8 @@ priv fn restore_find_position(mut s: Shell) -> bool {
         if s.find.identities[arg_value(row.a)] == key {
             s.find.selection = i
             if s.field == .Idle || s.field == .Search { s.cursor = i }
-            s.dock_offsets[3] = std.num.min(i, s.find.options.offset)
+            s.dock_offsets[3] = if s.find.manual_scroll { s.find.options.offset }
+                                else { std.num.min(find_row_position(s.find, i), s.find.options.offset) }
             return true
         }
     }
@@ -44,7 +59,6 @@ priv fn recover_find(mut s: Shell, op: CommandOp) {
     if op == .ResetSearchOptions {
         s.find.options.flags = s.find.options.flags & 1
         s.find.options.kind = 0
-        s.find.options.allHits = false
     }
     if op == .FindEverywhere { s.find.options.flags = s.find.options.flags & 14 }
     if op == .ClearSearch { s.query = "" }
@@ -53,15 +67,12 @@ priv fn recover_find(mut s: Shell, op: CommandOp) {
 // Pins and recent conditions belong to the window. Search data and
 // document handles expire when we cross a workspace boundary.
 priv fn reset_find_space(mut s: Shell) {
+    if (s.find.options.flags & 1) != 0 {
+        s.find.options.occurrence = ""
+        reset_find_pages(mut s.find)
+    } else { retain_find_position(mut s) }
     let state = std.mem.replace(mut s.find, SearchState {})
-    state.options.occurrence = ""
-    if (state.options.flags & 1) == 0 && !state.lost && !state.pending && state.selection < state.rows.len() {
-        let row: view PanelRow = state.rows[state.selection]
-        if row.op == .FindResult && arg_value(row.a) < state.identities.len() {
-            state.options.occurrence = state.identities[arg_value(row.a)].clone()
-            state.options.offset = s.dock_offsets[3]
-        }
-    }
+    s.find.manual_scroll = state.manual_scroll
     s.find.return_tool = state.return_tool
     s.find.pins = move state.pins
     s.find.recent = move state.recent
@@ -75,6 +86,11 @@ priv fn find_count(state: SearchState) -> u64 {
     n - flag(state.rows[n - 1].op == .MoreResults)
 }
 
+priv fn can_load_previous_find_page(s: Shell) -> bool {
+    let cursor = if s.field == .Search { s.cursor } else { s.find.selection }
+    cursor == 0 && !s.find.options.pages.is_empty() && !s.find.pending && !s.find.lost && find_count(s.find) > 0
+}
+
 priv fn find_neighbor(s: Shell, down: bool) -> Option<u64> {
     let n = find_count(s.find)
     if n == 0 { return .None }
@@ -84,7 +100,9 @@ priv fn find_neighbor(s: Shell, down: bool) -> Option<u64> {
     if down {
         if cursor + 1 < s.find.rows.len() { return .Some(cursor + 1) }
     } else if cursor > 0 { return .Some(cursor - 1) }
-    .None
+    // A provisional prefix is not the end of the result set.
+    if s.find.pending || n < s.find.rows.len() || (!down && !s.find.options.pages.is_empty()) { return .None }
+    .Some(if down { 0 } else { n - 1 })
 }
 
 priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
@@ -96,12 +114,28 @@ priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
     .None
 }
 
-priv fn continue_find_page(mut s: Shell) -> bool {
-    if s.find.pending || s.find.lost || s.cursor >= find_count(s.find) { return false }
-    let row: view PanelRow = s.find.rows[s.cursor]
-    if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return false }
-    s.find.options.occurrence = s.find.identities[arg_value(row.a)].clone()
-    s.find.options.document = s.catalog.selected
-    s.find.options.offset = s.dock_offsets[3]
-    true
+// Escape returns to the previously remembered row only for the same result set.
+@derive(Copy)
+priv struct FindOrigin {
+    ticket: u64
+    row: u64
+    offset: u64
+    manual: bool
+}
+
+priv fn remember_find_origin(mut s: Shell) {
+    s.find.origin = .None
+    if s.find.ticket == 0 || s.find.lost || s.find.selection >= find_count(s.find) { return }
+    s.find.origin = .Some(FindOrigin {
+        ticket: s.find.ticket, row: s.find.selection, offset: s.dock_offsets[3], manual: s.find.manual_scroll
+    })
+}
+
+priv fn cancel_find_navigation(mut s: Shell) {
+    let .Some(origin) = std.mem.replace(mut s.find.origin, .None) else { return }
+    if s.find.ticket != origin.ticket || origin.row >= find_count(s.find) || s.find.lost { return }
+    s.cursor = origin.row
+    s.find.selection = origin.row
+    s.dock_offsets[3] = origin.offset
+    s.find.manual_scroll = origin.manual
 }

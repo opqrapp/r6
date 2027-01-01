@@ -20,7 +20,7 @@ static inline BOOL organizationInput(HGAction field) {
 }
 
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
-    return field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
+    return field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
            field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
 }
 

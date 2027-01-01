@@ -1,0 +1,240 @@
+namespace outline
+
+priv fn search_input_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["예산 검토 후 예산 확정"], 3)
+    app.shell.find.options.term = "예산"
+    assert show_field(mut app.shell, .Search, 0)
+    app.docs[0].input = field_input(app.shell.query)
+    app.shell.find.ticket = 42
+    app.shell.find.identities = ["first", "second"]
+    app.shell.find.rows = [
+        PanelRow { title: "첫 예산", op: .FindResult, b: .Value(42) },
+        PanelRow { title: "다음 예산", op: .FindResult, a: .Value(1), b: .Value(42) }
+    ]
+    reflow(mut app)
+    assert app.active == 0
+    app
+}
+
+test "search Return and Shift Return move the occurrence without yielding the field" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let selection = app.docs[0].input.saved.selection
+        app.shell.find.commit = true
+        expect_store(.PreviewResult, 1, .Value(42), "")
+        assert dispatch(mut app, motion_event(.Newline, .None, .None), "")
+        assert !app.shell.find.commit && app.shell.cursor == 1
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert dispatch(mut app, motion_event(.Newline, .ShiftReturn, .None), "")
+        assert app.shell.cursor == 0 && app.shell.field == .Search
+        assert app.docs[0].input.saved.selection == selection
+        assert app.docs[1].input.saved.selection.span == caret_at(3)
+        let assert .Some(edit) = shortcut_input(mut app, "\r", shortcut_modifier("command"))
+        assert edit.op == .Submit && StoreScript.finish() == 0
+    }
+}
+
+test "a click cancels queued editing and a second click only confirms the active occurrence" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let rect = area(0.0, 0.0, 10.0, 10.0)
+        let other = Hit { rect, op: .FindResult, a: .Value(1), b: .Value(42) }
+        let stale = Hit { rect, op: .FindResult, b: .Value(41) }
+        assert !click_find_result(mut app, stale, 2)
+        app.shell.find.commit = true
+        expect_store(.PreviewResult, 1, .Value(42), "")
+        assert click_find_result(mut app, other, 1)
+        assert !app.shell.find.commit && app.shell.cursor == 1 && app.shell.field == .Search
+        app.shell.find.pending = true
+        app.shell.find.options.occurrence = "second"
+        assert click_find_result(mut app, other, 2) && app.shell.find.commit
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert step_find(mut app, .PreviousChoice)
+        assert !app.shell.find.commit && app.shell.cursor == 0 && app.shell.find.options.occurrence.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "composition owns search arrows, confirmation and result clicks" {
+    provide { Store, GlyphMeasure } {
+        let app = search_input_fixture()
+        let assert .Some(hit) = shell_submit(app.shell)
+        assert mark_input(mut app.docs[0].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        assert !step_find(mut app, .NextChoice)
+        assert !click_find_result(mut app, hit, 2)
+        assert !invoke(mut app, .Submit, .None, .None, "")
+        assert !invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.docs[0].input.mark.is_some() && app.shell.field == .Search && app.shell.cursor == 0
+    }
+}
+
+test "precise search scrolling moves one compact row from the heading to the last match" {
+    provide { GlyphMeasure } {
+        let top = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT
+        let panel = area(0.0, 0.0, 260.0, top + 48.0)
+        for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+            let app = search_input_fixture()
+            app.shell.theme.style = style
+            app.shell.find.rows[0].excerpt.heading = "계획"
+            app.shell.find.rows[1].excerpt.heading = "계획"
+            let before = ShellFrame { style }
+            draw_sidebar(mut before, app.shell, panel, 3)
+            let assert .Some(first) = shell_hit(before, 40.0, top + 24.0)
+            assert first.op == .FindResult && first.a == .None && first.rect.h == 24.0
+            assert first.rect.y == top + 24.0 && before.panel_limits[3] == 1
+            let wheel = Event { op: .Scroll, arg: .PreciseScroll, a: 0, b: top.to_u64(), c: 0, d: 0, x: 40.0, y: -23.0 }
+            assert wheel_find(mut app, wheel, panel) && dock_offset(app.shell, 3) == 0
+            wheel.y = -1.0
+            assert wheel_find(mut app, wheel, panel) && dock_offset(app.shell, 3) == 1
+            let after = ShellFrame { style }
+            draw_sidebar(mut after, app.shell, panel, 3)
+            let assert .Some(last) = shell_hit(after, 40.0, top + 24.0)
+            assert last.op == .FindResult && last.a == .Value(1) && last.rect.y + last.rect.h == panel.h
+        }
+    }
+}
+
+test "wheel scrolling within filtered results leaves the active occurrence unchanged" {
+    provide { GlyphMeasure } {
+        let app = search_input_fixture()
+        app.shell.find.options.flags = 1
+        for i in 2..30 {
+            app.shell.find.rows.push(PanelRow { title: "예산", op: .FindResult, a: value_arg(i), b: .Value(42) })
+        }
+        let wheel = Event { op: .Scroll, a: 0, b: 250, c: 0, d: 0, x: 40.0, y: -10.0 }
+        assert wheel_find(mut app, wheel, area(0.0, 0.0, 260.0, 350.0))
+        assert app.shell.find.manual_scroll && app.shell.cursor == 0 && app.shell.field == .Search
+    }
+}
+
+test "refocusing search selects the query and retains the editor, hit and manual scroll through Escape" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let tab = current_tab(app.shell)
+        app.shell.cursor = 1
+        app.shell.find.manual_scroll = true
+        app.shell.dock_offsets[3] = 1
+        blur_field(mut app.shell)
+        reflow(mut app)
+        let selected = Span { start: 3, len: 2 }
+        assert select_input(mut app.docs[1].input, selected)
+        assert invoke(mut app, .Search, .None, .None, "")
+        assert app.active == 0 && app.docs[0].input.saved.selection.span == (Span { start: 0, len: 2 })
+        assert app.shell.find.ticket == 42 && app.shell.cursor == 1 && app.shell.find.target.is_none()
+        assert app.shell.find.manual_scroll && app.shell.dock_offsets[3] == 1
+        assert current_tab(app.shell) == tab && app.docs[1].input.saved.selection.span == selected
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert step_find(mut app, .PreviousChoice) && app.shell.cursor == 0
+        expect_store(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.active == 1 && current_tab(app.shell) == tab
+        assert app.shell.find.selection == 1
+        assert app.docs[1].input.saved.selection.span == selected && StoreScript.finish() == 0
+    }
+}
+
+test "clicking an inactive search field sends the original mouse down to its caret" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let assert .Some(field) = shell_frame(app.shell, app.width, app.height).field
+        let x = origin_x(app) + caret_box(app.layout, 1).x
+        let y = field.y + field.h * 0.5
+        app.shell.cursor = 1
+        blur_field(mut app.shell)
+        reflow(mut app)
+        let click = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x, y }
+        assert dispatch(mut app, click, "")
+        assert app.shell.field == .Search && app.docs[0].input.saved.selection.span == caret_at(1)
+        assert app.shell.cursor == 1 && app.shell.find.ticket == 42 && app.shell.find.target.is_none()
+        assert app.docs[1].input.saved.selection.span == caret_at(3) && StoreScript.finish() == 0
+    }
+}
+
+test "returning to search before the last page arrives never activates a delayed first result" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let page = SearchPage { rows: app.shell.find.rows.clone(), identities: ["first", "second"],
+                                more: false, invalid: false, notice: "" }
+        app.shell.find.rows.clear()
+        app.shell.find.identities.clear()
+        app.shell.find.pending = true
+        app.shell.find.activate_result = true
+        blur_field(mut app.shell)
+        reflow(mut app)
+        assert invoke(mut app, .Search, .None, .None, "")
+        expect_store(.PollSearch, app.window, .Value(42), "")
+        reply_store(std.json.encode(page))
+        assert poll_find(mut app)
+        assert app.shell.find.rows.len() == 2 && app.shell.find.target.is_none() && app.shell.find.fetching.is_none()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a stale search restores by identity and never falls back to an unrelated result" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for missing in [false, true] {
+            let app = search_input_fixture()
+            app.shell.cursor = 1
+            app.shell.find.manual_scroll = true
+            app.shell.dock_offsets[3] = 1
+            blur_field(mut app.shell)
+            reflow(mut app)
+            mark_find_stale(mut app)
+            let options = app.shell.find.options.clone()
+            options.occurrence = "second"
+            options.offset = 1
+            expect_store(.StartSearch, app.window, .Value(2), std.json.encode(options))
+            reply_store("43")
+            assert invoke(mut app, .Search, .None, .None, "")
+            assert app.shell.find.ticket == 43 && app.shell.find.pending
+            let key = if missing { "replacement" } else { "second" }
+            let page = SearchPage { rows: [
+                PanelRow { title: "예산", op: .FindResult, b: .Value(43) },
+                PanelRow { title: "검토 예산", op: .FindResult, a: .Value(1), b: .Value(43) }
+            ], identities: [key, "first"], more: false, invalid: false, notice: "" }
+            expect_store(.PollSearch, app.window, .Value(43), "")
+            reply_store(std.json.encode(page))
+            assert poll_find(mut app) && app.shell.find.lost == missing
+            assert app.shell.find.target.is_none() && app.shell.find.fetching.is_none()
+            assert app.shell.cursor == 0 && app.shell.find.manual_scroll && app.shell.dock_offsets[3] == 1
+            if missing { assert !submit_field(mut app) }
+            let next = if missing { 0u64 } else { 1u64 }
+            expect_store(.PreviewResult, next, .Value(43), "")
+            assert step_find(mut app, .NextChoice) && app.shell.cursor == next && !app.shell.find.lost
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a new committed syllable supersedes a pending move and activates its first result only once" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.shell.find.pending = true
+        app.shell.find.options.occurrence = "second"
+        assert step_find(mut app, .PreviousChoice) && app.shell.find.queued_move.is_some()
+        expect_store(.CancelSearch, app.window, .Cancel(.KeepCatalog), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "한")
+        assert app.shell.find.queued_move.is_none() && !app.shell.find.activate_result
+        let options = SearchOptions { term: "한" }
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(options))
+        reply_store("44")
+        assert dispatch(mut app, body_event(.Finish, 0, 0, u64.MAX), "")
+        assert app.shell.find.ticket == 44 && app.shell.find.activate_result
+        let page = SearchPage { rows: [PanelRow { title: "한", op: .FindResult, b: .Value(44) }],
+                                identities: ["one"], more: false, invalid: false, notice: "" }
+        expect_store(.PollSearch, app.window, .Value(44), "")
+        reply_store(std.json.encode(page))
+        expect_store(.PreviewResult, 0, .Value(44), "")
+        assert poll_find(mut app) && !app.shell.find.activate_result && app.shell.find.fetching == .Some(0)
+        assert StoreScript.finish() == 0
+    }
+}

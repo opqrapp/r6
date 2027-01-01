@@ -24,7 +24,7 @@ test "a window whose shared workspace was revoked drops the closed document befo
             if unsaved { app.docs[d].saved = app.docs[d].input.version + 1 }
             assert pending(app.docs[d]) == unsaved && split_pane(mut app.shell, .Right)
             reflow(mut app)
-            assert app.active == d && app.others.len() == 1 && app.others[0].index == d && draws_text(app, "기밀")
+            assert app.active == d && app.others.len() == 1 && app.others[0].index == .Some(d) && draws_text(app, "기밀")
             // A second window opens 21 too, then moves to the personal organization and keeps that layout.
             let window = create_window(mut app)
             assert window != 0 && show_window(mut app, window) && shell_command(mut app.shell, .OpenDocument, .Value(21), .None)
@@ -44,6 +44,7 @@ test "a window whose shared workspace was revoked drops the closed document befo
             expect_store(.Catalog, 0, .None, "")
             reply_store(r#"{"workspace":"","selected":0,"entries":[],"spaces":[{"id":14,"organization":9,"group":"","name":"Y","shared":true,"canTransfer":false}],"activeOrganization":9,"organizationChoices":[{"id":8,"title":"P","role":"admin"},{"id":9,"title":"T","role":"guest"}]}"#)
             if !unsaved { expect_store(.RetainOpen, 0, .None, std.json.encode(kept)) }
+            expect_account_pins(if unsaved { 21 } else { 0 })
             assert enter_window(mut app, 0) && StoreScript.finish() == 0
             assert app.window == 0 && no_workspace(app.shell.catalog) && !app.writable && !app.catalog_stale
             assert buffer_index(app, 21) == .Some(d) && scopes_consistent(app)
@@ -120,6 +121,7 @@ test "an organization reply invalidates sibling catalogs even when the revoked w
         expect_store(.CancelSpacePreview, 0, .None, "")
         expect_search_cancel(0)
         expect_store(.RetainOpen, 0, .None, "[21,13]")
+        expect_account_pins(21)
         assert enter_window(mut app, 0) && StoreScript.finish() == 0
         assert !app.catalog_stale && app.shell.catalog.selected == 21 && app.writable
         assert local_tab(app.shell, 31) == 0 && buffer_index(app, 31).is_none()

@@ -85,6 +85,11 @@ priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64, top: f64) needs
     sheet.scroll = std.f64.clamp(offset, -top, limit)
 }
 
+priv fn sheet_end(app: Editor, sheet: Sheet) -> bool {
+    if sheet.index is .Some(i) { return page_end(app.docs[i]) }
+    true
+}
+
 // The find widget extends only the owning sheet's scrollable range.
 priv fn sheet_scroll_top(s: Shell, sheet: Sheet) -> f64 {
     if !document_finding(s) || sheet.tab != s.doc_find.tab ||
@@ -97,8 +102,12 @@ priv fn scroll_inactive(mut app: Editor, j: u64, delta: f64) needs { GlyphMeasur
     let offset = app.others[j].scroll - delta
     let finding = document_finding(app.shell) && app.others[j].tab == app.shell.doc_find.tab
     let top = sheet_scroll_top(app.shell, app.others[j])
-    scroll_sheet(mut app.others[j], app.docs[index], offset, top)
-    if finding { return }
+    if index is .Some(i) {
+        scroll_sheet(mut app.others[j], app.docs[i], offset, top)
+    } else if app.shell.find.target is .Some(target) && target.detached is .Some(doc) {
+        scroll_sheet(mut app.others[j], doc, offset, top)
+    }
+    if finding || app.others[j].search { return }
     if refresh_link_field(mut app) is .Some(input) { app.bounds = input }
     for state in mut app.views {
         if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }

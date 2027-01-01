@@ -78,7 +78,7 @@ priv fn entry_order(entries: Vec<Entry>, folds: Vec<u64>, closed_by_default: boo
 // A find preview changes only the displayed destination. Editing and
 // command routing continue to address the original document until Return.
 priv fn displayed_document(s: Shell) -> u64 {
-    if s.field == .Search && s.find.peek is .Some(page) { return page.document }
+    if s.field == .Search && s.find.target is .Some(page) { return page.document }
     s.catalog.selected
 }
 

@@ -132,13 +132,13 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         if mode == TRASH_TOOL { end = trash_title_actions(mut f, s.trash, end, y) }
         if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
         if mode == 3 {
-            if !s.find.history {
+            title = if (s.find.options.flags & 1) == 0 { "검색" } else { "찾기" }
+            if find_tools_height(s, r.w) == 0.0 {
+                end = find_toolbar(mut f, s, end, y, true)
+            } else if !s.find.history {
                 end -= 2.0 * PANEL_BUTTON_SIZE
                 find_arrows(mut f, s, end, y)
             }
-            let full = end - r.x >= 128.0
-            if (s.find.options.flags & 1) == 0 { title = if full { "모든 공간 검색" } else { "검색" } }
-            else { title = if full { "현재 문서 찾기" } else { "찾기" } }
         }
         if mode == 4 {
             if end - r.x >= 138.0 { title = directory_title(s, title) }

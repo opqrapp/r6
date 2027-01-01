@@ -113,6 +113,10 @@ priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> need
        (app.shell.key_panel.list_focus || app.shell.field == .FilterShortcuts) {
         return shortcut_window_key(app.shell, key, mods)
     }
+    if app.shell.field == .Search && key == "\r" && mods == shortcut_modifier("command") &&
+       !app.shell.recording && app.shell.waiting_key.is_none() {
+        return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: .Submit })
+    }
     if mods == 1 && (key == "[" || key == "]") && !app.shell.recording &&
        app.shell.waiting_key.is_none() && app.active > 0 && app.writable {
         return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: .EditRow, a: if key == "]" { .Indent } else { .Outdent } })

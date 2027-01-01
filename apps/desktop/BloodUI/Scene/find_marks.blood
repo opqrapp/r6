@@ -1,7 +1,7 @@
 namespace outline
 
 @derive(std.Json, Copy)
-priv struct FindMark { row: u64, start: u64, length: u64, selected: bool }
+priv struct FindMark { row: u64, start: u64, length: u64, selected: bool, index: u64 = 0 }
 
 // Resolve offsets only after folding and filtering the preview. Hidden
 // descendants count on their visible parent and never paint another row.
@@ -38,12 +38,6 @@ priv fn find_marks(input: Input, marks: Vec<FindMark>) -> (Vec<Span>, Vec<Span>,
         else { matches.push(span) }
     }
     (move matches, move selected, move folded)
-}
-
-priv fn draw_find_page(mut out: Vec<Draw>, p: FindPreview, bounds: Box, show: bool, theme: deskui.ThemeStyle = .Desk) {
-    if p.layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
-    draw_page(mut out, p.buffer.input, p.layout, bounds, bounds.x, p.scroll, p.layout.height, false, false, false, show, 0.0, 0, theme)
-    draw_find_marks(mut out, p.layout, bounds, p.scroll, p.matches, p.selected, p.folded)
 }
 
 priv fn draw_find_marks(mut out: Vec<Draw>, layout: Layout, bounds: Box, scroll: f64,

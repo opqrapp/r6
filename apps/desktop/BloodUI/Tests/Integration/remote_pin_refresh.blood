@@ -1,0 +1,38 @@
+namespace outline
+
+test "remote pins compare fresh metadata and retire stale labels without changing membership" {
+    provide { Disk, SQLite, RankEntropy, Defaults, WorktreeFixture } {
+        let suite = "r6.tests.${uuid()}"
+        defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        let group = AccountOrganization { id: uuid(), name: "조직", role: "admin" }
+        let api = AccountAPI { server: "https://example.invalid", user: uuid() }
+        let profile = AccountProfile { user: api.user.clone(), personal: group.id.clone(), organizations: [group.clone()] }
+        let space = Workspace { key: 7, id: "", remote: uuid(), org: group.id.clone(), server: api.server.clone(),
+                                name: "팀", root: "", db: 0, published: true }
+        let b = Backend { suite: suite.clone(), phase: "ready", profile, api, spaces: [space.clone()], next_id: 10 }
+        let entry = WorkspaceEntry { id: uuid(), name: "원래 제목", kind: "document" }
+        let handle = handle_for(mut b, space.key, entry.id)
+        let request = RemotePin { handle, original: entry.clone(), pinned: false }
+        let renamed = entry.clone()
+        renamed.name = "바뀐 제목"
+        assert (try refresh_remote_pins(mut b, space, 1, [renamed.clone()], .Some(request.clone()))) is .Err(_)
+        assert (try refresh_remote_pins(mut b, space, 2, [], .Some(request.clone()))) is .Err(_)
+        assert current_pins(mut b)?.is_empty()
+        refresh_remote_pins(mut b, space, 3, [entry.clone()], .Some(request.clone()))?
+        assert current_pins(mut b)?[0].title == entry.name
+        assert (try refresh_remote_pins(mut b, space, 4, [entry.clone()], .Some(request.clone()))) is .Err(_)
+        request.pinned = true
+        assert (try refresh_remote_pins(mut b, space, 5, [renamed.clone()], .Some(request.clone()))) is .Err(_)
+        assert current_pins(mut b)?[0].title == renamed.name
+        refresh_remote_pins(mut b, space, 6, [])?
+        refresh_remote_pins(mut b, space, 4, [entry.clone()])?
+        let missing = current_pins(mut b)?
+        assert missing.len() == 1 && missing[0].title == "대상 없음" && missing[0].a == .None
+        let _ = b.library.denied.insert(space.remote.clone())
+        assert (try refresh_remote_pins(mut b, space, 7, [entry.clone()], .Some(request.clone()))) is .Err(_)
+        assert current_pins(mut b)?.is_empty()
+        let _ = b.library.denied.remove(space.remote)
+        refresh_remote_pins(mut b, space, 8, [entry.clone()], .Some(request.clone()))?
+        assert current_pins(mut b)?.is_empty()
+    }
+}

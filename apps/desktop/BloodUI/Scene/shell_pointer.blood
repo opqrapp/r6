@@ -151,10 +151,6 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
             return .Some(shell_command(mut app.shell, .ScrollList, if e.y < 0.0 { .ScrollDown } else { .ScrollUp }, value_arg(step)))
         }
         let delta = e.y * if e.arg == .PreciseScroll { 1.0 } else { 30.0 }
-        if frame.peek is .Some(rect) && within(rect, e.x, e.b.to_f64()) {
-            if app.shell.find.peek is .Some(p) { show_scrollbar(mut app, .Preview { document: p.document }) }
-            return .Some(scroll_preview(mut app.shell.find, rect.h, delta))
-        }
         let sheets = Vec.with_capacity<Box>(app.others.len())
         for sheet in app.others { sheets.push(sheet.bounds) }
         if view_pick_index(sheets, e.x, e.b.to_f64()) is .Some(j) {
@@ -172,7 +168,16 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     let pick = shell_pick(frame, e.x, e.y)
     if disabled_scope(pick) { return .Some(true) }
     if pick.hit is .Some(h) {
+        if h.op == .Search {
+            if !invoke(mut app, h.op, h.a, h.b, "") { return .Some(false) }
+            // Let the original mouse-down place the caret and start a drag.
+            return .None
+        }
         if h.op == .ImageField && inside(app, e.x, e.y) { return .None }
+        if h.op == .Submit && app.shell.find.fetching.is_some() && app.shell.find.target.is_some() { return .Some(true) }
+        if h.op == .FindResult || (h.op == .OpenDocument && search_title_hit(frame, e)) {
+            return .Some(click_find_result(mut app, h, e.a))
+        }
         if explorer_at(frame, e.x, e.y) != 0 && (h.op == .OpenDocument || h.op == .ToggleCollection || h.op == .OpenFile) {
             begin_list_press(mut app, h, e)
             return .Some(true)
@@ -208,6 +213,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     for pane in frame.panes { panes.push(pane.rect) }
     if view_pick_index(panes, e.x, e.y) is .Some(index) {
         let pane = frame.panes[index]
+        if pane.search { return resume_search_body(mut app, pane, e) }
         let offset: Option<f64> = .None
         for sheet in app.others {
             if sheet.tab == pane.tab { offset = .Some(sheet.scroll); break }

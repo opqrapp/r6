@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn current_pins(mut b: Backend) -> Vec<PanelRow> needs { Disk, SQLite, Defaults } fails { Issue } {
+priv fn current_pins(mut b: Backend) -> Vec<PanelRow> needs { Disk, SQLite, Defaults, RankEntropy } fails { Issue } {
     let data = backend_pins(mut b, .ListPins, 0, 0)?
     let .Ok(rows) = try std.json.decode<Vec<PanelRow>>(data) else { fail invalid_entry() }
     rows
@@ -199,5 +199,95 @@ test "pin refresh follows a parked selection through an automatic slide in 4097 
         assert resume_history(mut app, true)
         assert current_row(app) == 3 && main_menu_state(app) & 64 != 0
         assert StoreScript.finish() == 0
+    }
+}
+
+test "pins migrate from closed account copies, reorder across organizations and jump beyond the first section" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, WorktreeFixture } {
+        let root = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+        let suite = "r6.tests.${uuid()}"
+        defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+        let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+        let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+        let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+        let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                       organizations: [personal.clone(), team.clone()] }
+        let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                          library: load_library(app, api, suite)?, next_id: fixture_worker() }
+        defer release_spaces(mut b)
+        let home = AccountWorkspace { id: uuid(), name: "업무", org: personal.id.clone(), published: true,
+                                      migrate: false, primary: .Some(true) }
+        let work = AccountWorkspace { id: uuid(), name: "업무", org: team.id.clone(), published: true, migrate: false }
+        window_package(mut b, home, "회의록")?
+        window_package(mut b, work, "회의록")?
+        b.available = [home.clone(), work.clone()]
+        rebuild_choices(mut b)?
+        let start = primary_key(b)
+        activate_choice(mut b, start)?
+        let active = current_space(b)?
+        let first = db_explorer_entries(active)?[0].id.clone()
+        let doc = handle_for(mut b, active.key, first)
+        let key = remote_key(b, work.id)?
+        let other = b.spaces[space_index(b, key)?].clone()
+        assert other.db == 0
+        let read = preview_reader(other, b.api)?
+        let id = db_explorer_entries(read)?[0].id.clone()
+        let line = db_rows(read.db, id)?[0].id.clone()
+        db_rollback(read.db)
+        close_package(read)
+        let home_pins: Vec<str> = ["document:$first"]
+        let work_pins: Vec<str> = ["branch:$line"]
+        setting_write(suite, "r6.pins.${active.id}", std.json.encode(home_pins), false)?
+        setting_write(suite, "r6.pins.${other.id}", std.json.encode(work_pins), false)?
+        let pins = current_pins(mut b)?
+        assert pins.len() == 2 && pins[0].pinSource != pins[1].pinSource
+        assert pins[0].a == value_arg(doc) && pins[1].pinSpace == key && pins[1].op == .OpenBranchPin
+        let branch = arg_value(pins[1].b)
+        let owner = arg_value(pins[1].a)
+        let _ = load_drop_preview(mut b, other, 1)?
+        assert (try backend_pins(mut b, .ToggleFavorite, doc, owner, 2)) is .Err(_)
+        let _ = backend_pins(mut b, .ToggleFavorite, doc, owner, 1)?
+        assert current_pins(mut b)?.len() == 3 && b.active == start && b.spaces[space_index(b, key)?].db == 0
+        let _ = backend_pins(mut b, .MovePin, doc, owner)?
+        pins = current_pins(mut b)?
+        assert pins[0].b == value_arg(owner) && pins[1].b == value_arg(doc) && pins[2].b == value_arg(branch)
+        let destination = open_cached_space(mut b, key)?
+        let (target, row) = resolve_space_pin(mut b, destination, branch, true)?
+        assert target == owner && row == line && b.active == start
+        let query = PanelRequest { window: 1, panel: .Workspace, command: .OpenPin, target: key,
+                                   text: "$owner", ranges: [] }
+        let opened = prepare_pin_jump(mut b, destination, query)?
+        assert opened.pinJump && opened.jump == owner && opened.line == 0 && b.active == start
+        query.command = .OpenBranchPin
+        assert (try prepare_pin_jump(mut b, destination, query)) is .Err(_)
+        query.text = "$branch"
+        let jump = prepare_pin_jump(mut b, destination, query)?
+        assert jump.pinJump && jump.jump == owner && jump.line == 1 && b.active == start
+        // Reopen the same pinned UUID after it moved beyond the first 64 roots.
+        let _ = b.documents.remove(owner)
+        let roots = Vec.new<WorkspaceRow>()
+        for i in 0..4097 { roots.push(workspace_text("행 $i")) }
+        roots[64].id = line.clone()
+        fixture_save(destination, id, move roots)?
+        let distant = prepare_pin_jump(mut b, destination, query)?
+        assert distant.jump == owner && distant.line == 65 && b.active == start
+        let .Some(buffer) = b.documents.get_view(owner) else { assert false; return }
+        assert buffer.window.is_none() && buffer.ids.lookup(distant.line) == .Some(line.clone())
+        let _ = b.library.denied.insert(work.id.clone())
+        assert (try prepare_pin_jump(mut b, destination, query)) is .Err(_)
+        assert current_pins(mut b)?.len() == 1
+        assert (try resolve_space_pin(mut b, destination, branch, true)) is .Err(_)
+        assert (try backend_pins(mut b, .RemovePin, 0, owner)) is .Err(_)
+        let _ = b.library.denied.remove(work.id)
+        assert current_pins(mut b)?[0].b == value_arg(owner)
+        b.access_revision += 1
+        assert (try backend_pins(mut b, .ToggleFavorite, doc, owner, 1)) is .Err(_)
+        let _ = backend_pins(mut b, .RemovePin, 0, owner)?
+        query.command = .OpenPin
+        query.text = "$owner"
+        assert (try prepare_pin_jump(mut b, destination, query)) is .Err(_)
+        assert current_pins(mut b)?.len() == 2 && b.active == start
     }
 }

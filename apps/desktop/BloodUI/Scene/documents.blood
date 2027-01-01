@@ -25,6 +25,8 @@ priv fn invalidate_buffer_state(mut app: Editor, id: u64) {
 }
 
 priv fn invalidate_window_buffer(mut s: Shell, id: u64) {
+    if s.find.confirmed is .Some(hit) && hit.document == id { s.find.confirmed = .None }
+    if s.find.target is .Some(target) && target.document == id { invalidate_search_target(mut s.find) }
     if s.doc_find.document == id {
         s.doc_find.version = u64.MAX
         s.doc_find.original_folds.clear()

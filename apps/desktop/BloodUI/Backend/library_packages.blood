@@ -115,7 +115,8 @@ priv fn verified_copy(profile: AccountProfile, api: AccountAPI, remote: AccountW
     if db_binding(space.db)? != .Some(choose_binding(api, profile, remote)?) { fail revision_conflict() }
     WorkspaceCopy { name: remote.name.clone(), path: space.root.clone(), localID: space.id.clone(),
                     requestID: uuid(), remoteID: .Some(remote.id.clone()), organizationID: remote.org.clone(),
-                    published: remote.published, isDefault: remote.primary, isRecovery: .Some(false), access: workspace_access(remote) }
+                    published: remote.published, isDefault: remote.primary, isRecovery: .Some(false),
+                    access: workspace_access(remote), documentKey: shared_copy_locator(remote) }
 }
 
 priv fn check_copy(space: Workspace, user: str) needs { SQLite } fails { Issue } {

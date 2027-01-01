@@ -1,11 +1,10 @@
 namespace outline
 
 // A tab keeps its scrollbar when focus moves between the body and a sheet.
-// Two tabs can show the same document, and a preview has its own viewport.
+// Two tabs can show the same document.
 @derive(Copy, Eq)
 priv enum ScrollArea {
     Page { tab: u64, document: u64 }
-    Preview { document: u64 }
     Tool { tool: DockTool }
     Panel { mode: u64 }
     Shortcuts
@@ -21,11 +20,10 @@ priv fn body_scrollbar(app: Editor) -> ScrollArea {
 }
 
 priv fn sheet_scrollbar(app: Editor, sheet: Sheet) -> ScrollArea {
-    .Page { tab: sheet.tab, document: app.docs[sheet.index].id }
+    .Page { tab: sheet.tab, document: sheet.document }
 }
 
 priv fn page_scrollbar(t: PageThumb) -> ScrollArea {
-    if t.op == .PreviewThumb { return .Preview { document: t.document } }
     .Page { tab: t.tab, document: t.document }
 }
 

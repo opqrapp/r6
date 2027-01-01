@@ -1,0 +1,51 @@
+namespace outline
+
+// A saved edit or a new catalog can reorder any window's global results.
+priv fn mark_find_stale(mut app: Editor) {
+    app.shell.find.stale = true
+    for window in mut app.windows { window.shell.find.stale = true }
+}
+
+// Closing the field keeps its search ticket usable, even while results stream in.
+priv fn focus_search(mut app: Editor) needs { Store } {
+    if app.shell.field != .Search || app.shell.find.history { return }
+    app.shell.find.activate_result = false
+    app.shell.find.queued_move = .None
+    if app.shell.find.target.is_some() || app.shell.find.fetching.is_some() { return }
+    let scoped = (app.shell.find.options.flags & 1) != 0
+    if scoped && app.shell.find.options.document != app.shell.catalog.selected {
+        reset_find_pages(mut app.shell.find)
+        app.shell.find.options.occurrence = ""
+    } else if app.shell.find.ticket != 0 {
+        if !app.shell.find.stale && !dirty(app) { return }
+        retain_find_position(mut app.shell)
+    }
+    let term = app.shell.query.clone()
+    begin_find(mut app, term)
+}
+
+// A cursor belongs to one query. Keep page boundaries, not prior documents.
+priv fn reset_find_pages(mut state: SearchState) {
+    state.options.after.clear()
+    state.options.pages.clear()
+    state.next.clear()
+    state.previous_page = false
+}
+
+priv fn previous_find_page(mut app: Editor) -> bool needs { Store } {
+    if app.shell.find.pending { return false }
+    let .Some(after) = app.shell.find.options.pages.try_pop() else { return false }
+    app.shell.find.options.after = move after
+    app.shell.find.options.occurrence = ""
+    app.shell.find.previous_page = true
+    search_catalog(mut app, true)
+    true
+}
+
+priv fn first_find_page(mut app: Editor) -> bool needs { Store } {
+    if app.shell.find.pending { return false }
+    reset_find_pages(mut app.shell.find)
+    app.shell.find.options.occurrence = ""
+    search_catalog(mut app, true)
+    true
+}

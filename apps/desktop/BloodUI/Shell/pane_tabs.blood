@@ -6,8 +6,8 @@ priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64, mode: CommandArg = .No
     let range = tab_range(s.panes[i], strip.rect)
     let length = s.panes[i].tabs.len()
     let selected = s.panes[i].tab
-    if s.field == .Search && s.active == s.panes[i].id && s.find.peek is .Some(peek) {
-        let display = find_tab_display(s.panes[i], peek.document)
+    if s.field == .Search && find_display_pane(s) == s.panes[i].id && s.find.target is .Some(target) {
+        let display = find_tab_display(s.panes[i], target.document)
         range = tab_range(display, strip.rect)
         length = display.tabs.len()
         selected = display.tab
@@ -46,11 +46,13 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot
     let hover = over_control(f, slot.hit)
     let h = if f.style == .Figma { 24.0 } else { 28.0 }
     let plate = area(r.x + 2.0, center - h * 0.5, r.w - 4.0, h)
-    let state: deskui.TabState = if !current { .Unselected } else if p.id == s.active { .Active } else { .Inactive }
+    let state: deskui.TabState = if !current { .Unselected } else if p.id == find_display_pane(s) { .Active } else { .Inactive }
     let tab_face = deskui.tab_face(f.style, state, contact(f, slot.hit))
     if !current || f.style != .MacOS { draw_face(mut f, widget_clip(plate, .Some(slot.hit)), tab_face) }
     let name = pane_tab_name(s, tab.document, f.name_counts)
-    if tab.id == 0 && s.find.peek is .Some(peek) { name = peek.title.clone() }
+    if tab.id == 0 {
+        if s.find.target is .Some(target) { name = target.title.clone() }
+    }
     let op: CommandOp = if tab.id == 0 { .Submit } else { .SelectTab }
     part(mut f, Hit { rect: slot.hit, op, a: value_arg(tab.id) }, name, TAB_ITEM, current, true)
     let color = view_tone(tab_face.ink)
@@ -94,7 +96,7 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
             let w = slot.hit.w
             let track = area(slot.hit.x + 2.0 - w * i.to_f64(), center - 14.0, w * slots.len().to_f64() - 4.0, 28.0)
             let opacity = if s.pane_hint is .Some(hint) && hint.drag == tab.id { 0.65 }
-                          else if p.id == s.active { 1.0 } else { 0.72 }
+                          else if p.id == find_display_pane(s) { 1.0 } else { 0.72 }
             f.draws.push(Draw { rect: track, color: ACTIVE_TAB, opacity,
                                 widget: .Indicator { group, count: slots.len(), selected: i, gap: 4.0 } })
             break

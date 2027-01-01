@@ -22,9 +22,12 @@ test "active and inactive workspace menus offer sharing only for allowed spaces"
             let app = space_share_fixture()
             let hit = Hit { op: .SpaceMenu, a: value_arg(space), rect: area(10.0, 100.0, 220.0, 24.0) }
             let row = space_row_hit(hit)
-            assert row.op == .SpaceHeader && space_menu_at(mut app, row)
+            assert row.op == .SpaceHeader
+            assert space_has_menu(app.shell, row) == (space != 13)
+            assert space_menu_at(mut app, row) == (space != 13)
             let count = 0u64
             for item in app.shell.menu.main.rows {
+                assert item.op != .OpenSpace
                 if item.op != .ShareSpace { continue }
                 assert item.b == value_arg(space) && item.title == "공유하기…"
                 count += 1

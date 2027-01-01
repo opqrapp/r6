@@ -8,9 +8,9 @@ priv const PANEL_HEADER_HEIGHT: f64 = TITLE_BAR_HEIGHT
 priv const PANEL_BUTTON_SIZE: f64 = 24.0
 priv const FIND_INPUT_HEIGHT: f64 = 32.0
 priv const FIND_TOOL_HEIGHT: f64 = PANEL_BUTTON_SIZE
+priv const FIND_RESULT_HEIGHT: f64 = 24.0
 priv const PANEL_ROW_HEIGHT: f64 = 26.0
 priv const PANEL_DETAIL_HEIGHT: f64 = 44.0
-priv const DOCUMENT_ROW_HEIGHT: f64 = 62.0
 priv const PANEL_INSET: f64 = 8.0
 priv const PANEL_TEXT_X: f64 = 16.0
 priv const PANEL_ICON_WIDTH: f64 = 22.0
@@ -23,7 +23,7 @@ priv fn panel_input_box(r: Box, y: f64) -> Box {
 }
 
 priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool, empty: bool,
-                           enabled: bool = true) -> (Box, Box) {
+                           enabled: bool = true, trailing: f64 = 0.0) -> (Box, Box) {
     let box = hit.rect
     if active && f.style == .Desk {
         fill_shell(mut f, inset_box(box, -2.0), BROWSE_PICK, 7.0)
@@ -31,7 +31,7 @@ priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool,
         fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 4.0)
     } else { input_surface(mut f, control_plate(f.style, box), active) }
     search_symbol(mut f, box, area(box.x + 6.0, box.y, 16.0, box.h), 12.0, BROWSE_NOTE)
-    let reserve = if empty { 6.0 } else { PANEL_BUTTON_SIZE + 2.0 }
+    let reserve = trailing + if empty { 6.0 } else { PANEL_BUTTON_SIZE + 2.0 }
     let input = area(box.x + 22.0, box.y + 2.0, box.w - 22.0 - reserve, box.h - 4.0)
     let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)
     if active { f.field = .Some(input) }

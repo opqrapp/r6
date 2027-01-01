@@ -42,25 +42,27 @@ priv fn search_fetch_work(key: u64, payload: str) -> str needs { Workers, Disk, 
     ""
 }
 
+// The active comparison copy is a valid home. Other workspaces must resolve
+// to one authorized primary, even when a recovery copy has the same remote ID.
+priv fn find_primary_index(b: Backend, workspace: str) -> u64 fails { Issue } {
+    let found: Option<u64> = .None
+    for i in 0..b.spaces.len() {
+        let candidate: view Workspace = b.spaces[i]
+        if candidate.recovery || find_source_id(candidate) != workspace || !org_matches(b, candidate) { continue }
+        if found.is_some() { fail find_revoked() }
+        found = .Some(i)
+    }
+    let .Some(i) = found else { fail find_revoked() }
+    i
+}
+
 priv fn find_destination(mut b: Backend, doc: FindDocument)
     -> Workspace needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
-    let key = 0u64
-    // Only other workspaces come here. As in authorized_find_source, their
-    // comparison copies are not search sources even with the same remote ID.
-    for candidate in b.spaces {
-        if candidate.recovery { continue }
-        if find_source_id(candidate) == doc.workspace && org_matches(b, candidate) {
-            if key != 0 { fail find_revoked() }
-            key = candidate.key
-        }
-    }
-    if key == 0 { fail find_revoked() }
-    let choice = b.spaces[space_index(b, key)?].clone()
+    let choice = b.spaces[find_primary_index(b, doc.workspace)?].clone()
+    let key = choice.key
     let space = if choice.root.is_empty() { move choice } else { open_cached_space(mut b, key)? }
     let source = authorized_find_source(b, space, false)?
-    if source.id != doc.workspace || (!source.grant.is_empty() && (source.grant != doc.id || doc.personal)) {
-        fail find_revoked()
-    }
+    if source.id != doc.workspace || !find_grant_allows(source.grant, doc) { fail find_revoked() }
     if !space.root.is_empty() { check_search_binding(space, source)? }
     space
 }
@@ -70,8 +72,9 @@ priv fn find_busy(b: Backend, space: u64, id: str) -> bool {
     handle != 0 && (b.editing.contains(handle) || b.saving == handle)
 }
 
-priv fn find_start_fetch(mut b: Backend, session: u64, index: u64, opening: bool)
+priv fn find_start_fetch(mut b: Backend, session: u64, index: u64, open_from: Option<u64>)
     needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let opening = open_from.is_some()
     let hit = b.finding.windows[session].results.hits[index]
     let doc = search_metadata(b.finding.windows[session].results.documents[hit.document])
     let space = find_destination(mut b, doc)?
@@ -89,14 +92,23 @@ priv fn find_start_fetch(mut b: Backend, session: u64, index: u64, opening: bool
     }
     let generation = issue_id(mut b)
     worker_submit(generation, 8, std.json.encode(job))?
-    Workers.notify_find(generation, b.finding.windows[session].window, b.finding.windows[session].ticket)
+    // During a switch the owner collects the open via PollPanel, not PollSearch.
+    let window = b.finding.windows[session].window
+    if open_from is .Some(document) { Workers.notify_workspace(generation, window, document) }
+    else { Workers.notify_find(generation, window, b.finding.windows[session].ticket) }
     b.finding.windows[session].preview = .Some(FindPreviewJob { index, generation, opening, path, space: space.key })
 }
 
 priv fn find_completed_fetch(mut b: Backend, i: u64, index: u64, opening: bool)
     -> bool needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
     let .Some(job) = b.finding.windows[i].preview.clone() else { fail find_changed() }
-    if job.index != index || job.opening != opening { fail find_changed() }
+    if job.opening != opening { fail find_changed() }
+    // A preview loads one document. Return, in contrast, commits the exact hit.
+    if job.index != index {
+        let results: view FindResults = b.finding.windows[i].results
+        if opening || job.index >= results.hits.len() || index >= results.hits.len() ||
+           results.hits[job.index].document != results.hits[index].document { fail find_changed() }
+    }
     let .Some(data) = worker_collect(job.generation, false)? else { return false }
     b.finding.windows[i].preview = .None
     if !data.is_empty() {
@@ -140,7 +152,7 @@ priv fn read_find_target(mut b: Backend, space: Workspace, id: str, opening: boo
     let doc = desktop_document(rows, item.revision)?
     if handle != 0 && b.documents.get_view(handle) is .Some(existing) {
         if existing.revision != item.revision { fail find_changed() }
-        if opening { doc = existing.to_owned() }
+        if opening && existing.window.is_none() { doc = existing.to_owned() }
     }
     LocatedFind { handle, entries, now, doc, store }
 }
@@ -162,19 +174,48 @@ priv fn render_find_result(mut b: Backend, session: Option<u64>, index: Option<u
         return std.json.encode(find_preview_result(empty, .None, target.now, target.doc, target.handle, move tokens)?)
     }
     let page = find_preview_result(b.finding.windows[i], index, target.now, target.doc, target.handle, move tokens)?
+    b.finding.windows[i].viewing = index
     b.finding.windows[i].assets = document_picture_assets(target.doc)
     b.finding.windows[i].asset_space = target.store.key
     b.finding.windows[i].asset_personal = target.now.personal
     std.json.encode(page)
 }
 
-priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target: LocatedFind) -> str fails { Issue } {
+priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target: LocatedFind,
+                           body: Option<FindBodyRow>) -> str fails { Issue } {
+    let results: view FindResults = b.finding.windows[session].results
+    let findSection: Option<FindSection> = .None
+    // Until the destination window accepts the jump, its buffer and the
+    // service must both keep using the section's local row numbers.
+    if body.is_none() && b.documents.get_view(target.handle) is .Some(open) && open.window.is_some() {
+        let local = find_lookup(target.now, open)?
+        match try locate_result(results, index, target.now, local, open) {
+            .Ok(_) => { target.doc = open.to_owned() }
+            .Err(issue) => {
+                if issue != outside_section() { fail issue.clone() }
+            }
+        }
+    }
     let lookup = find_lookup(target.now, target.doc)?
-    let spot = locate_result(b.finding.windows[session].results, index, target.now, lookup, target.doc)?
+    let spot = locate_result(results, index, target.now, lookup, target.doc)?
+    // A body click addresses the full revision shown in search, even if
+    // the original match also happens to fit in the open section.
+    if body is .Some(row) {
+        if row.revision != target.doc.revision || row.index >= target.doc.tree.rows.len() { fail find_changed() }
+        spot = FindLocation { line: target.doc.tree.rows[row.index].id }
+    }
+    let searchMarks = result_marks(results, index, target.now, lookup)
+    if b.documents.get_view(target.handle) is .Some(open) && open.window.is_some() && target.doc.window.is_none() {
+        let .Some(row) = target.doc.ids.lookup(spot.line) else { fail find_changed() }
+        findSection = .Some(FindSection { revision: target.doc.revision, access: b.access_revision,
+            personal: target.now.personal, privateRevision: target.now.private_revision, line: spot.line, row })
+    }
     let key = target.store.key
     let thread = if spot.thread.is_empty() { 0u64 } else { handle_for(mut b, key, spot.thread) }
-    if target.doc.session == 0 { target.doc.session = issue_id(mut b) }
-    b.documents.insert(target.handle, move target.doc)
+    if findSection.is_none() {
+        if target.doc.session == 0 { target.doc.session = issue_id(mut b) }
+        b.documents.insert(target.handle, move target.doc)
+    }
     std.json.encode(PanelState { switched: key != b.active, jump: target.handle, line: spot.line,
-                                 start: spot.start, length: spot.length, thread })
+                                 start: spot.start, length: spot.length, thread, searchMarks, findSection })
 }

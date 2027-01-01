@@ -1,12 +1,11 @@
 namespace outline
 
 priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool> needs { Store, GlyphMeasure } {
-    // A completed search only needs its own window. Leave the regular timer
-    // responsible for sync, presence, autosave and the fallback search poll.
+    // A search completion wakes only its owner. The regular timer still handles sync and autosave.
     if e.op == .Poll && e.d != 0 {
         if !app.ready || app.locked || app.switching || app.shell.find.ticket != e.d { return .Some(false) }
         let changed = app.shell.find.pending && poll_find(mut app)
-        if app.shell.find.fetching.is_some() { changed = poll_find_preview(mut app) || changed }
+        if app.shell.find.fetching.is_some() { changed = poll_search_read(mut app) || changed }
         if changed { reflow(mut app) }
         return .Some(changed)
     }
@@ -256,6 +255,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
             let next = next_attachment_field(app.shell.field, e.arg == .BackTab)
             return invoke(mut app, .ImageField, .Field(next), .None, "")
         }
+        if e.op == .Newline && app.shell.field == .Search { return search_return(mut app, e) }
         if e.op == .Newline && !wizard_message(app.shell) { return invoke(mut app, .Submit, .None, .None, "") }
         if e.op == .Cancel { return invoke(mut app, .Dismiss, .None, .None, "") }
         if vertical_move(e) && !wizard_message(app.shell) {

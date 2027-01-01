@@ -28,10 +28,11 @@ test "the preview menu shows only actions valid in the owning workspace" {
     let hit = Hit { op: .PreviewDocument, a: .Value(2), b: .Value(12), rect: area(0.0, 0.0, 200.0, 22.0) }
     let doc = space_item_menu(s, hit)
     assert doc[0].op == .PreviewDocument && doc[0].b == .Value(12) && doc[0].a == .Value(2)
-    assert doc.len() == 5 && doc[2].op == .SpaceRename
+    assert doc.len() == 6 && doc[3].op == .SpaceRename
+    assert doc[1].op == .ToggleFavorite && doc[1].a == .Value(2)
     let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), b: .None, ..hit })
-    assert root.len() == 4 && root[0].op == .OpenSpace
-    assert root[1].op == .SpaceNewCollection && root[1].a == .None && root[1].b == .Value(12)
+    assert root.len() == 3 && root[0].op == .SpaceNewCollection
+    assert root[0].a == .None && root[0].b == .Value(12)
     let collection = space_item_menu(s, Hit { op: .PreviewCollection, a: .Value(1), ..hit })
     assert collection.len() == 7 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
     assert collection[0].a == .Value(1) && collection[0].b == .Value(12) && collection[1].a == .Value(1) && collection[1].b == .Value(12)
@@ -39,7 +40,7 @@ test "the preview menu shows only actions valid in the owning workspace" {
     let file = space_item_menu(s, Hit { op: .PreviewFile, a: .Value(4), ..hit })
     assert file[0].op == .PreviewFile && file[1].op == .SpaceReplace && file[4].op == .SpaceMove
     let readonly = space_item_menu(s, Hit { b: .Value(13), ..hit })
-    assert readonly.len() == 1 && readonly[0].op == .PreviewDocument
+    assert readonly.len() == 2 && readonly[0].op == .PreviewDocument && readonly[1].op == .ToggleFavorite
     assert space_item_menu(s, Hit { op: .PreviewCollection, b: .Value(13), ..hit }).is_empty()
     assert space_item_menu(s, Hit { op: .RetrySpace, ..hit }).is_empty()
     assert valid_space_action(.SpaceNewCollection, 0, 0) && !valid_space_action(.SpaceNewCollection, 1, 2)
@@ -139,6 +140,7 @@ test "a changed access revision restarts only outdated disclosed previews in eac
         install_space_preview(mut app.shell.spaceTree, 12, SpacePreview { pending: true })
         let next = app.shell.catalog.clone()
         next.accessRevision = 1
+        expect_account_pins(0)
         assert apply_catalog(mut app, std.json.encode(next), false, false, true)
         let page = r#"{"entries":[{"id":3,"parent":0,"kind":1,"name":"새 목록"}]}"#
         expect_store(.StartSpacePreview, 12, .Value(other), "")

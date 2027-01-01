@@ -18,23 +18,24 @@ priv fn find_space_title(b: Backend, space: Workspace) -> str needs { Disk } fai
     space.name.clone()
 }
 
+priv fn check_find_membership(b: Backend, space: Workspace) fails { Issue } {
+    if space.key != b.active && (space.org.is_empty() || space.recovery) { fail find_revoked() }
+    if b.library.pending_roles.contains(space.org) || b.library.denied.contains(space.remote) { fail find_revoked() }
+    if !space.org.is_empty() && (b.api.user.is_empty() || b.profile.user != b.api.user ||
+       org_member(b.profile, space.org).is_none() || (!space.server.is_empty() && b.api.server != space.server)) {
+        fail find_revoked()
+    }
+}
+
 priv fn authorized_find_source(b: Backend, space: Workspace, current: bool)
     -> FindSource needs { SQLite, Disk, Defaults } fails { Issue } {
     let id = find_source_id(space)
     let home = space.key == b.active
     let source = FindSource { key: space.key, id, title: find_space_title(b, space)?, local: space.id.clone(),
                               root: space.root.clone(), grant: space.grant.clone(), titles: !current }
-    if !home && (space.org.is_empty() || space.recovery) { fail find_revoked() }
-    if !space.server.is_empty() {
-        if b.library.denied.contains(space.remote) { fail find_revoked() }
-        if !space.root.is_empty() { let _ = check_path(b.library.app, space.root, "Workspaces")? }
-    }
-    if !space.org.is_empty() {
-        let member = for group in b.profile.organizations {
-            if group.id == space.org { break true }
-        } else { false }
-        if !member || b.api.user.is_empty() || b.profile.user != b.api.user ||
-           (!space.server.is_empty() && space.server != b.api.server) { fail find_revoked() }
+    check_find_membership(b, space)?
+    if !space.server.is_empty() && !space.root.is_empty() {
+        let _ = check_path(b.library.app, space.root, "Workspaces")?
     }
     if space.db != 0 {
         source.binding = db_binding(space.db)?
@@ -78,7 +79,11 @@ priv fn reset_search(mut b: Backend) needs { Workers } {
 
 priv fn cancel_search(mut b: Backend, window: u64, reason: SearchCancellation) needs { Workers } {
     for session in b.finding.windows {
-        if session.window == window { cancel_find_jobs(session, reason == .ClosePanel); break }
+        if session.window != window { continue }
+        // Leaving the field after Return closes the preview, but the panel owns the open.
+        if reason == .ClosePanel && session.preview is .Some(job) && job.opening { break }
+        cancel_find_jobs(session, reason == .ClosePanel)
+        break
     }
     end_find_session(mut b.finding, window, reason)
 }
@@ -87,34 +92,45 @@ priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
     -> str needs { Workers, Disk, SQLite, FindText, Defaults } fails { Issue } {
     let .Ok(options) = try std.json.decode<SearchOptions>(value) else { fail invalid_entry() }
     let _ = search_request(options)?
-    let space = current_space(b)?
-    if preferred != 0 && space_for(b, preferred) != space.key { fail invalid_entry() }
+    let current = options.flags & 1 != 0
+    let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
+    if unbound && (current || preferred != 0) { fail invalid_entry() }
+    let local = ""
+    let home = ""
+    if !unbound {
+        let space = current_space(b)?
+        if preferred != 0 && space_for(b, preferred) != space.key { fail invalid_entry() }
+        local = space.id.clone()
+        home = find_source_id(space)
+    }
     if b.finding.revision != b.access_revision { reset_search(mut b) }
     cancel_search(mut b, window, .KeepCatalog)
     if b.finding.windows.len() >= 16 { cancel_find_jobs(b.finding.windows[0], false) }
     let ticket = issue_id(mut b)
     let worker = issue_id(mut b)
     let selected = uuid_for(b, preferred)
-    let current = options.flags & 1 != 0
     let session = FindSession {
-        window, ticket, worker, origin: space.key, revision: b.access_revision, options: options.clone(),
-        home: find_source_id(space), selected: selected.clone(), network_at: FindText.clock() + 110_000_000
+        window, ticket, worker, origin: b.active, revision: b.access_revision, options: options.clone(),
+        home, selected: selected.clone(), network_at: FindText.clock() + 110_000_000
     }
     let batch = FindBatch { home: session.home.clone(), selected, options }
-    let home = authorized_find_source(b, space, current)?
-    batch.reads.push(find_read_request(b, move home))
-    if !current {
-        let seen = Set.new<str>()
-        let _ = seen.insert(session.home.clone())
-        for other in b.spaces {
-            if other.key == space.key || (!space.id.is_empty() && other.id == space.id) { continue }
-            // The explorer filter never limits a full-account search.
-            if !org_matches(b, other) { continue }
-            let .Ok(source) = try authorized_find_source(b, other, false) else { continue }
-            if !seen.insert(source.id.clone()) { continue }
-            if source.online { session.online.push(move source) }
-            else { batch.reads.push(find_read_request(b, move source)) }
+    let seen = Set.new<str>()
+    for space in b.spaces {
+        // The explorer filter and the absence of an active tab do not limit a global search.
+        if space.key == b.active {
+            let source = authorized_find_source(b, space, current)?
+            batch.reads.push(find_read_request(b, move source))
+            continue
         }
+        if current || (!local.is_empty() && space.id == local) || !org_matches(b, space) { continue }
+        let .Ok(source) = try authorized_find_source(b, space, false) else { continue }
+        if source.id == session.home || !seen.insert(source.id.clone()) { continue }
+        if source.online { session.online.push(move source) }
+        else { batch.reads.push(find_read_request(b, move source)) }
+    }
+    if !current {
+        configure_local_aliases(mut batch, b)
+        resume_find_aliases(mut batch.aliases, batch.options.after)?
     }
     worker_submit(worker, 3, std.json.encode(batch))?
     Workers.notify_find(worker, session.window, session.ticket)
@@ -129,8 +145,10 @@ priv fn start_find_network(mut b: Backend, index: u64) needs { Workers, FindText
     let session: view FindSession = b.finding.windows[index]
     let delay = (session.network_at - std.num.min(now, session.network_at)) / 1_000_000
     let batch = FindBatch { api: b.api.clone(), options: session.options.clone(), home: session.home.clone(),
-                            selected: "", previous: session.results.hits.len(), delay }
+                            selected: "", delay }
     for source in session.online { batch.reads.push(FindRead { source: source.clone() }) }
+    configure_find_aliases(mut batch, b.available, session.results)
+    resume_find_aliases(mut batch.aliases, batch.options.after)?
     worker_submit(worker, 3, std.json.encode(batch))?
     Workers.notify_find(worker, session.window, session.ticket)
     b.finding.windows[index].online.clear()
@@ -141,6 +159,15 @@ priv fn start_find_network(mut b: Backend, index: u64) needs { Workers, FindText
 priv fn search_reply_bound(b: Backend, query: PanelRequest) -> bool {
     let .Ok(i) = try find_session(b.finding, query.target, b.access_revision) else { return true }
     b.finding.windows[i].origin == b.active && b.finding.windows[i].window == query.window
+}
+
+// Only a confirmed search jump can move this window's ticket to the new binding.
+priv fn rebind_find_session(mut b: Backend, ticket: u64, key: u64) {
+    let .Ok(i) = try find_session(b.finding, ticket, b.access_revision) else { return }
+    let .Ok(j) = try space_index(b, key) else { return }
+    if b.active != key || (b.finding.windows[i].options.flags & 1) != 0 { return }
+    b.finding.windows[i].origin = key
+    b.finding.windows[i].home = find_source_id(b.spaces[j])
 }
 
 priv fn search_index_for(b: Backend, ticket: u64) -> u64 fails { Issue } {
@@ -171,5 +198,7 @@ priv fn poll_search(mut b: Backend, window: u64, ticket: u64)
         append_find_batch(mut b.finding.windows[i], move result.results)?
         if b.finding.windows[i].pending { start_find_network(mut b, i)? }
     }
-    poll_find_session(mut b.finding, window, ticket, b.access_revision)?
+    if !b.finding.windows[i].ready { return "" }
+    let known = known_find_documents(b, b.finding.windows[i])
+    poll_find_session(mut b.finding, window, ticket, b.access_revision, known)?
 }

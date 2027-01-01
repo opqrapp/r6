@@ -32,16 +32,19 @@ priv fn stage_attachment(mut b: Backend, source: Workspace, move origin: Attachm
     target
 }
 
+priv fn stage_explorer_file(mut b: Backend, space: Workspace, item: WorkspaceEntry)
+    -> str needs { SQLite, Disk, RankEntropy, DocumentImages } fails { Issue } {
+    if item.kind != "file" { fail invalid_entry() }
+    let .Some(asset) = item.asset else { fail missing_asset() }
+    let origin = AttachmentOrigin { space: space.key, item: item.clone(), asset: asset.clone() }
+    stage_attachment(mut b, space, move origin, item.name)?
+}
+
 priv fn preview_attachment(mut b: Backend, handle: u64, scalar: u64, explorer: bool)
     -> str needs { SQLite, Disk, RankEntropy, DocumentImages } fails { Issue } {
     let space = current_space(b)?
     let item = attachment_item(b, space, handle)?
-    if explorer {
-        if item.kind != "file" { fail invalid_entry() }
-        let .Some(asset) = item.asset else { fail missing_asset() }
-        let origin = AttachmentOrigin { space: space.key, item: item.clone(), asset: asset.clone() }
-        return stage_attachment(mut b, space, move origin, item.name)?
-    }
+    if explorer { return stage_explorer_file(mut b, space, item)? }
     let store = attachment_store(b, space, item, handle, false)?
     let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
     let part = attachment_symbol(doc, scalar)?

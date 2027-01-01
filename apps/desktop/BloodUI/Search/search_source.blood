@@ -22,7 +22,9 @@ priv struct FindDocument {
     title: str
     path: str
     sample: str = ""
+    file: bool = false
     personal: bool = false
+    aliased: bool = false
     private_revision: i64 = 0
     parts: Vec<FindPiece> = []
 }
@@ -62,7 +64,8 @@ priv fn search_paths(title: str, grant: str, entries: Vec<WorkspaceEntry>) -> Ma
     }
     let paths = Map.new<str, str>()
     for entry in entries {
-        if entry.kind != "document" || (!grant.is_empty() && entry.id != grant) { continue }
+        if entry.kind != "document" && entry.kind != "file" { continue }
+        if !grant.is_empty() && (entry.kind != "document" || entry.id != grant) { continue }
         let names: Vec<str> = [entry.name.clone()]
         let budget = 1024u64
         let next = entry.parent.clone()

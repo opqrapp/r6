@@ -40,7 +40,7 @@ priv fn expect_store(op: StoreOp, id: u64, arg: StoreArg, data: str) needs { Sto
     assert StoreScript.expect(store_code(op), id, parent, std.bytes.of_str(data))
 }
 
-// The call listed last answers with data, at most 256 bytes, instead of nothing.
+// The call listed last answers with data, at most 4096 bytes, instead of nothing.
 priv fn reply_store(data: str, failed: bool = false) needs { StoreScript } {
     assert StoreScript.reply(std.bytes.of_str(data), failed)
 }
@@ -108,12 +108,13 @@ test "a lost workspace or comparison copy takes what its windows read there but 
             expect_search_cancel(parked)
             // Only the live window's clean tab closed, unless both share the copy.
             expect_store(.RetainOpen, 0, .None, if copy { "[3]" } else { "[3,2,11]" })
+            expect_account_pins(3)
             assert apply_catalog(mut app, data, false, false, true)
             assert StoreScript.finish() == 0
             assert forgot_results(app.shell) && app.shell.inbox.is_empty() && app.shell.pins.is_empty()
             assert app.shell.sidebar == 7 && app.shell.rows.is_empty() && !app.writable
-            // Favorites leave with the lost workspace. A copy's window stays in its scope and keeps them.
-            if copy { assert app.shell.favorites == [3] } else { assert app.shell.favorites.is_empty() }
+            // The account list excludes the lost workspace, including a comparison copy.
+            assert app.shell.favorites.is_empty()
             // The clean tab closes. The text being composed stays in memory with its tab.
             assert local_tab(app.shell, 2) == 0 && local_tab(app.shell, 3) != 0
             let .Some(i) = buffer_index(app, 3) else { assert false; return }
@@ -123,10 +124,12 @@ test "a lost workspace or comparison copy takes what its windows read there but 
             assert forgot_results(app.windows[w].shell) && app.windows[w].shell.inbox.is_empty()
             assert app.windows[w].shell.rows.is_empty() && app.windows[w].shell.pins.is_empty()
             // Entered, it binds to a gone workspace ("2") and reads the list again: its clean tab closes.
-            assert show_window(mut app, parked) && app.shell.favorites == [3]
+            assert show_window(mut app, parked)
+            assert app.shell.favorites == if copy { [] } else { [3u64] }
             if local_tab(app.shell, 2) != 0 {
                 expect_store(.CancelSpacePreview, 0, .Value(parked), "")
                 expect_store(.RetainOpen, 0, .None, "[3]")
+                expect_account_pins(0)
                 assert apply_catalog(mut app, data, false, false, true)
                 assert StoreScript.finish() == 0
             }
@@ -147,16 +150,18 @@ test "an ordinary refresh, a move inside the organization or a new workspace kee
         let moved = app.shell.catalog.clone()
         moved.activeSpace = 12
         expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_account_pins(2, r#"[{"title":"오늘 할 일","op":607,"a":2,"b":2,"pinSpace":11,"pinSource":"기본"}]"#)
         assert apply_catalog(mut app, std.json.encode(moved), false, false, true)
         assert StoreScript.finish() == 0
-        // Pinned branches and favorites stay with the workspace left.
-        assert app.shell.pins.is_empty() && app.shell.favorites.is_empty()
+        // The same account keeps its favorites after changing workspaces.
+        assert app.shell.pins.len() == 1 && app.shell.favorites == [2]
         let grown = app.shell.catalog.clone()
         grown.spaces.push(ExplorerSpace { id: 14, organization: 8, group: "개인", name: "새 공간", canTransfer: true })
         // Adding a sibling preserves the existing preview and its service handle.
         assert toggle_space(mut app.shell, 11)
         let entry = Entry { id: 73, parent: 0, kind: 1, name: "기존 문서" }
         install_space_preview(mut app.shell.spaceTree, 11, SpacePreview { entries: [entry] })
+        expect_account_pins(2, r#"[{"title":"오늘 할 일","op":607,"a":2,"b":2,"pinSpace":11,"pinSource":"기본"}]"#)
         assert apply_catalog(mut app, std.json.encode(grown), false, false)
         assert StoreScript.finish() == 0 && preview_order(app.shell, 11) == [73]
         assert app.shell.find.rows.len() == 1 && app.shell.find.ticket == 5 && app.shell.find.fetching.is_some()
@@ -185,6 +190,7 @@ test "another workspace going away takes only the results, and another organizat
         // Only this window's previews and search go; the other window sends nothing.
         expect_store(.CancelSpacePreview, 0, .None, "")
         expect_search_cancel(0)
+        expect_account_pins(2, r#"[{"title":"오늘 할 일","op":607,"a":2,"b":2,"pinSpace":11,"pinSource":"기본"}]"#)
         assert apply_catalog(mut app, std.json.encode(next), false, false, true)
         assert StoreScript.finish() == 0
         assert forgot_results(app.shell) && kept_workspace(app.shell) && app.writable

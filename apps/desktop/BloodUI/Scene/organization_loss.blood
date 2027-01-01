@@ -51,6 +51,29 @@ priv fn listed_space_lost(previous: Catalog, next: Catalog) -> bool {
     false
 }
 
+priv fn catalog_access_changed(previous: Catalog, next: Catalog) -> bool {
+    previous.accessRevision != next.accessRevision || own_access_lost(previous, next) ||
+    next.heldDocuments.is_some() || listed_space_lost(previous, next)
+}
+
+priv fn forget_search_access(mut s: Shell, window: u64, own: bool) needs { Store } {
+    cancel_search_read(mut s.find)
+    if s.find.ticket != 0 || s.find.pending || !s.find.rows.is_empty() || !s.results.is_empty() {
+        if s.find.ticket != 0 || s.find.pending { let _ = request(.CancelSearch, window, .Cancel(.Clear), "") }
+        let term = !s.find.options.term.trim().is_empty()
+        reset_find_space(mut s)
+        reset_find_pages(mut s.find)
+        s.results.clear()
+        s.dock_offsets[3] = 0
+        if s.field == .Search { s.cursor = 0 }
+        if term {
+            s.find.lost = true
+            s.find.retry_access = !own && (s.find.options.flags & 1) == 0 && tool_visible(s, 3)
+            s.find.notice = "검색 권한이 변경되었습니다. 다시 검색하세요."
+        }
+    }
+}
+
 // Results, previews and rows read where the window lost access go, as on an
 // explicit organization switch. The cancelled ticket fails any late reply.
 // The search term, saved searches and a field being composed stay.
@@ -58,16 +81,7 @@ priv fn listed_space_lost(previous: Catalog, next: Catalog) -> bool {
 priv fn forget_lost_reads(mut s: Shell, window: u64, own: bool, next: Catalog) needs { Store } {
     s.navigation = NavigationButtons {}
     if s.menu.mode == .NavigateBack || s.menu.mode == .NavigateForward { close_pane_menu(mut s) }
-    cancel_preview(mut s.find)
-    if s.find.ticket != 0 || s.find.pending || !s.find.rows.is_empty() || !s.results.is_empty() {
-        if s.find.ticket != 0 || s.find.pending { let _ = request(.CancelSearch, window, .Cancel(.Clear), "") }
-        let term = !s.find.options.term.trim().is_empty()
-        reset_find_space(mut s)
-        s.results.clear()
-        s.dock_offsets[3] = 0
-        if s.field == .Search { s.cursor = 0 }
-        if term { s.find.notice = "검색 권한이 변경되었습니다. 다시 검색하세요." }
-    }
+    forget_search_access(mut s, window, own)
     // Comments, sharing and publishing describe the selected document.
     if s.sidebar >= 7 && s.sidebar <= 9 && (own || entry_index(next, s.catalog.selected).is_none()) {
         s.rows.clear()
@@ -77,22 +91,24 @@ priv fn forget_lost_reads(mut s: Shell, window: u64, own: bool, next: Catalog) n
         forget_inbox(mut s)
         s.pins.clear()
     }
-    assert s.find.ticket == 0 && s.find.peek.is_none() && s.find.fetching.is_none() && s.find.rows.is_empty()
+    assert s.find.ticket == 0 && s.find.target.is_none() && s.find.fetching.is_none() && s.find.rows.is_empty()
     assert !own || (s.inbox.is_empty() && s.pins.is_empty())
 }
 
-// Called by apply_catalog before the catalog changes. Parked windows of the
-// same scope share what it read; other scopes check theirs when entered.
-// Ordinary refreshes and moves inside the organization keep everything.
+// An account revision invalidates even completed searches in other windows.
+// Only windows sharing the affected scope lose document-specific reads.
 priv fn forget_lost_access(mut app: Editor, next: Catalog) needs { Store } {
     let own = own_access_lost(app.shell.catalog, next)
-    if !own && next.heldDocuments.is_none() && !listed_space_lost(app.shell.catalog, next) { return }
+    let revised = app.shell.catalog.accessRevision != next.accessRevision
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
     forget_lost_reads(mut app.shell, app.window, own, next)
     for w in mut app.windows {
-        if !in_scope(w.shell.catalog, organization, space) { continue }
         let id = w.id
-        forget_lost_reads(mut w.shell, id, own, next)
+        if in_scope(w.shell.catalog, organization, space) {
+            forget_lost_reads(mut w.shell, id, own, next)
+        } else if revised && !w.shell.file && w.shell.catalog.accessRevision != next.accessRevision {
+            forget_search_access(mut w.shell, id, false)
+        }
     }
 }

@@ -14,7 +14,7 @@ priv fn disabled_scope(pick: ShellPick) -> bool {
 priv fn picked_button(f: ShellFrame, pick: ShellPick) -> Option<Part> {
     let .Some(i) = pick.part else { return .None }
     let p: view Part = f.parts[i]
-    if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == .DockTool)) { return .None }
+    if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == .DockTool || p.op == .Search)) { return .None }
     let .Some(hit) = pick.hit else { return .None }
     if hit.op != p.op || hit.a != p.a || hit.b != p.b { return .None }
     .Some(logical_part(f, i))

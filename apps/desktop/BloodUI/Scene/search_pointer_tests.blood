@@ -1,0 +1,85 @@
+namespace outline
+
+test "a search result uses the editor hit test at the clicked column rather than the highlighted match" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = loaded_search_fixture()
+        app.unbound = true
+        reflow(mut app)
+        let tab = current_tab(app.shell)
+        let sheet: view Sheet = app.others[0]
+        assert sheet.search && sheet.index == .Some(1)
+        let caret = caret_box(sheet.layout, 4)
+        let x = sheet.bounds.x + caret.x
+        let y = sheet.bounds.y + caret.y + caret.h * 0.5 - sheet.scroll
+        let event = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x, y }
+        let assert .Some(click) = search_click_at(sheet, app.docs[1].input, event, 7)
+        assert click.column == 4
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        let request = PanelRequest { window: app.window, panel: .Search, command: .FindResult,
+                                     target: 42, text: "1", ranges: [],
+                                     findBody: .Some(FindBodyRow { revision: 7, index: 0 }) }
+        expect_store(.Panel, 2, .None, std.json.encode(request))
+        let mark = FindMark { row: 0, start: 8, length: 2, selected: true, index: 1 }
+        reply_store(std.json.encode(PanelState { jump: 2, line: 1, start: 8, length: 2, searchMarks: [mark] }))
+        expect_store(.RetainOpen, 0, .None, "[2]")
+        expect_store(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
+        assert dispatch(mut app, event, "")
+        assert app.active == 1 && app.shell.field == .Idle && current_tab(app.shell) == tab
+        assert app.docs[1].input.saved.selection.span == caret_at(4) && app.text_drag.is_some()
+        assert app.shell.find.confirmed is .Some(found) && found.selected[0].start == 8
+        assert !app.reveal_pending && app.search_click.is_none() && StoreScript.finish() == 0
+    }
+}
+
+test "a delayed search click resolves its column against the verified row after the IDs change" {
+    let doc = Buffer { id: 42, input: field_input("예산 검토 후 예산 확정") }
+    doc.input.saved.tree.rows[0].id = 10
+    let result = PanelState { jump: 42, line: 10, start: 8, length: 2 }
+    let click = SearchClick { document: 0, source: FindBodyRow { revision: 7, index: 0 },
+                              text: doc.input.base.text.clone(), column: 4, affinity: .Downstream }
+    position_search_result(mut doc, result, .Some(click.clone()))
+    assert doc.input.saved.selection.span == caret_at(4)
+    click.text = "다른 문서"
+    position_search_result(mut doc, result, .Some(click))
+    assert doc.input.saved.selection.span == caret_at(8)
+}
+
+test "a pending result never applies a click on the previous document to the next result" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = loaded_search_fixture()
+        expect_store(.PreviewResult, 2, .Value(42), "")
+        assert step_find(mut app, .NextChoice)
+        reflow(mut app)
+        let bounds = app.others[0].bounds
+        let event = pointer_at(.MouseDown, bounds.x + 25.0, bounds.y + 12.0)
+        assert dispatch(mut app, event, "")
+        assert app.shell.field == .Search && app.shell.find.fetching == .Some(2)
+        assert app.search_click.is_none() && !app.panel_pending && StoreScript.finish() == 0
+    }
+}
+
+test "a click delivered to another window installs the full document before selecting the repeated row" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["반복 행"], 0)
+        app.docs[1].section = true
+        let tab = current_tab(app.shell)
+        let hit = FindSection { line: 2, row: "second", access: 0, revision: 7, personal: false, privateRevision: 0 }
+        let mark = FindMark { row: 0, start: 0, length: 2, selected: true, index: 0 }
+        let result = PanelState { jump: 2, line: 2, findSection: .Some(hit.clone()), searchMarks: [mark] }
+        let click = SearchClick { document: 2, source: FindBodyRow { revision: 7, index: 1 },
+                                  text: "반복 행", column: 3, affinity: .Downstream }
+        expect_store(.WholeDocument, 2, .None, std.json.encode(hit))
+        reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"반복 행"},{"id":2,"parent":0,"text":"반복 행"}]}"#)
+        expect_store(.AttachmentLabels, 2, .None, "")
+        let arrival = FindArrival { window: app.window, tab, result, click: .Some(click) }
+        assert finish_find_arrival(mut app, arrival)
+        assert !app.docs[1].section && current_row(app) == 2 && current_tab(app.shell) == tab
+        let expected = caret_at(app.docs[1].input.base.lines[1].start + 3)
+        assert app.docs[1].input.saved.selection.span == expected
+        assert app.shell.find.confirmed is .Some(found) && found.selected[0].start == 0
+        assert StoreScript.finish() == 0
+    }
+}

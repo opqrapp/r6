@@ -12,7 +12,7 @@
 // dp_store_expect: the same op, arguments and bytes, in order. A listed call
 // succeeds with an empty reply unless dp_store_reply sets a result.
 // The desktop and service-test builds link Bridge.m.
-enum { SCRIPT_CALLS = 16, SCRIPT_BYTES = 1024, SCRIPT_REPLY = 256 };
+enum { SCRIPT_CALLS = 16, SCRIPT_BYTES = 1024, SCRIPT_REPLY = 4096 };
 
 typedef struct {
     uint64_t op, document, argument;

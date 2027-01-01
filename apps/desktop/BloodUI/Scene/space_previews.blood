@@ -32,6 +32,7 @@ priv fn reset_previews(mut app: Editor, mut next: Catalog) needs { Store } {
 }
 
 priv fn reset_space_tree(mut s: Shell, account: bool) {
+    s.pendingPin = 0
     if account {
         s.spaceTree = SpaceTree {}
         return
@@ -110,7 +111,7 @@ priv fn poll_open_preview(mut app: Editor, id: u64) -> bool needs { Store } {
 
 priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
     if app.shell.catalog.spaces.is_empty() { return false }
-    let changed = false
+    let changed = poll_remote_favorite(mut app)
     let spaces = Vec.new<u64>()
     let closed = Vec.new<u64>()
     for item in app.shell.catalog.spaces {

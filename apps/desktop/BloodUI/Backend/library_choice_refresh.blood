@@ -97,6 +97,7 @@ priv fn install_remote_choice(mut b: Backend, remote: AccountWorkspace) needs { 
             copies[i].published = remote.published
             copies[i].name = remote.name.clone()
             copies[i].access = workspace_access(remote)
+            copies[i].documentKey = shared_copy_locator(remote)
             if primary && (selected == copies.len() || copies[i].isDefault == .Some(true)) &&
                visible_copy(b.library, copies[i], b.profile) {
                 selected = i

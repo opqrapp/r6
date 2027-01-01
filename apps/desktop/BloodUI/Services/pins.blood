@@ -139,3 +139,33 @@ priv fn pin_destinations(catalog: PinCatalog) -> Vec<PinDestination> {
     }
     result
 }
+
+// Membership and the display order are committed together. Hidden workspaces
+// keep their positions while a drag reorders only the currently visible slots.
+@derive(std.Json)
+priv struct SavedPins {
+    spaces: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    order: Vec<str> = []
+    remoteNames: Map<str, str> = Map.new<str, str>()
+}
+
+priv fn move_visible_pin(mut order: Vec<str>, rows: Map<str, PanelRow>, source: u64, target: u64)
+    fails { Issue } {
+    let slots = Vec.new<u64>()
+    let keys = Vec.new<str>()
+    let from: Option<u64> = .None
+    let to: Option<u64> = .None
+    for i in 0..order.len() {
+        let .Some(row) = rows.get_view(order[i]) else { continue }
+        if arg_value(row.b) == source { from = .Some(keys.len()) }
+        if arg_value(row.b) == target { to = .Some(keys.len()) }
+        slots.push(i)
+        keys.push(order[i].clone())
+    }
+    let .Some(start) = from else { fail invalid_entry() }
+    let .Some(end) = to else { fail invalid_entry() }
+    let .Ok(key) = try keys.remove(start) else { fail invalid_entry() }
+    let .Ok(_) = try keys.insert(end, move key) else { fail invalid_entry() }
+    assert keys.len() == slots.len()
+    for i in 0..slots.len() { order[slots[i]] = keys[i].clone() }
+}

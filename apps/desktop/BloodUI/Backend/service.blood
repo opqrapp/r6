@@ -3,16 +3,26 @@ namespace outline
 priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
     if request.command != .FindResult { fail invalid_entry() }
-    let value = search_service(mut b, .FindResult, request.target, 0, request.text)?
+    if !search_reply_bound(b, request) { fail find_revoked() }
+    let index = find_number(request.text)?
+    let value = search_select(mut b, .FindResult, request.target, index, document, .None, request.findBody)?
     let .Ok(state) = try std.json.decode<PanelState>(value) else { fail invalid_entry() }
     if state.pending {
         b.search_document = document
         b.opening_search = .Some(request.clone())
+    } else if state.openedFile != 0 {
+        let key = space_for(b, state.openedFile)
+        let space = b.spaces[space_index(b, key)?].clone()
+        org_check(b, space)?
+        let item = attachment_item(b, space, state.openedFile)?
+        let path = stage_explorer_file(mut b, space, item)?
+        return std.json.encode(PanelState { searchFilePath: path })
     } else if state.switched {
         let key = space_for(b, state.jump)
         org_check(b, b.spaces[space_index(b, key)?])?
         activate_choice(mut b, key)?
         b.selected = state.jump
+        rebind_find_session(mut b, request.target, key)
     }
     value
 }
@@ -186,7 +196,6 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
     }
     let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
     if unbound && (op == .LoadPreferences || op == .SavePreferences) { return "" }
-    if unbound && op == .ListPins { return "[]" }
     // A different window can still reload a document or relabel its attachments.
     if unbound && (op == .ReloadDocument || op == .AttachmentLabels) { check_open_elsewhere(b, a)? }
     else if !unbound || !org_free_op(op) { let _ = current_space(b)? }
@@ -194,7 +203,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .ResumeHistory | .ResumeParked => resume_edits(mut b, a, op == .ResumeParked)?
         .SlideBack | .SlideForward | .SlideStart | .SlideEnd => backend_slide(mut b, a, op, arg is .KeepHistory, value)?
         .FirstSection | .PreviousSection | .NextSection | .LastSection | .WholeDocument =>
-            backend_section(mut b, a, op)?
+            backend_section(mut b, a, op, value)?
         .OpenDocument | .ReloadDocument => if arg is .RestoreTab { restore_tab_document(mut b, a, value)? }
             else { backend_open_document(mut b, a, op == .ReloadDocument, arg is .AllowSection)? }
         .SaveDocument | .QueueDocument => save_with_history(mut b, a, value, c, op == .QueueDocument)?
@@ -238,7 +247,15 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .StartSearch | .PollSearch | .PreviewResult | .PollPreview |
         .CancelPreview | .ValidatePreview => search_service(mut b, op, a, c, value)?
         .ListPins | .ToggleBranchPin | .OpenBranchPin | .RemovePin | .ToggleFavorite |
-        .MovePin => backend_pins(mut b, op, a, c)?
+        .MovePin => {
+            let window = if op == .ToggleFavorite && !value.is_empty() { find_number(value)? } else { 0u64 }
+            if op == .ListPins && !value.is_empty() { return poll_remote_pin(mut b, find_number(value)?, a)? }
+            if op == .ToggleFavorite && space_for(b, c) != b.active {
+                let space = b.spaces[space_index(b, space_for(b, c))?].clone()
+                if space.root.is_empty() { return begin_remote_pin(mut b, space, c, window)? }
+            }
+            backend_pins(mut b, op, a, c, window)?
+        }
         .RecoveryFolder => recovery_folder(b)?
         .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview => sidebar_preview(mut b, op, a, c, value)?
         .CreationChoices => creation_choices(mut b, a)?

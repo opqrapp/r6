@@ -92,12 +92,13 @@ bool dp_find_valid(const uint8_t *pattern, size_t count, bool exact) {
 // Stop inside ICU backtracking as well as between matches. Return the count of
 // nonempty ranges, with a separate flag for a zero-width match.
 uint64_t dp_find_matches(const uint8_t *pattern, size_t length, bool exact, uint64_t deadline,
-                         const uint8_t *bytes, size_t count, uint64_t *out, size_t capacity) {
+                         const uint8_t *bytes, size_t count, uint64_t skip, uint64_t *out, size_t capacity) {
     @autoreleasepool {
         NSRegularExpression *regex = compile(pattern, length, exact);
         if (!regex || capacity < 3) return UINT64_MAX;
         NSString *source = string(bytes, count);
         __block size_t i = 1;
+        __block uint64_t remaining = skip;
         __block bool failed = false;
         out[0] = 0;
         [regex enumerateMatchesInString:source
@@ -111,6 +112,8 @@ uint64_t dp_find_matches(const uint8_t *pattern, size_t length, bool exact, uint
             }
             if (!result) return;
             if (!result.range.length) { out[0] = 1; return; }
+            // Keep the full source range for lookbehind and line anchors on later pages.
+            if (remaining) { remaining--; return; }
             NSRange range = [source rangeOfComposedCharacterSequencesForRange:result.range];
             out[i++] = range.location;
             out[i++] = range.length;

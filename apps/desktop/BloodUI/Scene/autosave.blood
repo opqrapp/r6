@@ -15,6 +15,7 @@ priv struct PendingWrite {
 priv fn acknowledge(mut app: Editor, i: u64, write: PendingWrite) needs { Store } {
     assert write.id == app.docs[i].id && write.version <= app.docs[i].input.version
     app.docs[i].saved = write.version
+    mark_find_stale(mut app)
     if write.tokens {
         let id = app.docs[i].id
         app.docs[i].tokens = document_tokens(id)

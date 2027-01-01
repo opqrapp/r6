@@ -82,6 +82,11 @@ priv struct WirePanelRow {
     a: u64 = 0
     b: u64 = 0
     branch: u64 = 0
+    pinSpace: u64 = 0
+    @std.Json(omit_empty)
+    pinSource: str = ""
+    @std.Json(omit_empty)
+    pinOwner: str = ""
     excerpt: FindExcerpt = FindExcerpt {}
 }
 
@@ -91,6 +96,7 @@ impl std.Json for PanelRow {
             directoryMenu: row.directoryMenu.clone(),
             organization: row.organization.clone(), confirmation: row.confirmation.clone(),
             title: row.title.clone(), detail: row.detail.clone(), op: row.op, a: arg_code(row.a), b: arg_code(row.b),
+            pinSpace: row.pinSpace, pinSource: row.pinSource.clone(), pinOwner: row.pinOwner.clone(),
             branch: row.branch, excerpt: row.excerpt.clone(), comment: row.comment.clone()
         }
         wire.to_json(mut out, mut at)
@@ -106,6 +112,7 @@ impl std.Json for PanelRow {
         PanelRow {
             directoryMenu: move wire.directoryMenu,
             organization: move wire.organization, confirmation: move wire.confirmation,
+            pinSpace: wire.pinSpace, pinSource: move wire.pinSource, pinOwner: move wire.pinOwner,
             title: move wire.title, detail: move wire.detail, op, a: command_arg(op, wire.a),
             b: command_option(op, wire.b), branch: wire.branch, excerpt: move wire.excerpt, comment: move wire.comment
         }

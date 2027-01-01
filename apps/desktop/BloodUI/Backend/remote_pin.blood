@@ -1,0 +1,101 @@
+namespace outline
+
+priv struct RemotePin {
+    handle: u64
+    original: WorkspaceEntry
+    pinned: bool
+}
+
+priv fn begin_remote_pin(mut b: Backend, space: Workspace, handle: u64, window: u64)
+    -> str needs { Disk, SQLite, Defaults, Workers } fails { Issue } {
+    if b.offline { fail Issue { message: "온라인에서 다시 시도해 주세요." } }
+    let key = "$window:pins"
+    if b.previews.contains(key) { fail sync_busy() }
+    let _ = pin_access(b, space)?
+    let original = preview_snapshot(b, space.key, window, handle)?
+    if original.kind != "document" || original.personal ||
+       (!space.grant.is_empty() && space.grant != original.id) { fail invalid_entry() }
+    let saved = read_saved_pins(b)?
+    let stored = saved.spaces.lookup(pin_scope(space)) ?? []
+    let pinned = stored.contains("document:${original.id}")
+    let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "preview", id: space.remote.clone() }
+    let job = start_library_worker(mut b, task)?
+    // CancelSpacePreview(window, all) also cancels this window's outstanding toggle.
+    b.previews.insert(key, PreviewRead { job, space: space.key, revision: b.access_revision,
+        pin: .Some(RemotePin { handle, original, pinned }) })
+    "$job"
+}
+
+priv fn write_saved_pins(b: Backend, saved: SavedPins) needs { Defaults } fails { Issue } {
+    let data = std.json.encode(saved)
+    if data.len() > 0x1000000 { fail account_size() }
+    setting_write(b.suite, "${org_choice_key(b)}.pins", data, false)?
+}
+
+// A successfully verified entry list supersedes stored labels even when
+// a concurrent rename or deletion prevents the requested toggle.
+priv fn refresh_remote_pins(mut b: Backend, space: Workspace, ticket: u64, entries: Vec<WorkspaceEntry>,
+                            pin: Option<RemotePin> = .None)
+    needs { Disk, SQLite, Defaults } fails { Issue } {
+    if !space.root.is_empty() || ticket < (b.pin_checks.lookup(space.key) ?? 0) {
+        if pin.is_some() { fail revision_conflict() }
+        return
+    }
+    let _ = pin_access(b, space)?
+    b.pin_checks.insert(space.key, ticket)
+    let scope = pin_scope(space)
+    let saved = read_saved_pins(b)?
+    let stored = saved.spaces.lookup(scope) ?? []
+    if stored.is_empty() && pin.is_none() { return }
+    let index = workspace_index(entries)
+    let changed = false
+    for key in stored {
+        let .Some(target) = parse_pin(key) else { continue }
+        if target.branch { continue }
+        let label = "$scope:$key"
+        if index.get_view(target.id) is .Some(item) && item.kind == "document" && !item.personal &&
+           (space.grant.is_empty() || space.grant == item.id) {
+            let name = search_prefix(item.name, 200)
+            if saved.remoteNames.lookup(label) == .Some(name.clone()) { continue }
+            saved.remoteNames.insert(label, move name)
+            changed = true
+        } else if saved.remoteNames.remove(label).is_some() { changed = true }
+    }
+    if changed {
+        write_saved_pins(b, saved)?
+        let _ = b.preview_changes.insert(space.key)
+    }
+    let .Some(request) = pin else { return }
+    let id = request.original.id.clone()
+    if stored.contains("document:$id") != request.pinned { fail revision_conflict() }
+    let change = PinChange { stored, source: id.clone(), target: "", favorites: [], documents: [] }
+    let selection = checked_pin_change(space, index, move change, .ToggleFavorite, .Some(request.original.clone()))?
+    update_pin_order(mut saved, scope, selection)
+    if !request.pinned { saved.remoteNames.insert("$scope:document:$id", search_prefix(request.original.name, 200)) }
+    write_saved_pins(b, saved)?
+}
+
+priv fn poll_remote_pin(mut b: Backend, window: u64, ticket: u64)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, Defaults, AuthHost } fails { Issue } {
+    let key = "$window:pins"
+    let .Some(current) = b.previews.get_view(key) else { fail revision_conflict() }
+    if ticket == 0 || current.job != ticket { fail revision_conflict() }
+    let .Some(job) = b.previews.remove(key) else { fail revision_conflict() }
+    errdefer worker_cancel(ticket)
+    if job.revision != b.access_revision || b.offline { fail revision_conflict() }
+    let .Some(reply) = library_reply(ticket)? else {
+        b.previews.insert(key, move job)
+        return ""
+    }
+    let space = b.spaces[space_index(b, job.space)?].clone()
+    if reply.error is .Some(error) {
+        library_access_error(mut b, space.remote, reply)?
+        fail error.clone()
+    }
+    verify_preview_choice(space, reply)?
+    let .Some(pin) = job.pin else { fail invalid_entry() }
+    let visible = preview_snapshot(b, space.key, window, pin.handle)?
+    if !matches_preview(pin.original, visible) { fail revision_conflict() }
+    refresh_remote_pins(mut b, space, ticket, reply.preview, job.pin)?
+    backend_pins(mut b, .ListPins, 0, 0)?
+}

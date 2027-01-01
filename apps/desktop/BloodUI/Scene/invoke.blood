@@ -51,6 +51,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     let returning = returning_layout(app, op, a)
     let close_search = field == .Search && (op == .Dismiss || (search_tool && (b == .ToggleTool || b == .HideTool)))
     if close_search {
+        if op == .Dismiss { cancel_find_navigation(mut app.shell) }
         remember_find_position(mut app.shell)
         if !app.shell.find.pending { remember_query(mut app.shell.find) }
     }

@@ -24,10 +24,24 @@ priv fn search_title_preview(mut b: Backend, handle: u64, value: str)
     render_find_result(mut b, session, .None, move target)?
 }
 
-priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64)
+priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64, document: u64 = 0,
+                      displayed: Option<u64> = .None, body: Option<FindBodyRow> = .None)
     -> str needs { Workers, SQLite, Disk, RankEntropy, DocumentImages, Defaults } fails { Issue } {
     let i = search_index_for(b, ticket)?
-    if op == .ValidatePreview { return "" }
+    if op == .ValidatePreview {
+        // A failed response can follow a successful service-side replacement.
+        // Only restore a body still covered by this exact document's grant.
+        if displayed is .Some(expected) {
+            let session: view FindSession = b.finding.windows[i]
+            let .Some(actual) = session.viewing else { fail find_revoked() }
+            let hits: view Vec<FindHit> = session.results.hits
+            if actual >= hits.len() || expected >= hits.len() || hits[actual].document != hits[expected].document {
+                fail find_revoked()
+            }
+        }
+        validate_find_view(b, b.finding.windows[i])?
+        return ""
+    }
     if op == .CancelPreview {
         cancel_find_jobs(b.finding.windows[i], true)
         clear_find_preview(mut b.finding.windows[i])
@@ -41,8 +55,11 @@ priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64)
     let continuation = op == .PollPreview || (opening && b.finding.windows[i].preview is .Some(job) && job.opening)
     if !continuation {
         cancel_find_jobs(b.finding.windows[i], true)
-        clear_find_preview(mut b.finding.windows[i])
-        if other { find_start_fetch(mut b, i, index, opening)? }
+        // A replacement read owns the worker, not the document still on screen.
+        b.finding.windows[i].preview = .None
+        if opening { clear_find_preview(mut b.finding.windows[i]) }
+        else { validate_find_view(b, b.finding.windows[i])? }
+        if other { find_start_fetch(mut b, i, index, if opening { .Some(document) } else { .None })? }
     }
     if other {
         if !continuation || !find_completed_fetch(mut b, i, index, opening)? {
@@ -52,8 +69,22 @@ priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64)
     } else if continuation { fail find_changed() }
     let space = if other { find_destination(mut b, doc)? } else { current_space(b)? }
     if space.db == 0 || find_source_id(space) != doc.workspace { fail find_revoked() }
+    if doc.file {
+        let source = authorized_find_source(b, space, false)?
+        if !source.grant.is_empty() { fail find_revoked() }
+        check_search_binding(space, source)?
+        let handle = handle_for(mut b, space.key, doc.id)
+        let item = backend_entry(b, space, handle)?
+        if item.kind != "file" || item.name != doc.title || item.personal { fail find_changed() }
+        if opening { return std.json.encode(PanelState { openedFile: handle }) }
+        let page = preview_file_name(b.finding.windows[i], index, handle, item)?
+        clear_find_preview(mut b.finding.windows[i])
+        b.finding.windows[i].viewing = .Some(index)
+        b.finding.windows[i].asset_space = space.key
+        return page
+    }
     let target = read_find_target(mut b, space, doc.id, opening)?
-    if opening { return commit_find_result(mut b, i, index, move target)? }
+    if opening { return commit_find_result(mut b, i, index, move target, body)? }
     render_find_result(mut b, .Some(i), .Some(index), move target)?
 }
 
@@ -61,8 +92,15 @@ priv fn search_service(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
     if op == .StartSearch { return start_search(mut b, a, c, value)? }
     if op == .PollSearch { return poll_search(mut b, a, c)? }
-    if op == .PreviewResult && c == 0 { return search_title_preview(mut b, a, value)? }
-    if op == .FindResult { return search_select(mut b, op, a, find_number(value)?)? }
-    if op == .PreviewResult || op == .PollPreview || op == .CancelPreview || op == .ValidatePreview { return search_select(mut b, op, c, a)? }
+    if op == .PreviewResult && c == 0 {
+        if b.active == 0 { fail find_revoked() }
+        return search_title_preview(mut b, a, value)?
+    }
+    if op == .FindResult { return search_select(mut b, op, a, find_number(value)?, c)? }
+    if op == .ValidatePreview {
+        let displayed: Option<u64> = if value.is_empty() { .None } else { .Some(find_number(value)?) }
+        return search_select(mut b, op, c, a, 0, displayed)?
+    }
+    if op == .PreviewResult || op == .PollPreview || op == .CancelPreview { return search_select(mut b, op, c, a)? }
     fail invalid_entry()
 }

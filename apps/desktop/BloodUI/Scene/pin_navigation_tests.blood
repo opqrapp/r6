@@ -1,0 +1,100 @@
+namespace outline
+
+priv fn expect_account_pins(document: u64, response: str = "[]") needs { StoreScript } {
+    expect_store(.ListPins, document, .None, "")
+    reply_store(response)
+}
+
+test "adding a preview document to favorites leaves the editing tab in its workspace" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.unbound = true
+        let tab = current_tab(app.shell)
+        let hit = Hit { op: .PreviewDocument, a: .Value(31), b: .Value(14), rect: area(0.0, 0.0, 240.0, 24.0) }
+        preview_select(mut app.shell, 14, 31, 0)
+        assert space_item_menu(app.shell, hit)[1].title == "즐겨찾기에 추가"
+        expect_store(.ToggleFavorite, 21, .Value(31), std.text.show(app.window))
+        reply_store(r#"[{"title":"기록","op":607,"a":31,"b":31,"pinSpace":14,"pinSource":"회사"}]"#)
+        assert branch_pins(mut app, .ToggleFavorite, 31)
+        assert space_item_menu(app.shell, hit)[1].title == "즐겨찾기에서 제거"
+        assert current_tab(app.shell) == tab && app.shell.catalog.selected == 21
+        assert app.shell.catalog.activeSpace == 13 && app.shell.pins[0].pinSpace == 14
+
+        let query = PanelRequest { window: app.window, panel: .Workspace, command: .OpenPin, target: 14, text: "31", ranges: [] }
+        expect_store(.Panel, 21, .None, std.json.encode(query))
+        reply_store(r#"{"pending":true}"#)
+        assert open_pin(mut app, .OpenPin, hit.a, hit.a) && app.panel_pending
+        assert !update_panel(mut app, false, "접근할 수 없습니다.")
+        assert current_tab(app.shell) == tab && app.shell.catalog.activeSpace == 13
+        assert app.shell.pins.len() == 1 && app.shell.pins[0].a == hit.a
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "favorite rows keep different sources and expose their complete paths" {
+    provide { GlyphMeasure } {
+        let s = tree_shell_fixture()
+        s.theme.style = .Figma
+        assert toggle_tool(mut s, 2, .ShowTool)
+        for id in [11u64, 12u64] {
+            let source = if id == 11 { "프로젝트 디자인 서울" } else { "프로젝트 디자인 부산" }
+            let item = value_arg(id + 20)
+            s.pins.push(PanelRow { title: "일지", detail: "회의록", op: .OpenPin, a: item, b: item, pinSpace: id, pinSource: source })
+        }
+        let frame = shell_frame(s, 1100.0, 740.0)
+        prepare_pin_labels(mut s, frame)
+        let .Some(a) = s.pins[0].pinLabel else { assert false; return }
+        let .Some(b) = s.pins[1].pinLabel else { assert false; return }
+        assert a.text != b.text
+        let branch = PanelRow { title: "색상 결정", detail: "노트  ›  회의록", pinSource: "디자인", pinOwner: "회의록", op: .OpenBranchPin }
+        assert short_pin_path(branch, 140.0, 0) == "디자인 / 회의록"
+        let rendered = shell_frame(s, 1100.0, 740.0)
+        let count = 0u64
+        for p in rendered.parts {
+            if p.op != .OpenPin { continue }
+            assert control_help(s, p) == "일지 · ${full_pin_path(s.pins[count])}"
+            count += 1
+        }
+        assert count == 2
+    }
+}
+
+test "an account launch without an active workspace still loads favorites before preview menus" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        let catalog = organization_catalog(10, 0, 0)
+        catalog.spaces = [ExplorerSpace { id: 14, organization: 9, group: "회사", name: "기록", canTransfer: false }]
+        expect_account_pins(0, r#"[{"title":"일지","op":607,"a":31,"b":31,"pinSpace":14,"pinSource":"기록"}]"#)
+        assert apply_catalog(mut app, std.json.encode(catalog), true, true)
+        assert no_workspace(app.shell.catalog) && app.shell.favorites == [31]
+        let hit = Hit { op: .PreviewDocument, a: .Value(31), b: .Value(14), rect: area(0.0, 0.0, 200.0, 24.0) }
+        assert space_item_menu(app.shell, hit)[1].title == "즐겨찾기에서 제거"
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a pending remote favorite stays in its window and rejects a second toggle" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.unbound = true
+        let tab = current_tab(app.shell)
+        preview_select(mut app.shell, 14, 31, 0)
+        expect_store(.ToggleFavorite, 21, .Value(31), std.text.show(app.window))
+        reply_store("72")
+        assert branch_pins(mut app, .ToggleFavorite, 31)
+        preview_select(mut app.shell, 15, 32, 0)
+        assert !branch_pins(mut app, .ToggleFavorite, 32) && !app.shell.message.is_empty()
+        expect_store(.ListPins, 72, .None, std.text.show(app.window))
+        reply_store("")
+        assert !poll_remote_favorite(mut app) && app.shell.pendingPin == 72
+        expect_store(.ListPins, 72, .None, std.text.show(app.window))
+        reply_store(r#"[{"title":"기록","op":607,"a":31,"b":31,"pinSpace":14}]"#)
+        assert poll_remote_favorite(mut app) && app.shell.pendingPin == 0
+        assert app.shell.pins[0].a == .Value(31) && current_tab(app.shell) == tab
+        assert app.shell.catalog.activeSpace == 13 && app.shell.catalog.selected == 21
+        assert StoreScript.finish() == 0
+    }
+}

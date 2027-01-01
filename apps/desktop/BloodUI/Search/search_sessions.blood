@@ -53,6 +53,7 @@ priv struct FindSession {
     ready: bool = false
     pending: bool = false
     preview: Option<FindPreviewJob> = .None
+    viewing: Option<u64> = .None
     assets: Map<u64, str> = Map.new<u64, str>()
     asset_space: u64 = 0
     asset_personal: bool = false
@@ -77,6 +78,7 @@ priv fn find_session(state: FindSessions, ticket: u64, revision: u64) -> u64 fai
 
 priv fn clear_find_preview(mut session: FindSession) {
     session.preview = .None
+    session.viewing = .None
     session.assets = Map.new<u64, str>()
     session.asset_space = 0
     session.asset_personal = false
@@ -87,8 +89,11 @@ priv fn end_find_session(mut state: FindSessions, window: u64, reason: SearchCan
         if state.windows[i].window != window { continue }
         // Closing the panel preserves the handle used by Find Next. IME
         // composition invalidates the old ticket but can reuse the local catalog.
-        if reason == .ClosePanel { state.windows[i].closed = true; clear_find_preview(mut state.windows[i]) }
-        else { let _ = state.windows.try_remove(i) }
+        if reason == .ClosePanel {
+            state.windows[i].closed = true
+            if state.windows[i].preview is .Some(job) && job.opening { break }
+            clear_find_preview(mut state.windows[i])
+        } else { let _ = state.windows.try_remove(i) }
         break
     }
     if reason == .ClosePanel || (reason != .KeepCatalog && state.windows.is_empty()) { state.cache.clear() }
@@ -109,12 +114,23 @@ priv fn begin_find_session(mut state: FindSessions, move session: FindSession) f
     state.windows.push(move session)
 }
 
-priv fn poll_find_session(mut state: FindSessions, window: u64, ticket: u64, revision: u64) -> str fails { Issue } {
+priv fn poll_find_session(mut state: FindSessions, window: u64, ticket: u64, revision: u64,
+                          known: Vec<u64> = []) -> str fails { Issue } {
     let i = find_session(state, ticket, revision)?
     if state.windows[i].window != window { fail find_revoked() }
     if !state.windows[i].ready { return "" }
     let global = state.windows[i].options.flags & 1 == 0
     let page = results_page(state.windows[i].results, ticket, global, state.windows[i].pending)
+    if !known.is_empty() {
+        assert known.len() == state.windows[i].results.documents.len()
+        for row in 0..page.rows.len() {
+            let doc = state.windows[i].results.hits[row].document
+            page.rows[row].excerpt.knownDocument = known[doc]
+        }
+    }
+    if page.more && !page.pending {
+        page.next = next_find_page(state.windows[i].results, state.windows[i].options.after)?
+    }
     state.windows[i].ready = false
     std.json.encode(page)
 }

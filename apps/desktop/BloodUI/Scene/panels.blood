@@ -4,6 +4,16 @@ namespace outline
 priv struct PublicationContext { name: str, location: str, active: bool }
 
 @derive(std.Json)
+priv struct FindSection {
+    revision: i64
+    access: u64
+    personal: bool
+    privateRevision: i64
+    line: u64
+    row: str
+}
+
+@derive(std.Json)
 priv struct PanelState {
     @std.Json(omit_empty)
     organizationChanged: str = ""
@@ -20,12 +30,23 @@ priv struct PanelState {
     rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
+    pinJump: bool = false
+    searchFilePath: str = ""
+    @std.Json(omit_empty)
+    searchMarks: Vec<FindMark> = []
+    @std.Json(omit_empty)
+    findSection: Option<FindSection> = .None
     refreshAccess: bool = false, notice: str = ""
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
 }
 
 @derive(std.Json)
+priv struct FindBodyRow { revision: i64, index: u64 }
+
+@derive(std.Json)
 priv struct PanelRequest {
+    @std.Json(omit_empty)
+    findBody: Option<FindBodyRow> = .None
     window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange>
     @std.Json(omit_empty)
     initialAccess: Vec<RegistrationGrant> = []
@@ -49,6 +70,8 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         organization_input_error(mut app.shell, data)
         return false
     }
+    let search = app.requested_panel == .Some(.Search)
+    let click = std.mem.replace(mut app.search_click, .None)
     let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
     if !ok && creating {
         app.shell.workspace_form.pending = false
@@ -58,6 +81,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     if !ok {
         app.shell.message = data.clone()
         if tree { app.space_intent = .Idle; return false }
+        if search { fail_find_open(mut app, data); return false }
         if app.requested_panel == .Some(.Publishing) {
             app.shell.rows = [PanelRow { title: data.clone() }, PanelRow { title: "다시 읽기", op: .Refresh }]
         } else if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
@@ -78,6 +102,11 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     app.switching = switching && result.pending
     app.panel_owner = app.window
     if writing_org { return receive_organization_write(mut app, result) }
+    if search && !result.searchFilePath.is_empty() {
+        return set_effect(mut app, .OpenFile, result.searchFilePath)
+    }
+    if search && result.jump != 0 && route_find_tab(mut app, result, click) is .Some(routed) { return routed }
+    if search && result.pending { app.search_click = click.clone() }
     if tree && !result.switched {
         if result.pending { app.tree_request = true; return true }
         app.space_intent = .Idle
@@ -99,7 +128,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     if result.switched {
         let editing = app.space_intent != .Idle
-        if !switch_workspace(mut app, result.jump, creating || editing || result.openedFile != 0) { return false }
+        if !switch_workspace(mut app, result.jump, creating || editing || result.openedFile != 0, search) { return false }
         // Without a document jump, even a tabless switch must release the previous workspace.
         if result.jump == 0 { collect_documents(mut app) }
         if editing { return resume_space_action(mut app, result.activatedItem) }
@@ -112,26 +141,32 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     if result.jump != 0 {
         let id = result.jump
-        if !load_buffer(mut app, id, false) { return false }
-        if app.requested_panel == .Some(.Search) {
+        if !load_panel_buffer(mut app, result) { return false }
+        if search {
             if !commit_find_tab(mut app, id) { return false }
+        } else if result.pinJump {
+            if !preview_document(mut app, id, !app.opening_preview, true) { return false }
         } else if app.opening_preview {
             if !preview_document(mut app, id, false) { return false }
             if app.keep_explorer_focus && app.window_target == u64.MAX { explorer_select(mut app.shell, id, 0) }
         } else if !shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) { return false }
-        if app.requested_panel != .Some(.Search) {
+        if !search && !result.pinJump {
             if result.switched { reveal_tree_item(mut app, id) }
             if app.shell.dock.focus == 3 && app.shell.sidebar == 10 { app.shell.sidebar = 3 }
             else if app.shell.sidebar != 3 { app.shell.sidebar = 1 }
         }
-        if result.switched { refresh_open_search(mut app) }
+        if result.switched {
+            if search { refresh_inbox(mut app) }
+            else { refresh_open_search(mut app) }
+        }
         app.navigation.jump = true
-        if result.line != 0 && buffer_index(app, id) is .Some(i) {
+        if (result.line != 0 || click.is_some()) && buffer_index(app, id) is .Some(i) {
             restore_view(mut app, current_tab(app.shell))
-            let length = if app.requested_panel == .Some(.Search) { 0u64 } else { result.length }
-            select_find_hit(mut app.docs[i].input, result.line, result.start, length)
+            if search { position_search_result(mut app.docs[i], result, click) }
+            else { select_find_hit(mut app.docs[i].input, result.line, result.start, result.length) }
             app.reveal_pending = true
         }
+        if search { remember_search_marks(mut app, id, result.searchMarks) }
         collect_documents(mut app)
         preferences(mut app, true)
         if result.thread != 0 {
@@ -145,9 +180,11 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         if !result.rows.is_empty() { app.shell.message = result.rows[0].title.clone() }
         return true
     }
-    if app.shell.sidebar == 3 && app.requested_panel == .Some(.Search) && !result.pending && result.jump == 0 && !result.rows.is_empty() {
-        app.shell.find.notice = result.rows[0].detail.clone()
-        app.shell.message = result.rows[0].detail.clone()
+    if search && !result.pending && result.jump == 0 && !result.rows.is_empty() {
+        let row: view PanelRow = result.rows[0]
+        let reason = if row.detail.is_empty() { row.title.clone() } else { row.detail.clone() }
+        fail_find_open(mut app, reason)
+        return false
     }
     app.shell.rows = move result.rows
     cache_tools(mut app.shell)
@@ -195,12 +232,13 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
         if op != .Idle { app.shell.message = "진행 중인 요청을 먼저 완료해 주세요." }
         return false
     }
-    let opening = op == .ActivateSpace || op == .PreviewItem || op == .Sync || creates_space || op == .OpenWorkspace || op == .OpenLink || op == .FollowLink || op == .FindResult
-    if opening && all_tabs(app) >= 128 {
+    let navigation = op == .ActivateSpace || op == .PreviewItem || is_pin_open(op)
+    let opening = navigation || op == .Sync || creates_space || op == .OpenWorkspace || op == .OpenLink || op == .FollowLink || op == .FindResult
+    if opening && op != .FindResult && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
     }
-    if op == .TrashWorkspace || op == .Sync || review || op == .PreviewItem || op == .ActivateSpace {
+    if op == .TrashWorkspace || op == .Sync || review || navigation {
         for i in 1..app.docs.len() {
             if app.docs[i].input.mark.is_some() || app.docs[i].conflict {
                 app.shell.message = "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요."
@@ -211,7 +249,7 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     // A read-only editor may need this account read to regain permission to save.
     let retry = !app.writable && side == .Organizations && op == .Idle
     if side != .Publishing && !retry && !save_all(mut app) { return false }
-    if review || op == .PreviewItem || op == .ActivateSpace { report_edits(mut app) }
+    if review || navigation { report_edits(mut app) }
     if op == .TrashWorkspace || opening { preferences(mut app, true) }
     let item = target
     let ranges = Vec.new<CommentRange>()
@@ -225,7 +263,9 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     }
     let document = app.shell.catalog.selected
     let initialAccess = if op == .CreateWorkspace { app.shell.workspace_form.grants.clone() } else { [] }
-    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item,
+    let findBody: Option<FindBodyRow> = .None
+    if op == .FindResult && app.search_click is .Some(click) { findBody = .Some(click.source.clone()) }
+    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, findBody,
                                                text: text.clone(), ranges, initialAccess })
     let (ok, data) = request(.Panel, document, .None, query)
     if !ok && side == .Publishing && op == .PublicationPeriod {
@@ -234,8 +274,8 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     }
     if op != .ActivateSpace { app.space_intent = .Idle }
     app.tree_request = from_tree
-    app.opening_preview = op == .PreviewItem && !app.permanent_tree_open
-    app.keep_explorer_focus = app.opening_preview
+    app.opening_preview = (op == .PreviewItem || is_pin_open(op)) && !app.permanent_tree_open
+    app.keep_explorer_focus = app.opening_preview && op == .PreviewItem
     app.requested_panel = requested
     app.panel_document = document
     if side == .Publishing {
@@ -276,6 +316,14 @@ priv fn refresh_window_access(mut app: Editor, immediate: bool) needs { Store } 
     }
 }
 
+// A rejected open can restore the search field. Poll must report that change
+// so dispatch switches the input buffer before the next keystroke.
+priv fn apply_polled_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    let field = app.shell.field
+    let changed = update_panel(mut app, ok, data)
+    changed || field != app.shell.field
+}
+
 // Only the window that asked polls, with the document and panel it asked with,
 // until the last step answers. A window now showing another document collects
 // the reply, so the service frees its worker, but shows none of its rows.
@@ -294,7 +342,7 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     if side == .Organizations && app.shell.orgTree.wizard.busy {
         return update_panel(mut app, ok, data)
     }
-    if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
+    if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return apply_polled_panel(mut app, ok, data) }
     app.panel_pending = false
     if !ok { app.shell.message = data.clone(); return true }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
@@ -305,7 +353,7 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
         else if side == .Organizations { forget_organization_rows(mut app.shell) }
         return true
     }
-    if result.switched || result.jump != 0 { return update_panel(mut app, ok, data) }
+    if result.switched || result.jump != 0 { return apply_polled_panel(mut app, ok, data) }
     if side == .Organizations { app.shell.organizations = move result.rows }
     else if side == .Inbox { app.shell.inbox = move result.rows }
     true
@@ -322,59 +370,4 @@ priv fn offer_reread(mut s: Shell) {
     s.offset = 0
     cache_tools(mut s)
     assert s.sidebar != 4 || (s.organizations.len() == 1 && s.organizations[0].op == .Refresh)
-}
-
-priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, text: str) {
-    if publishing(shell) && !publication_input(op) { leave_modal(mut shell) }
-    else { blur_field(mut shell) }
-    shell.field = op
-    shell.target = target
-    shell.prompt = title.clone()
-    if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
-        for row in shell.rows {
-            if row.op != op || row.a != value_arg(target) { continue }
-            if row.organization is .Some(node) {
-                let impact = if op == .DeleteAgent { " · 호출 중단, 기존 답글 유지" } else { "" }
-                shell.prompt = "${node.name} · ${row.title}$impact · $title"
-            }
-            break
-        }
-    }
-    if op == .ChangeAccess || op == .Unshare || op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole {
-        for row in shell.rows {
-            if row.op != op || row.a != value_arg(target) { continue }
-            let .Some(info) = row.confirmation else { continue }
-            shell.prompt = "${info.scope} · ${info.impact} · 이메일 재입력 · ${info.member}"
-            shell.access_confirmation = .Some(info.clone())
-            break
-        }
-    }
-    shell.query = text.clone()
-}
-
-priv fn prompt_title(op: CommandOp) -> str {
-    match op {
-        .EditLink => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
-        .AddComment => "댓글 쓰기"
-        .Reply => "답글 쓰기"
-        .ShareRead => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
-        .InviteEmail => "조직에 초대할 계정의 이메일"
-        .NewPage => "새 페이지 제목"
-        .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"
-        .ApplyProposal => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
-        .RejectProposal => "이 제안을 거절하려면 ‘거절’을 입력하세요"
-        .ShareWrite => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"
-        .ReloadFile => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
-
-        .OpenLink => "권한이 있는 닷빔 문서 링크"
-        .WorkspaceRead => "이메일 · 공간 보기"
-        .WorkspaceWrite => "이메일 · 공간 편집"
-        .ReplaceWithViewer => "새 대상 이메일 · 공간 보기"
-        .ReplaceWithEditor => "새 대상 이메일 · 공간 편집"
-        .Unshare => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
-        .ChangeAccess => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
-        .ConfirmCopy => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"
-        .ConfirmMove => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
-        _ => organization_prompt(op)
-    }
 }

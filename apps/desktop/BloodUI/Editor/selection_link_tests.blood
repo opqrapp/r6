@@ -45,7 +45,7 @@ priv fn open_fixture_link(mut app: Editor) {
     start_prompt(mut app.shell, .EditLink, 2, "링크", "")
     let layout = std.mem.replace(mut app.layout, empty_layout())
     app.others.push(Sheet {
-        tab: current_tab(app.shell), pane: app.shell.active, index: 1,
+        tab: current_tab(app.shell), pane: app.shell.active, index: .Some(1), document: app.docs[1].id,
         bounds: app.bounds, scroll: app.scroll, layout
     })
     app.active = 0

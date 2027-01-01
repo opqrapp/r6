@@ -25,3 +25,34 @@ test "document and branch pins migrate once, ignore corrupt preferences and move
     let .Some(empty) = edited_pins(change, .ToggleFavorite) else { assert false; return }
     assert empty.pins.is_empty()
 }
+
+test "moving a pin across workspaces leaves an unavailable workspace in its saved slot" {
+    let rows = Map.new<str, PanelRow>()
+    rows.insert("a", PanelRow { title: "회의록", op: .OpenPin, pinSpace: 8, b: .Value(1) })
+    rows.insert("c", PanelRow { title: "회의록", op: .OpenPin, pinSpace: 9, b: .Value(2) })
+    rows.insert("d", PanelRow { title: "일정", op: .OpenBranchPin, pinSpace: 9, b: .Value(3) })
+    let order: Vec<str> = ["a", "b", "c", "d"]
+    move_visible_pin(mut order, rows, 1, 3)?
+    assert order == ["c", "b", "d", "a"]
+    assert (try move_visible_pin(mut order, rows, 2, 4)) is .Err(_)
+    assert order == ["c", "b", "d", "a"]
+    move_visible_pin(mut order, rows, 1, 2)?
+    assert order == ["a", "b", "c", "d"]
+}
+
+test "document invitations never add unrelated entries or parent names to pins" {
+    provide { SQLite } {
+        let space = Workspace { id: "local", db: 0, name: "private", root: "", grant: "one" }
+        let entries = workspace_index([
+            WorkspaceEntry { id: "parent", kind: "folder", name: "비공개 경로" },
+            WorkspaceEntry { id: "one", kind: "document", name: "초대", parent: .Some("parent") },
+            WorkspaceEntry { id: "two", kind: "document", name: "비공개 문서" }
+        ])
+        let selected: Vec<PinTarget> = [PinTarget { id: "one", branch: false }, PinTarget { id: "two", branch: false }]
+        let catalog = pin_catalog(space, entries, selected)?
+        assert catalog.entries.len() == 1 && catalog.entries.contains("one")
+        let items = pin_destinations(catalog)
+        assert items[0].path.is_empty() && items[0].title == "초대"
+        assert items[1].documentID.is_none() && items[1].title == "대상 없음"
+    }
+}

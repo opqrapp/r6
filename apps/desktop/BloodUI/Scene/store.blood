@@ -13,24 +13,6 @@ priv extern service Store {
     fn result(mut out: [u8]) -> u64 = "dp_result";
 }
 
-@derive(std.Json)
-priv struct State {
-    phase: str
-    publication: PublicationIndicator = PublicationIndicator {}
-    accountKey: str = ""
-    portrait: u64 = 0
-    login: Option<LoginPrompt> = .None
-    message: str
-    sync: str
-    writable: bool
-    changed: bool
-    stale: Vec<u64>
-    @std.Json(omit_empty)
-    previewChanges: Vec<u64> = []
-    unread: u64 = 0
-    invitations: u64 = 0
-}
-
 priv fn store_response_fits(size: u64) -> bool {
     size <= 268435456
 }
@@ -139,6 +121,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         app.waiting = false
         app.login = .None
         app.login_menu = 0
+        if no_workspace(app.shell.catalog) { reconcile_pins(mut app, false) }
     } else {
         if foreign_catalog(app, catalog) { return keep_organization(mut app) }
         if no_workspace(catalog) && !catalog.retainedTabs.is_empty() {
@@ -152,10 +135,14 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
             close_account(mut app.shell, false)
             app.shell.account_draft = ""
         }
+        mark_find_stale(mut app)
+        let access_changed = catalog_access_changed(app.shell.catalog, catalog)
         let scroll = changing_tree(mut app, catalog)
         reset_previews(mut app, mut catalog)
+        let pins_changed = access_changed || !same_scope(app.shell.catalog, catalog) ||
+                           !same_space_list(app.shell.catalog.spaces, catalog.spaces)
         // Before the scope moves: what was read where access is gone goes with it.
-        forget_lost_access(mut app, catalog)
+        if access_changed { forget_lost_access(mut app, catalog) }
         rescope_live(mut app, catalog)
         if !refresh { mark_scopes_stale(mut app) }
         catalog.selected = app.shell.catalog.selected
@@ -172,6 +159,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         // Layouts kept in an organization the account lost never return.
         if forget_lost_organizations(mut app) { collect_documents(mut app) }
         refresh_names(mut app)
+        if pins_changed { reconcile_pins(mut app, access_changed) }
         refresh_navigation(mut app)
         if !select { return true }
     }
@@ -258,140 +246,4 @@ priv fn reload_catalog(mut app: Editor) needs { Store } {
     if app.unbound { return }
     let (loaded, catalog) = request(.Catalog, 0, .None, "")
     if loaded && apply_catalog(mut app, catalog, false, false, true) { app.catalog_stale = false }
-}
-
-priv fn unavailable_store(mut app: Editor, move reason: str) -> bool {
-    app.shell.publication = PublicationIndicator {}
-    app.entry_delayed = false
-    app.login_focus = FocusScope {}
-    app.locked = app.ready
-    app.waiting = false
-    app.login = .None
-    app.login_menu = 0
-    app.writable = false
-    if reason.is_empty() { reason = "워크스페이스 상태를 확인할 수 없습니다." }
-    app.entry_message = move reason
-    true
-}
-
-priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
-    // A pending panel may receive the timer on behalf of a different key window.
-    let selected = publication_document(app.shell)
-    if !app.focused {
-        for window in app.windows {
-            if window.focused && same_scope(window.shell.catalog, app.shell.catalog) {
-                selected = publication_document(window.shell)
-                break
-            }
-        }
-    }
-    if !app.ready || app.locked || app.switching || app.unbound || !app.shell.catalog.synced { selected = 0 }
-    let (ok, data) = request(.Poll, selected, .None, "")
-    if !ok { return unavailable_store(mut app, move data) }
-    let .Ok(state) = try std.json.decode<State>(data) else {
-        if !app.ready || app.locked { return unavailable_store(mut app, "") }
-        app.shell.message = "워크스페이스 상태를 확인할 수 없습니다."
-        return true
-    }
-    if state.phase != "ready" {
-        if state.phase != "opening" && state.login.is_none() {
-            // Host setup can fail before the backend leaves idle. The Catalog
-            // request then carries the only diagnostic, including on later polls.
-            let reason = if !app.ready && state.phase == "idle" && state.message.is_empty() {
-                app.entry_message.clone()
-            } else { state.message.clone() }
-            return unavailable_store(mut app, move reason)
-        }
-        app.shell.publication = PublicationIndicator {}
-        app.locked = app.ready
-        app.waiting = state.phase == "opening"
-        if state.login is .Some(value) {
-            let prompt = value.clone()
-            prompt.feedback = login_feedback(state.message, app.shell.theme.style)
-            app.login = .Some(move prompt)
-        } else { app.login = .None }
-        if app.waiting || app.login.is_none() { app.login_menu = 0 }
-        if !opening_entry(app) { app.entry_delayed = false }
-        if app.waiting { app.login_focus = FocusScope {} }
-        app.writable = false
-        app.entry_message = state.message.clone()
-        return true
-    }
-    let changed = false
-    if !app.ready || app.locked {
-        app.entry_delayed = false
-        app.login_focus = FocusScope {}
-        app.switching = false
-        app.panel_pending = false
-        clear_wizard_session(mut app.shell)
-        for window in mut app.windows { clear_wizard_session(mut window.shell) }
-        if app.shell.orgTree.pending { forget_organization_rows(mut app.shell) }
-        app.panel_space_share = 0
-        close_space_share(mut app.shell)
-        app.web_request = .None
-        // Bind the window that was live during the lock before reading its catalog again.
-        let scoped = app.shell.catalog.activeOrganization != 0 || catalog_unchosen(app.shell.catalog)
-        // Never present the previous account's handles to the newly restored library.
-        let replacing = app.ready && !state.accountKey.is_empty() && state.accountKey != app.shell.catalog.badge.key
-        let rebound = app.ready && scoped && !replacing
-        let space = bound_space(app.shell.catalog)
-        if rebound { let _ = bind_window(mut app) }
-        let access = app.writable
-        let started = start_store(mut app, false)
-        if (!app.ready || app.locked) && app.waiting {
-            let reason = app.entry_message.clone()
-            return unavailable_store(mut app, move reason)
-        }
-        // This state predates the bind. The next poll reads the window's own.
-        if rebound { settle_rebound(mut app, access, space) }
-        if !started || rebound || replacing { return true }
-        changed = true
-    }
-    schedule_preview_changes(mut app, state.previewChanges)
-    if apply_publication_indicator(mut app.shell, state.publication) { changed = true }
-    for i in 0..app.windows.len() {
-        if !same_scope(app.windows[i].shell.catalog, app.shell.catalog) { continue }
-        if apply_publication_indicator(mut app.windows[i].shell, state.publication) { changed = true }
-    }
-    let unread = polled_unread(app, state)
-    if unread != app.shell.unread_count || state.invitations != app.shell.invitation_count {
-        app.shell.unread_count = unread
-        app.shell.invitation_count = state.invitations
-        changed = true
-    }
-    // A window without its own bound workspace never takes another's access.
-    let writable = state.writable && !app.unbound && !no_workspace(app.shell.catalog) && tab_access_ready(app.shell)
-    if app.writable != writable { changed = true }
-    app.writable = writable
-    if app.switching && app.panel_pending { return poll_panel(mut app) }
-    if poll_presence(mut app, e) { changed = true }
-    app.presence_tick = (app.presence_tick + 1) % 3
-    if app.shell.sidebar == 17 && app.presence_tick == 0 && !app.panel_pending {
-        let _ = panel_action(mut app, .Idle, 0, "")
-    }
-    let remote = state.changed || !state.stale.is_empty()
-    if remote || app.catalog_stale {
-        for id in state.stale {
-            if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
-        }
-        reload_catalog(mut app)
-        // The service reports one change flag. Other scopes read theirs when entered.
-        if remote { mark_scopes_stale(mut app) }
-        changed = true
-    }
-    if !app.shell.catalog.account.is_empty() && app.shell.catalog.badge.portrait != state.portrait {
-        app.shell.catalog.badge.portrait = state.portrait
-        changed = true
-    }
-    if poll_space_previews(mut app) { changed = true }
-    if app.shell.find.pending { changed = poll_find(mut app) || changed }
-    if app.shell.find.fetching.is_some() || app.shell.find.peek.is_some() {
-        changed = poll_find_preview(mut app) || changed
-    }
-    if app.panel_pending { changed = poll_panel(mut app) || changed }
-    if app.shell.message.is_empty() && !state.sync.is_empty() {
-        app.shell.message = state.sync.clone()
-        changed = true
-    }
-    changed
 }

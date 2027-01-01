@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn dismiss_field(mut shell: Shell) {
+    shell.prompt_columns = 0
+    if document_finding(shell) {
+        let term = std.mem.replace(mut shell.doc_find.term, "")
+        shell.doc_find = DocumentFind {
+            document: shell.doc_find.document, term, version: shell.doc_find.version,
+            anchor_row: shell.doc_find.anchor_row, anchor_column: shell.doc_find.anchor_column
+        }
+        shell.field = .Idle
+        shell.query = ""
+        return
+    }
+    if shell.field == .Idle { return }
+    if organization_field(shell.field) {
+        shell.orgTree.editing = ""
+        shell.orgTree.error = ""
+    }
+    if shell.field == .Search {
+        shell.find.selection = shell.cursor
+        shell.find.activate_result = false
+        shell.find.queued_move = .None
+        shell.find.target = .None
+        shell.find.current_title = false
+        shell.find.fetching = .None
+        shell.find.requested_slot = 0
+        shell.find.previous_page = false
+        shell.find.commit = false
+    }
+    if !is_prompt_field(shell.field) && shell.field != .Search { shell.sidebar = shell.previous }
+    shell.name_error = ""
+    shell.attachment_form = .None
+    shell.format.link = .None
+    let creating = shell.field == .CreateWorkspace
+    if creating { shell.workspace_form = WorkspaceForm {}; shell.controls.active = false }
+    shell.field = .Idle
+    shell.rule_source = ""
+    shell.rule_part = 0
+    shell.target = 0
+    shell.pending_server = .None
+    shell.query = ""
+    shell.prompt = ""
+    shell.access_confirmation = .None
+    if shell.rename.is_some() { shell.rename = .None; return }
+    if creating { return }
+    shell.cursor = 0
+    shell.offset = 0
+}
+
+priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
+    if op == .Search && shell.field == .Search { return true }
+    let name = ""
+    let document = false
+    if op == .Rename {
+        let .Some(i) = entry_index(shell.catalog, id) else { return false }
+        let item: view Entry = shell.catalog.entries[i]
+        if item.name.is_empty() || item.parent == u64.MAX { return false }
+        document = item.kind == 1
+        if document && !can_rename_document(shell) { return false }
+        name = item.name.clone()
+    }
+    if (op == .NewDocument || op == .NewCollection) && !can_create_entry(shell, op, id) { return false }
+    if is_entry_name_op(op) && overlay_mode(shell) { leave_modal(mut shell) }
+    blur_field(mut shell)
+    if op != .Search || shell.sidebar != 3 { shell.previous = shell.sidebar }
+    if is_entry_name_op(op) {
+        if document {
+            shell.rename = .Some(DocumentRename { space: shell.catalog.activeSpace, original: name.clone() })
+        } else { reveal_parent(mut shell, id) }
+        if draft_index(shell, op, id) is .Some(i) {
+            let .Some(draft) = shell.drafts.try_remove(i) else { return false }
+            name = draft.name.clone()
+        }
+    }
+    if shell.rename.is_none() {
+        shell.cursor = 0
+        shell.offset = 0
+    }
+    if op == .Search {
+        remember_find_origin(mut shell)
+        let prior = stack_mode(shell, shell.dock.other.icons.contains(3))
+        if prior != 3 { shell.find.return_tool = prior }
+        focus_tool(mut shell, 3)
+        shell.cursor = shell.find.selection
+        name = shell.find.options.term.clone()
+    }
+    else if op == .Palette { shell.sidebar = 11 }
+    shell.field = op
+    shell.target = id
+    if is_entry_name_op(op) && shell.rename.is_none() && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL || shell.sidebar == TRASH_TOOL) {
+        shell.sidebar = 1
+    }
+    shell.query = move name
+    true
+}

@@ -72,7 +72,8 @@ priv fn open_workspace_editor(db: u64, id: str, revision: i64) -> DesktopDocumen
     desktop_document_from_db(db, id, revision)?
 }
 
-priv fn backend_section(mut b: Backend, handle: u64, op: StoreOp) -> str needs { Disk, SQLite } fails { Issue } {
+priv fn backend_section(mut b: Backend, handle: u64, op: StoreOp, value: str)
+    -> str needs { Disk, SQLite, Defaults } fails { Issue } {
     if b.saving != 0 || space_for(b, handle) != b.active { fail revision_conflict() }
     let space = current_space(b)?
     let item = backend_entry(b, space, handle)?
@@ -84,8 +85,25 @@ priv fn backend_section(mut b: Backend, handle: u64, op: StoreOp) -> str needs {
         if open.window is .Some(bounds) { prior = bounds.clone() }
         else if op == .PreviousSection || op == .NextSection { fail invalid_entry() }
     } else if op == .PreviousSection || op == .NextSection { fail invalid_entry() }
+    let expected: Option<FindSection> = .None
+    if !value.is_empty() {
+        let .Ok(hit) = try std.json.decode<FindSection>(value) else { fail invalid_entry() }
+        if op != .WholeDocument || hit.revision != item.revision || hit.personal != item.personal ||
+           b.editing.contains(handle) || hit.access != b.access_revision { fail find_changed() }
+        let source = authorized_find_source(b, space, false)?
+        check_search_binding(space, source)?
+        if !space.grant.is_empty() && space.grant != item.id { fail find_revoked() }
+        if item.personal {
+            let version = private_version(store.db, item.id)?
+            if private_closing(version) || (hit.privateRevision > 0 && hit.privateRevision != version.remote) {
+                fail find_changed()
+            }
+        }
+        expected = .Some(move hit)
+    }
     let doc = if op == .WholeDocument { desktop_document_from_db(store.db, item.id, item.revision)? }
               else { workspace_section(store.db, item.id, item.revision, op, prior)? }
+    if expected is .Some(hit) && doc.ids.lookup(hit.line) != .Some(hit.row.clone()) { fail find_changed() }
     let body = document_body(doc)
     if body.is_empty() || body.len() > 268435456 || stored_document(body).is_none() { fail bad_document() }
     let version = issue_id(mut b)

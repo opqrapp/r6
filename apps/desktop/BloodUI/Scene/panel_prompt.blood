@@ -1,0 +1,56 @@
+namespace outline
+
+priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, text: str) {
+    if publishing(shell) && !publication_input(op) { leave_modal(mut shell) }
+    else { blur_field(mut shell) }
+    shell.field = op
+    shell.target = target
+    shell.prompt = title.clone()
+    if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
+        for row in shell.rows {
+            if row.op != op || row.a != value_arg(target) { continue }
+            if row.organization is .Some(node) {
+                let impact = if op == .DeleteAgent { " · 호출 중단, 기존 답글 유지" } else { "" }
+                shell.prompt = "${node.name} · ${row.title}$impact · $title"
+            }
+            break
+        }
+    }
+    if op == .ChangeAccess || op == .Unshare || op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole {
+        for row in shell.rows {
+            if row.op != op || row.a != value_arg(target) { continue }
+            let .Some(info) = row.confirmation else { continue }
+            shell.prompt = "${info.scope} · ${info.impact} · 이메일 재입력 · ${info.member}"
+            shell.access_confirmation = .Some(info.clone())
+            break
+        }
+    }
+    shell.query = text.clone()
+}
+
+priv fn prompt_title(op: CommandOp) -> str {
+    match op {
+        .EditLink => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
+        .AddComment => "댓글 쓰기"
+        .Reply => "답글 쓰기"
+        .ShareRead => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
+        .InviteEmail => "조직에 초대할 계정의 이메일"
+        .NewPage => "새 페이지 제목"
+        .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"
+        .ApplyProposal => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
+        .RejectProposal => "이 제안을 거절하려면 ‘거절’을 입력하세요"
+        .ShareWrite => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"
+        .ReloadFile => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
+
+        .OpenLink => "권한이 있는 닷빔 문서 링크"
+        .WorkspaceRead => "이메일 · 공간 보기"
+        .WorkspaceWrite => "이메일 · 공간 편집"
+        .ReplaceWithViewer => "새 대상 이메일 · 공간 보기"
+        .ReplaceWithEditor => "새 대상 이메일 · 공간 편집"
+        .Unshare => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
+        .ChangeAccess => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
+        .ConfirmCopy => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"
+        .ConfirmMove => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
+        _ => organization_prompt(op)
+    }
+}

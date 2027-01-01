@@ -16,27 +16,30 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     let space = if root { arg_value(h.a) } else { arg_value(h.b) }
     let items = Vec.new<SidebarItem>()
     if space == 0 || space == s.catalog.activeSpace { return items }
+    let organize = can_organize_space(s, space)
     if root {
-        items.push(SidebarItem { title: "워크스페이스 열기", symbol: "arrow.up.right", op: .OpenSpace, a: value_arg(space) })
-    } else if h.op == .PreviewDocument || h.op == .PreviewFile {
+        if organize {
+            items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .SpaceNewCollection, b: value_arg(space) })
+        }
+        append_space_share(mut items, s, space)
+        if organize { append_archive_item(mut items, s, space, 0) }
+        return items
+    }
+    if h.op == .PreviewDocument || h.op == .PreviewFile {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: h.op, a: value_arg(id), b: value_arg(space) })
+        if h.op == .PreviewDocument { items.push(document_favorite_item(s, id)) }
     } else if h.op != .PreviewCollection { return items }
-    if root { append_space_share(mut items, s, space) }
-    if !can_organize_space(s, space) { return items }
-    if root {
-        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .SpaceNewCollection, b: value_arg(space) })
-    } else if h.op == .PreviewCollection {
+    if !organize { return items }
+    if h.op == .PreviewCollection {
         items.push(SidebarItem { title: "새 문서", symbol: new_document_symbol(s.theme.style), op: .SpaceNewDocument, a: value_arg(id), b: value_arg(space) })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .SpaceImport, a: value_arg(id), b: value_arg(space) })
     } else if h.op == .PreviewFile {
         items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: .SpaceReplace, a: value_arg(id), b: value_arg(space) })
     }
-    if !root {
-        items.push(SidebarItem {})
-        items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: .SpaceRename, a: value_arg(id), b: value_arg(space) })
-        if h.op != .PreviewDocument {
-            items.push(SidebarItem { title: "이동…", symbol: "folder", op: .SpaceMove, a: value_arg(id), b: value_arg(space) })
-        }
+    items.push(SidebarItem {})
+    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: .SpaceRename, a: value_arg(id), b: value_arg(space) })
+    if h.op != .PreviewDocument {
+        items.push(SidebarItem { title: "이동…", symbol: "folder", op: .SpaceMove, a: value_arg(id), b: value_arg(space) })
     }
     if h.op != .PreviewFile { append_archive_item(mut items, s, space, id) }
     items
@@ -53,7 +56,7 @@ priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
         if rows.is_empty() { return false }
         remember_archive_origin(mut app)
         blur_field(mut app.shell)
-        select_space_header(mut app.shell, .SpaceHeader, arg_value(h.a))
+        select_space_header(mut app.shell, .SpaceHeader, space)
         return present_sidebar_menu(mut app, rows)
     }
     let rows = space_item_menu(app.shell, h)
@@ -64,7 +67,7 @@ priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
         if app.shell.spaceTree.selectedSpace != arg_value(h.b) || !app.shell.spaceTree.selectedItems.contains(arg_value(h.a)) {
             preview_select(mut app.shell, arg_value(h.b), arg_value(h.a), 0)
         }
-    } else { select_space_header(mut app.shell, .SpaceHeader, arg_value(h.a)) }
+    }
     present_sidebar_menu(mut app, rows)
 }
 

@@ -1,0 +1,34 @@
+namespace outline
+
+// Search decoration never becomes an editing selection. A new projection
+// invalidates offsets even if it leaves the document text unchanged.
+priv struct ConfirmedSearch {
+    tab: u64
+    document: u64
+    version: u64
+    focus: u64
+    hide: bool
+    waiting: Vec<u64>
+    folds: Vec<u64>
+    matches: Vec<Span>
+    selected: Vec<Span>
+    folded: Map<u64, u64>
+}
+
+priv fn confirmed_search_valid(hit: ConfirmedSearch, input: Input) -> bool {
+    input.mark.is_none() && input.version == hit.version && input.saved.focus == hit.focus &&
+    input.saved.hide_completed == hit.hide && input.saved.waiting_rows == hit.waiting && input.saved.folded == hit.folds
+}
+
+priv fn remember_search_marks(mut app: Editor, document: u64, marks: Vec<FindMark>) {
+    app.shell.find.confirmed = .None
+    if marks.is_empty() || app.shell.catalog.selected != document { return }
+    let .Some(i) = buffer_index(app, document) else { return }
+    let input: view Input = app.docs[i].input
+    let (matches, selected, folded) = find_marks(input, marks)
+    app.shell.find.confirmed = .Some(ConfirmedSearch {
+        tab: current_tab(app.shell), document, version: input.version, focus: input.saved.focus,
+        hide: input.saved.hide_completed, waiting: input.saved.waiting_rows.clone(),
+        folds: input.saved.folded.clone(), matches, selected, folded
+    })
+}

@@ -1,0 +1,278 @@
+namespace outline
+
+priv fn find_tab_fixture(document: u64) -> SearchTarget {
+    SearchTarget { title: "일치", document, detached: .Some(Buffer { id: document, input: field_input("일치") }),
+                  matches: [], selected: [], folded: Map.new<u64, u64>() }
+}
+
+test "search paints the permanent tab in its split and restores both panes on escape" {
+    let s = shell_fixture()
+    let original = current_tab(s)
+    assert split_pane(mut s, .Right)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
+    let right = s.active
+    let existing = current_tab(s)
+    assert select_tab(mut s, original)
+    let left = s.active
+    let count = tab_count(s)
+    assert show_field(mut s, .Search, 0)
+    s.find.target = .Some(find_tab_fixture(3))
+    let frame = shell_frame(s, 1400.0, 800.0)
+    assert frame.panes.len() == 2 && frame.panes[0].id == left
+    assert frame.panes[1].search && frame.panes[1].tab == existing
+    let body = frame.panes[1].rect
+    assert body.x > frame.panes[0].rect.x && find_display_pane(s) == right
+    assert shell_pick(frame, body.x + 10.0, body.y + 10.0).hit.is_none()
+    let selected = false
+    for part in frame.parts {
+        if part.role != TAB_ITEM { continue }
+        assert part.op != .Submit
+        if part.a == value_arg(existing) { selected = part.selected && part.label == "읽을 책" }
+    }
+    assert selected
+    s.zoom = true
+    assert pane_geometry(s, area(0.0, 0.0, 900.0, 540.0))[0].id == right
+    assert shell_frame(s, 1400.0, 800.0).panes[0].search && s.active == left
+    s.zoom = false
+    s.find.target = .Some(find_tab_fixture(8))
+    let other = shell_frame(s, 1400.0, 800.0)
+    assert other.panes.len() == 2 && other.panes[0].search && other.panes[1].id == right
+    assert other.panes[1].tab == existing && find_display_pane(s) == left
+    let italic = false
+    for d in other.draws {
+        assert d.text != "임시" && d.text != "편집"
+        if d.text == "일치" && d.preview_italic { italic = true }
+    }
+    assert italic
+    let temporary = 0u64
+    for part in other.parts {
+        if part.role == TAB_ITEM && part.op == .Submit {
+            assert part.selected && part.label == "일치"
+            temporary += 1
+        }
+    }
+    assert temporary == 1 && current_tab(s) == original && tab_count(s) == count
+    dismiss_field(mut s)
+    let restored = shell_frame(s, 1400.0, 800.0)
+    assert restored.panes.len() == 2 && !restored.panes[0].search
+    assert restored.panes[0].tab == original && restored.panes[1].tab == existing
+    assert s.active == left && s.catalog.selected == 2
+}
+
+test "search keeps the same editor bounds while loading and highlighting results" {
+    let s = shell_fixture()
+    assert show_field(mut s, .Search, 0)
+    s.find.rows = [PanelRow { title: "본문", op: .FindResult, excerpt: FindExcerpt { kind: 1, heading: "일치" } }]
+    s.cursor = 0
+    let pane = area(0.0, 40.0, 560.0, 400.0)
+    let strip = area(0.0, 0.0, pane.w, pane.y)
+    s.find.fetching = .Some(0)
+    let waiting = ShellFrame {}
+    draw_pane(mut waiting, s, s.panes[0], pane, strip)
+    assert waiting.panes.len() == 1 && !waiting.panes[0].search
+    assert waiting.panes[0].document == s.catalog.selected
+    s.find.fetching = .None
+    s.find.target = .Some(find_tab_fixture(8))
+    let body = ShellFrame {}
+    draw_pane(mut body, s, s.panes[0], pane, strip)
+    let full = body.panes[0].rect
+    assert full.y == waiting.panes[0].rect.y && full.h == waiting.panes[0].rect.h
+    let narrow = ShellFrame {}
+    draw_pane(mut narrow, s, s.panes[0], pane, Box { w: 160.0, ..strip })
+    let below = narrow.panes[0].rect
+    assert below.y == pane.y + 28.0
+    assert_split_buttons(narrow, s.active)
+    for kind in [2u64, 3u64, 4u64] {
+        s.find.rows[0].excerpt = FindExcerpt { kind, width: 120.0, passage: "일치 구절", marks: [0.0, 24.0] }
+        let frame = ShellFrame {}
+        draw_pane(mut frame, s, s.panes[0], pane, strip)
+        let rect = frame.panes[0].rect
+        assert rect.y == below.y && frame_draws(frame, "일치 구절")
+        let marked = for d in frame.draws {
+            if d.rect.y >= pane.y && d.rect.y < rect.y && d.rect.w == 24.0 && d.rect.h == 15.0 { break true }
+        } else { false }
+        assert marked
+    }
+}
+
+test "successive hits borrow one existing preview slot without mutating its document" {
+    let s = shell_fixture()
+    let original = current_tab(s)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
+    let preview = current_tab(s)
+    s.panes[0].preview = preview
+    for id in [7u64, 8u64, 3u64] {
+        let display = find_tab_display(s.panes[0], id)
+        assert display.tabs.len() == 2 && display.tab == 0
+        assert display.tabs[0].id == original && display.tabs[1].document == id
+        assert current_tab(s) == preview && s.panes[0].document == 3
+    }
+    assert permanent_find_tab(s, 3) == 0 && permanent_find_tab(s, 2) == original
+}
+
+test "confirming a search result activates the owning window only after verification" {
+    provide { Store, GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.ready = true
+        app.width = 1150.0
+        app.height = 700.0
+        app.docs.push(Buffer { id: 2, input: field_input("기준") })
+        app.docs.push(Buffer { id: 3, input: field_input("첫 예산") })
+        let original = current_tab(app.shell)
+        assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
+        let existing = current_tab(app.shell)
+        let window = create_window(mut app)
+        assert move_between_windows(mut app, existing, window, 0, 0)
+        app.window_target = u64.MAX
+        assert show_field(mut app.shell, .Search, 0)
+        app.shell.find.target = .Some(find_tab_fixture(3))
+        assert find_display_pane(app.shell) == app.shell.active && app.window_target == u64.MAX
+        dismiss_field(mut app.shell)
+        let mark = FindMark { row: 0, start: 2, length: 2, selected: true }
+        let result = PanelState { jump: 3, line: 1, start: 2, length: 2, searchMarks: [mark] }
+        assert route_find_tab(mut app, result) == .Some(true)
+        assert app.window_target == window && app.window == 0 && current_tab(app.shell) == original
+        assert enter_window(mut app, window)
+        assert current_tab(app.shell) == existing && app.find_arrival.is_none()
+        assert app.docs[2].input.saved.selection.span == caret_at(2)
+        let .Some(confirmed) = app.shell.find.confirmed else { assert false; return }
+        assert confirmed.tab == existing && confirmed.selected.len() == 1
+        assert all_tabs(app) == 2 && local_tab(app.windows[0].shell, 3) == 0
+    }
+}
+
+test "a switched hit in another window refreshes the source ticket and preserves the selected occurrence" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.shell.catalog.activeSpace = 11
+        let window = create_window(mut app)
+        app.windows[0].shell.catalog.activeSpace = 12
+        let tab = app.shell.next_id
+        app.shell.next_id += 1
+        assert receive_tab(mut app.windows[0].shell, Tab { id: tab, document: 3 }, 1, 0)
+        app.shell.cursor = 1
+        dismiss_field(mut app.shell)
+        app.shell.dock_offsets[3] = 1
+        let options = app.shell.find.options.clone()
+        options.occurrence = "second"
+        options.offset = 1
+        expect_store(.BindWindow, app.shell.catalog.activeOrganization, .Value(11), "2")
+        reply_store("1")
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(options))
+        reply_store("43")
+        let result = PanelState { jump: 3, switched: true, line: 1 }
+        assert route_find_tab(mut app, result) == .Some(true)
+        assert app.window_target == window && app.shell.find.ticket == 43 && app.shell.find.pending
+        let page = SearchPage { rows: [
+            PanelRow { title: "첫 예산", op: .FindResult, b: .Value(43) },
+            PanelRow { title: "다음 예산", op: .FindResult, a: .Value(1), b: .Value(43) }
+        ], identities: ["first", "second"], more: false, invalid: false, notice: "" }
+        expect_store(.PollSearch, app.window, .Value(43), "")
+        reply_store(std.json.encode(page))
+        assert poll_find(mut app) && app.shell.find.selection == 1 && app.shell.dock_offsets[3] == 1
+        let hit = Hit { rect: area(0.0, 0.0, 10.0, 10.0), op: .FindResult, b: .Value(43) }
+        expect_store(.PreviewResult, 0, .Value(43), "")
+        reply_store(repeated_search_document(app, false))
+        assert click_find_result(mut app, hit, 1) && app.shell.find.target.is_some()
+        assert app.shell.cursor == 0 && app.shell.find.notice.is_empty() && StoreScript.finish() == 0
+    }
+}
+
+test "a slow document leaves the second search hit under the pointer for the double click" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        repeated_search_rows(mut app)
+        reflow(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let picked: Option<Box> = for h in frame.hits {
+            if h.op == .FindResult && h.a == .Value(1) { break .Some(h.rect) }
+        } else { .None }
+        let assert .Some(rect) = picked
+        let x = rect.x + 10.0
+        let y = rect.y + 4.0
+        let assert .Some(first) = shell_pick(frame, x, y).hit
+        assert first.op == .FindResult && first.a == .Value(1)
+        expect_store(.PreviewResult, 1, .Value(42), "")
+        assert click_find_result(mut app, first, 1) && app.shell.find.fetching == .Some(1)
+        let waiting = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(second) = shell_pick(waiting, x, y).hit
+        assert second.op == first.op && second.a == first.a && second.b == first.b
+        assert second.rect.y == rect.y && waiting.panes[0].document == app.shell.catalog.selected
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a deferred search arrival protects an edited section and replaces a clean one in its permanent tab" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["기존 구간"], 0)
+        app.docs[1].section = true
+        let tab = current_tab(app.shell)
+        let hit = FindSection { line: 2, row: "대상", access: 0, revision: 1, personal: false, privateRevision: 0 }
+        let result = PanelState { jump: 2, line: 2, start: 1, findSection: .Some(hit.clone()) }
+        app.docs[1].input.version = 1
+        assert !load_panel_buffer(mut app, result)
+        app.docs[1].saved = 1
+        app.docs[1].conflict = true
+        assert !load_panel_buffer(mut app, result)
+        app.docs[1].conflict = false
+        app.writing = .Some(PendingWrite { id: 2, version: 1, tokens: false })
+        assert !load_panel_buffer(mut app, result)
+        app.writing = .None
+        let saved = app.docs[1].input.clone()
+        assert mark_input(mut app.docs[1].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        assert !load_panel_buffer(mut app, result) && app.docs[1].input.mark.is_some()
+        assert app.docs[1].section && app.docs[1].input.saved.tree.rows[0].text == "기존 구간"
+        app.docs[1].input = move saved
+        expect_store(.WholeDocument, 2, .None, std.json.encode(hit))
+        reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"기존 구간"},{"id":2,"parent":0,"text":"다른 구간"}]}"#)
+        expect_store(.AttachmentLabels, 2, .None, "")
+        let arrival = FindArrival { window: app.window, tab, result }
+        assert finish_find_arrival(mut app, arrival)
+        assert !app.docs[1].section && current_row(app) == 2 && current_tab(app.shell) == tab
+        assert all_tabs(app) == 1 && StoreScript.finish() == 0
+    }
+}
+
+test "a rejected asynchronous search open restores input before the retry replies" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for other_window in [false, true] {
+            let app = search_input_fixture()
+            let original = app.docs[1].input.base.text.clone()
+            let selection = app.docs[1].input.saved.selection
+            dismiss_field(mut app.shell)
+            reflow(mut app)
+            assert app.active == 1 && app.shell.field == .Idle
+            app.switching = true
+            app.panel_pending = true
+            app.panel_owner = app.window
+            app.panel_document = 2
+            app.requested_panel = .Some(.Search)
+            expect_store(.Poll, 0, .None, "")
+            reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[]}"#)
+            expect_store(.PollPanel, 2, .Panel(.Search), "")
+            if other_window {
+                assert create_window(mut app) != 0
+                let tab = app.shell.next_id
+                app.shell.next_id += 1
+                assert receive_tab(mut app.windows[0].shell, Tab { id: tab, document: 3 }, 1, 0)
+                app.windows[0].shell.field = .Reply
+                reply_store(std.json.encode(PanelState { jump: 3, line: 1 }))
+            } else { reply_store("문서를 열 수 없습니다.", true) }
+            expect_store(.StartSearch, app.window, .Value(2), std.json.encode(app.shell.find.options))
+            reply_store("43")
+            assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+            assert app.shell.field == .Search && app.active == 0 && app.shell.find.pending
+            assert !app.switching && !app.panel_pending && app.shell.find.lost
+            expect_store(.CancelSearch, app.window, .Cancel(.KeepCatalog), "")
+            assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+            assert app.docs[0].input.mark.is_some() && app.docs[1].input.mark.is_none()
+            assert app.docs[1].input.base.text == original && app.docs[1].input.saved.selection == selection
+            assert StoreScript.finish() == 0
+        }
+    }
+}

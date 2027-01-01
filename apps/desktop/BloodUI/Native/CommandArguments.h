@@ -198,6 +198,7 @@ typedef NS_ENUM(uint64_t, HGAttachmentOption) {
 
 typedef NS_ENUM(uint64_t, HGFindFilter) {
     HGFindCaseSensitive = 2,
+    HGFindAllSpaces = 12,
     HGFindCurrentDocument = 13,
 };
 

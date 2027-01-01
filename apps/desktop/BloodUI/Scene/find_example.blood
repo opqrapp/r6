@@ -27,5 +27,7 @@ priv fn prepare_example(mut app: Editor, data: str) -> bool {
 priv fn start_example(mut app: Editor) -> bool needs { Store } {
     let (ok, data) = request(.FindExample, 0, .None, "")
     if !ok || !prepare_example(mut app, data) { return false }
-    shell_action(mut app, .Search, .None, .None)
+    if !shell_action(mut app, .Search, .None, .None) { return false }
+    app.shell.find.activate_result = true
+    true
 }
