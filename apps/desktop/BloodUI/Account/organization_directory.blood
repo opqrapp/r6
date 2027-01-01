@@ -3,7 +3,7 @@ namespace outline
 priv fn invitation_rows(mut result: OrganizationResult, invitations: Vec<OrganizationInvitation>) {
     result.invitations = .Some(invitations.len())
     for invite in invitations {
-        let key = organization_key(mut result, OrganizationAction { kind: "incoming", invitation: .Some(invite.clone()) })
+        let key = organization_key(mut result, OrganizationAction { kind: .Incoming, invitation: .Some(invite.clone()) })
         let name = invite.organizationName
         result.rows.push(PanelRow { title: name.clone(), detail: "초대자 · ${invite.inviterEmail}" })
         if invite.message is .Some(note) { result.rows.push(PanelRow { title: "초대 메시지", detail: note.clone() }) }
@@ -25,14 +25,28 @@ priv fn member_label(member: OrganizationMember, members: Vec<OrganizationMember
     "${member.email} · ${short_id(member.userID, others)}"
 }
 
+// Only the first row describes the visible subject. Keep its sibling actions
+// in the original array so confirmation and worker handles remain intact.
+@derive(std.Json)
+priv struct DirectoryMenu {
+    title: str, detail: str, count: u64
+}
+
+priv fn group_directory_actions(mut result: OrganizationResult, start: u64, title: str, detail: str) {
+    assert start < result.rows.len()
+    let count = result.rows.len() - start
+    result.rows[start].directoryMenu = .Some(DirectoryMenu { title: title.clone(), detail: detail.clone(), count })
+}
+
 priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMember>, sent: Vec<OrganizationInvitation>,
                     group: AccountOrganization, profile: AccountProfile) {
     let name = organization_title(profile, group)
     let admin = group.role == "admin"
     for member in members {
+        let start = result.rows.len()
         let label = member_label(member, members)
         if admin && member.role == "member" && member.userID != profile.user {
-            let action = OrganizationAction { kind: "remove", email: label.clone(), note: name.clone(), group: .Some(group.clone()), member: .Some(member.clone()) }
+            let action = OrganizationAction { kind: .Remove, email: label.clone(), note: name.clone(), group: .Some(group.clone()), member: .Some(member.clone()) }
             let key = organization_key(mut result, move action)
             result.rows.push(PanelRow { title: "$label 내보내기…", detail: name.clone(), op: .ReviewRemoval, a: value_arg(key) })
             result.rows.push(PanelRow { title: "내보내고 관리 공간에서 차단…", detail: label.clone(),
@@ -47,21 +61,31 @@ priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMem
             let impact = if promote { "관리자 · 관리 공간 전체 접근, 이관 요청 취소" }
                          else { "멤버 · 공유만 유지, 초대·이관 요청 취소" }
             let confirmation = AccessConfirmation { scope: "조직 · $name", impact, member: label.clone() }
-            let action = OrganizationAction { kind: "role", group: .Some(group.clone()), member: .Some(member.clone()) }
+            let action = OrganizationAction { kind: .Role, group: .Some(group.clone()), member: .Some(member.clone()) }
             let key = organization_key(mut result, move action)
-            result.rows.push(PanelRow { title, detail: label, op: .ChangeMemberRole,
+            result.rows.push(PanelRow { title, detail: label.clone(), op: .ChangeMemberRole,
                                         a: value_arg(key), confirmation: .Some(move confirmation) })
+            group_directory_actions(mut result, start, label, if promote { "멤버" } else { "관리자" })
         }
     }
     if !admin { return }
-    let key = organization_key(mut result, OrganizationAction { kind: "invite", group: .Some(group.clone()) })
+    let key = organization_key(mut result, OrganizationAction { kind: .Invite, group: .Some(group.clone()) })
     result.rows.push(PanelRow { title: "멤버 초대…", detail: name.clone(), op: .InviteEmail, a: value_arg(key) })
     for invite in sent {
-        let action = OrganizationAction { kind: "outgoing", group: .Some(group.clone()), invitation: .Some(invite.clone()) }
+        let action = OrganizationAction { kind: .Outgoing, group: .Some(group.clone()), invitation: .Some(invite.clone()) }
         let target = organization_key(mut result, move action)
+        let start = result.rows.len()
         let status = "$name · ${invite.mailStatus}"
         result.rows.push(PanelRow { title: "${invite.email} 재전송…", detail: status, op: .ResendInvite, a: value_arg(target) })
         result.rows.push(PanelRow { title: "${invite.email} 초대 취소…", detail: "$name 참여 불가", op: .RevokeInvite, a: value_arg(target) })
+        let mail = match invitation_state(invite) {
+            .Sent => "메일 발송 접수"
+            .Sending => "메일 처리 중"
+            .Failed => "메일 발송 실패"
+            .Disabled => "메일 사용 불가"
+            _ => "메일 확인 필요"
+        }
+        group_directory_actions(mut result, start, invite.email, "초대 대기 · $mail")
     }
 }
 
@@ -72,13 +96,17 @@ priv fn organization_agent_rows(mut result: OrganizationResult, group: AccountOr
             let draft = AgentDraft { original: .Some(agent.clone()), name: agent.name.clone(),
                                      model: agent.model.clone() ?? "", baseURL: agent.baseURL.clone() ?? "",
                                      prompt: agent.prompt.clone() ?? "" }
-            let action = OrganizationAction { kind: "agent", group: .Some(group.clone()), agent: .Some(move draft) }
+            let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(move draft) }
             let id = organization_key(mut result, move action)
+            let start = result.rows.len()
             result.rows.push(PanelRow { title: "${agent.name} 설정…", detail: agent.model.clone() ?? "", op: .AddAgent, a: value_arg(id) })
+            result.rows.push(PanelRow { title: "‘${agent.name}’ 삭제…", detail: "호출이 중단되며 기존 답글은 남습니다.",
+                                        op: .DeleteAgent, a: value_arg(id) })
+            group_directory_actions(mut result, start, agent.name, agent.model.clone() ?? "에이전트")
         } else { result.rows.push(PanelRow { title: agent.name.clone(), detail: "에이전트" }) }
     }
     if group.role == "admin" {
-        let action = OrganizationAction { kind: "agent", group: .Some(group.clone()), agent: .Some(AgentDraft {}) }
+        let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(AgentDraft {}) }
         let id = organization_key(mut result, move action)
         result.rows.push(PanelRow { title: "＋ 에이전트 추가", detail: name.clone(), op: .AddAgent, a: value_arg(id) })
     }
@@ -87,42 +115,15 @@ priv fn organization_agent_rows(mut result: OrganizationResult, group: AccountOr
 priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
     let profile = account_me(api)?
     let result = OrganizationResult {}
-    let create = organization_key(mut result, OrganizationAction { kind: "create" })
-    result.rows.push(PanelRow { title: profile.email.clone(), detail: "내 계정" })
-    result.rows.push(PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: value_arg(create) })
-    invitation_rows(mut result, organization_invitations(api, "")?)
-    if !api.local { management_offers(mut result, api, profile)? }
-    for group in profile.organizations {
+    let create = organization_key(mut result, OrganizationAction { kind: .Create })
+    let row = PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: value_arg(create) }
+    directory_row(mut result, OrganizationNode {}, .Create, move row)
+    for group in directory_groups(profile) {
         require_organization(key)?
-        let admin = group.role == "admin"
-        let name = organization_title(profile, group)
-        let role = if admin { "관리자" } else if group.role == "member" { "멤버" } else { "게스트" }
-        result.rows.push(PanelRow { title: name.clone(), detail: role })
-        if group.id == profile.personal || group.role == "guest" { continue }
-        if admin && !api.local {
-            let spaces = organization_key(mut result, OrganizationAction { kind: "spaces", group: .Some(group.clone()) })
-            result.rows.push(PanelRow { title: "연결된 공간", detail: name.clone(), op: .OrganizationSpaces, a: value_arg(spaces) })
-        }
-        let members = organization_members(api, group.id)?
-        let sent = if admin { organization_invitations(api, group.id)? } else { [] }
-        roster_rows(mut result, members, sent, group, profile)
-        require_organization(key)?
-        match try organization_agents(api, group) {
-            .Ok(agents) => organization_agent_rows(mut result, group, name, agents)
-            .Err(issue) => {
-                if issue.code == 401 { fail issue }
-                result.rows.push(PanelRow { title: "에이전트를 읽지 못했습니다.", detail: issue.message.clone() })
-            }
-        }
-        let id = organization_key(mut result, OrganizationAction { kind: "exit", group: .Some(group.clone()) })
-        if admin {
-            let detail = "모든 멤버 제외 · 조직과 휴지통 자료 복원 불가"
-            result.rows.push(PanelRow { title: "$name 삭제…", detail, op: .DeleteOrganization, a: value_arg(id) })
-        } else {
-            let detail = "접근 권한이 사라지고 미전송 편집은 이 Mac에 남습니다."
-            result.rows.push(PanelRow { title: "$name 나가기…", detail, op: .LeaveOrganization, a: value_arg(id) })
-        }
+        directory_group(mut result, key, api, profile, group)?
     }
+    require_organization(key)?
+    directory_requests(mut result, api, profile)?
     result.profile = .Some(move profile)
     result
 }
@@ -131,17 +132,40 @@ priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult 
 priv struct OrganizationSpace { id: str, name: str, managed: bool, role: str }
 
 @derive(std.Json)
-priv struct OrganizationSpaces { spaces: Vec<OrganizationSpace> }
+priv struct OrganizationSpaces {
+    spaces: Vec<OrganizationSpace>
+    hasManagedSpaces: bool = false
+}
 
-priv fn organization_spaces(api: AccountAPI, group: AccountOrganization) -> OrganizationResult needs { HTTP } fails { Issue } {
+priv struct OrganizationSpaceRows {
+    rows: Vec<PanelRow> = []
+    managed: bool = false
+    error: Option<Issue> = .None
+}
+
+priv fn organization_links(api: AccountAPI, group: AccountOrganization) -> OrganizationSpaces needs { HTTP } fails { Issue } {
     let path = organization_path(group.id)?
+    if api.local {
+        // The worktree server keeps the local owner's unpublished workspaces.
+        let spaces = Vec.new<OrganizationSpace>()
+        for item in move account_workspaces(api, group.id, false)? {
+            spaces.push(OrganizationSpace { id: move item.id, name: move item.name, managed: true, role: "" })
+        }
+        return OrganizationSpaces { spaces }
+    }
     let response = organization_request(api, "GET", "$path/spaces", "")?
-    let list = account_decode<OrganizationSpaces>(response)?
+    account_decode<OrganizationSpaces>(response)?
+}
+
+priv fn organization_space_rows(api: AccountAPI, group: AccountOrganization)
+        -> OrganizationSpaceRows needs { HTTP } fails { Issue } {
+    let list = organization_links(api, group)?
     if list.spaces.len() > 512 { fail invalid_account() }
-    let result = OrganizationResult {}
-    let summary = if list.spaces.is_empty() { "연결된 공간 없음" } else { "연결된 공간" }
-    result.rows.push(PanelRow { title: group.name.clone(), detail: summary })
+    // New servers also count unpublished registrations, older ones provide
+    // only the visible list. DELETE remains authoritative in both cases.
+    let result = OrganizationSpaceRows { managed: list.hasManagedSpaces }
     for space in list.spaces {
+        if space.managed { result.managed = true }
         if !is_uuid(space.id) || space.name.is_empty() { fail invalid_account() }
         let detail = if space.managed { "관리" } else { "" }
         if !space.role.is_empty() {
@@ -155,6 +179,5 @@ priv fn organization_spaces(api: AccountAPI, group: AccountOrganization) -> Orga
         let title = if others.is_empty() { space.name.clone() } else { "${space.name} · ${short_id(space.id, others)}" }
         result.rows.push(PanelRow { title, detail })
     }
-    result.rows.push(PanelRow { title: "조직 목록으로", op: .Refresh })
     result
 }

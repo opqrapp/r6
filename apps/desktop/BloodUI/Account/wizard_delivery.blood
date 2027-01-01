@@ -1,0 +1,115 @@
+namespace outline
+
+@derive(Copy, Eq, std.Json)
+priv enum WizardDeliveryOp { Invite, Resend, Query }
+
+// One request per address. The caller decides whether to advance the queue.
+@derive(std.Json)
+priv struct WizardDelivery {
+    account: str
+    organization: str
+    email: str
+    message: str = ""
+    id: str = ""
+    op: WizardDeliveryOp
+}
+
+// A missing or unreadable POST response cannot prove the server rolled back.
+priv fn creation_uncertain(issue: Issue) -> bool {
+    match issue.code {
+        400 | 401 | 403 | 404 | 409 | 429 | 507 => false
+        _ => true
+    }
+}
+
+priv fn invitation_state(invite: OrganizationInvitation) -> InviteState {
+    match invite.mailStatus {
+        "sent" => .Sent
+        "sending" => .Sending
+        "failed" => .Failed
+        "disabled" => .Disabled
+        _ => .Unknown
+    }
+}
+
+priv fn invitation_mail_result(invite: OrganizationInvitation) -> str {
+    match invitation_state(invite) {
+        .Sent => "초대 메일 발송이 접수됐습니다."
+        .Sending => "초대 메일을 처리하고 있습니다."
+        .Failed => "초대가 등록됐지만 메일을 보내지 못했습니다."
+        .Disabled => "초대가 등록됐습니다. 메일 발송은 꺼져 있습니다."
+        _ => "초대 결과를 확인해 주세요."
+    }
+}
+
+priv fn delivery_issue(req: WizardDelivery, issue: Issue, submitted: bool) -> WizardRecipient fails { Issue } {
+    if issue.code == 401 || issue.code == -999 { fail issue.clone() }
+    let result = WizardRecipient { email: req.email.clone(), error: issue.message.clone(), stop: true }
+    if issue.code == 403 {
+        result.state = .Lost
+    } else if req.op == .Invite && submitted && !creation_uncertain(issue) {
+        result.state = .Missing
+        result.stop = issue.code != 400 && issue.code != 409
+    } else if req.op != .Invite || submitted {
+        result.state = .Unknown
+    }
+    result
+}
+
+priv fn delivered(req: WizardDelivery, invite: OrganizationInvitation) -> WizardRecipient {
+    WizardRecipient { email: req.email.clone(), state: invitation_state(invite), id: invite.id.clone() }
+}
+
+// A lost response may mean the invitation has already been accepted, declined
+// or revoked. Absence from both lists is never permission to send it again.
+priv fn check_delivery(key: u64, api: AccountAPI, req: WizardDelivery)
+        -> WizardRecipient needs { HTTP, Workers } fails { Issue } {
+    let address = std.text.lower(req.email)
+    for invite in organization_invitations(api, req.organization)? {
+        if std.text.lower(invite.email) != address { continue }
+        if (invite.message.clone() ?? "") != req.message {
+            return WizardRecipient { email: req.email.clone(), state: .Unknown, error: "메시지가 다른 초대가 있습니다. 조직 목록에서 확인하세요." }
+        }
+        if req.op == .Query || req.id != invite.id || invite.mailStatus != "failed" {
+            return delivered(req, invite)
+        }
+        require_organization(key)?
+        return delivered(req, resend_invitation(api, invite)?)
+    }
+    require_organization(key)?
+    for member in organization_members(api, req.organization)? {
+        if std.text.lower(member.email) == address {
+            return WizardRecipient { email: req.email.clone(), state: .Joined }
+        }
+    }
+    WizardRecipient { email: req.email.clone(), state: .Unknown, error: "해당 주소의 초대나 참여 기록을 확인할 수 없습니다." }
+}
+
+priv fn wizard_delivery(key: u64, task: OrganizationTask) -> WizardRecipient needs { HTTP, Workers } fails { Issue } {
+    let .Ok(req) = try std.json.decode<WizardDelivery>(task.query.text) else { fail invalid_account() }
+    if req.account != account_badge_key(task.api) || task.api.user.is_empty() {
+        return WizardRecipient { email: req.email.clone(), state: .Lost, stop: true, error: "계정이 바뀌었습니다." }
+    }
+    if !is_uuid(req.organization) || (req.op == .Resend && !is_uuid(req.id)) ||
+       (req.op == .Invite && !req.id.is_empty()) { fail invalid_account() }
+    req.email = invitation_email(req.email)?
+    req.message = invitation_message(req.message)?
+    let profile = match try account_me(task.api) {
+        .Ok(value) => value
+        .Err(issue) => { return delivery_issue(req, issue, false)? }
+    }
+    if profile.personal == req.organization || managed_organization(profile, req.organization).is_none() {
+        return WizardRecipient { email: req.email.clone(), state: .Lost, stop: true, error: "조직 관리자 권한이 없습니다." }
+    }
+    require_organization(key)?
+    if req.op == .Invite {
+        return match try organization_invite(task.api, req.organization, req.email, req.message) {
+            .Ok(invite) => delivered(req, invite)
+            .Err(issue) => delivery_issue(req, issue, true)?
+        }
+    }
+    match try check_delivery(key, task.api, req) {
+        .Ok(result) => result
+        .Err(issue) => delivery_issue(req, issue, false)?
+    }
+}
