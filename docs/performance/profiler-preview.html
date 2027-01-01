@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>닷빔 성능 프로파일러 시안</title>
+<style>
+*{box-sizing:border-box}body{font:13px -apple-system,BlinkMacSystemFont,sans-serif;background:#eceef1;color:#26282b;margin:4vh auto;width:960px;font-variant-numeric:tabular-nums}
+article,aside{background:white;border-radius:13px;box-shadow:0 12px 35px #1f2b3b16,0 0 0 1px #0001;overflow:hidden}
+header,nav,footer,.path{display:flex;align-items:center;padding:14px 22px;gap:6px}header{font-size:15px;font-weight:650;background:#fafafa}header i{width:12px;height:12px;background:#ff6258;border-radius:50%;box-shadow:20px 0 #ffbf30,40px 0 #2ac942;margin-right:63px}
+small,footer,.path{font-size:12px;color:#686c77;font-weight:400}small{margin-left:auto}
+button{border:1px solid #dedfe2;background:#fff;padding:6px 13px;border-radius:6px;color:inherit;font:inherit;cursor:pointer}button.on{background:#0878de;color:white;border-color:transparent}
+section{display:grid;grid-template-columns:120px 1fr repeat(3,90px);align-items:center;gap:14px;margin:0 22px;height:61px;border-top:1px solid #eceef1}
+article>section{height:36px;color:#70737a;font-size:12px}section div{display:flex;justify-content:space-between}section span{text-align:right}
+b{font-weight:550}b:before{display:inline-block;content:"";width:8px;height:8px;border-radius:2px;background:var(--color);margin-right:9px}
+figure{cursor:crosshair;margin:0;display:flex;height:44px;align-items:flex-end;position:relative;background:linear-gradient(90deg,#0001 1px,transparent 1px) 0 0/25%}
+figure i{width:1.667%;background:var(--color);opacity:.66;border-right:1px solid white}figure i.sel{opacity:1}figure i.sel:after{content:"";position:absolute;height:61px;top:-8px;border-left:1px solid #283845}
+footer{border-top:1px solid #eceef1}aside{width:720px;margin:30px auto}.path{padding:12px 16px 0}.path strong{background:#e7f2ff;color:#095fa7;padding:6px 10px;border-radius:5px}p{text-align:center;color:#656972}
+</style>
+<article>
+<header><i></i>성능 프로파일러<small>이 Mac에만 저장　·　최근 72시간</small></header>
+<nav><button class="on">5분</button><button>1시간</button><button>24시간</button><button>72시간</button><small id="time"></small><button>이전</button><button>다음</button><button>실시간</button></nav>
+<section>측정 항목<div id="axis"></div><span id="mode">선택 구간</span><span>평균 / 합계</span><span>최대</span></section>
+<main></main>
+<footer>CPU 한 코어 = 100%　·　메모리 항목은 서로 겹칠 수 있습니다.　·　편집 버퍼는 본문과 편집 이력 등의 추정치입니다.</footer>
+</article>
+<aside><div class="path">고정됨　·　복사 범위 선택　← →</div><div class="path"><strong>작업 창</strong> → <strong>문서 본문</strong> → <strong>개요 행</strong> → 텍스트</div>
+<nav>경로 복사　⌘C<small></small><button>다시 찍기</button><button>닫기 Esc</button><button>이미지 복사</button><button class="on">경로 복사</button></nav></aside>
+<p>화면 설계 시안 · 예시 데이터 · 그래프를 클릭하면 같은 시간대의 값을 비교할 수 있습니다.</p>
+<script>
+const metrics = ['CPU','물리 메모리','상주 메모리','할당 힙','편집 버퍼','보낸 데이터','받은 데이터']
+const palette = ['#ca7a06','#1583dd','#5366bf','#8952c7','#cf4d92','#008777','#0788a6']
+const controls = document.querySelectorAll('article button')
+const now = new Date(2027,0,1,14,35).getTime()/1000
+const ranges = [300,3600,86400,259200]
+let end = now, range = 0, live = false
+function stamp(t){
+  const d = new Date(t*1000)
+  return [d.getMonth()+1,d.getDate()].join('/')+' '+d.toTimeString().slice(0,8)
+}
+function show(j) {
+  const span = ranges[range], n = range===0 ? 60 : 120
+  const t = i => end - span + i*span/n
+  const selected = j ?? n-1
+  document.querySelector('#time').textContent = stamp(t(selected))+' – '+stamp(t(selected+1))
+  document.querySelector('#mode').textContent = j===undefined ? '최근 구간' : '선택 구간'
+  document.querySelector('#axis').innerHTML = [0,n/2,n].map(i=>'<label>'+stamp(t(i))+'</label>').join('')
+  controls.forEach((b,i)=>b.classList.toggle('on',i===range || i===6 && live))
+  controls[4].disabled = t(0)<=now-259200
+  controls[5].disabled = end===now
+  document.querySelector('main').innerHTML = metrics.map((m,r)=>{
+    const a = Array.from({length:n},(_,i)=>{
+      const f = Math.abs(Math.sin(i*7+r+end/300))
+      const spike = [13,31,32,51,72,98].includes(i)
+      const value = [4,110,135,60,7,0,0][r] + f*[9,3,5,6,1,0,0][r]
+        + (i>=31?[0,18,21,15,3,0,0][r]:0) + (spike?[46,6,7,3,0,16,95][r]*f:0)
+      return +value.toFixed(1)
+    })
+    const peak = Math.max(...a)
+    const label = x => x.toFixed(1)+(r===0?'%':r<5?' MB':' KB')
+    const total = a.reduce((acc,x)=>acc+x,0)
+    return '<section style="--color:'+palette[r]+'"><b>'+m+'</b><figure>'
+      +a.map((v,i)=>'<i class="'+(i===selected?'sel':'')+'" style="width:'+100/n+'%;height:'+Math.max(2,v/peak*100)+'%"></i>').join('')
+      +'</figure><span>'+label(a[selected])+'</span><span>'+label(r<5?total/n:total)+'</span><span>'+label(peak)+'</span></section>'
+  }).join('')
+  for(const plot of document.querySelectorAll('figure')) plot.onclick = e => {
+    live = false
+    show(Math.min(n-1,Math.floor(n*(e.clientX-plot.getBoundingClientRect().left)/plot.clientWidth)))
+  }
+  controls.forEach((b,i)=>b.onclick=()=>{
+    if(i<4) {
+      if(j!==undefined) end = t(j+0.5)+ranges[i]/2
+      range = i
+    } else if(i===6) end = now
+    else end += i===4 ? -span : span
+    end = Math.max(now-259200+ranges[range],Math.min(end,now))
+    live = end===now
+    show()
+  })
+}
+show(31)
+</script></html>

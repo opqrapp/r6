@@ -23,7 +23,7 @@ priv fn is_desktop_op(op: CommandOp) -> bool {
 
 priv fn is_control_or_tree_op(op: CommandOp) -> bool {
     is_space_op(op) || is_space_action_op(op) || is_space_menu_op(op) || is_disclosure_command(op) ||
-    is_section_op(op) || op == .ControlKey || op == .ActivateControl || op == .Gallery || inspection_command(op) ||
+    is_section_op(op) || op == .ControlKey || op == .ActivateControl || op == .Gallery || op == .Profiler || inspection_command(op) ||
     op == .DropSpace || op == .PalettePaste
 }
 

@@ -101,7 +101,8 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     let f = control_frame(shell)
     if width < 490.0 || height < 300.0 { return f }
     if shell.gallery.active {
-        gallery_frame(mut f, shell, width, height)
+        if shell.profile.active { profile_frame(mut f, shell.profile, width, height) }
+        else { gallery_frame(mut f, shell, width, height) }
         show_focus(mut f, shell.controls)
         return f
     }

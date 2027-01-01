@@ -122,6 +122,7 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectNewFile = HGNewFile,
     HGEffectChooseFile = HGChooseFile,
     HGEffectGallery = HGGallery,
+    HGEffectProfiler = HGProfiler,
     HGEffectInspectUI = HGInspectUI,
     HGEffectInspectPoint = HGInspectPoint,
 };

@@ -48,6 +48,7 @@ pub fn gallery_close(handle: u64) -> bool {
 
 priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } {
     if !app.shell.gallery.active || !p.enabled { return false }
+    if app.shell.profile.active { return profile_select(mut app, p) }
     app.shell.message = p.label.clone()
     match p.op {
         .Gallery => { gallery_reset(mut app); return true }
@@ -93,6 +94,7 @@ priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } 
 }
 
 priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    if app.shell.profile.active && e.op == .ClearEffect { return set_effect(mut app, .Idle, "") }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
     if e.op == .Resize || e.op == .Focus {
         if e.op == .Resize {
@@ -123,12 +125,14 @@ priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Stor
         reflow(mut app)
         return true
     }
+    if app.shell.profile.active && profile_pointer(mut app, e) { return true }
     if button_event(mut app, e) is .Some(done) { return done }
     if e.op == .MouseUp { app.dragging = false; return true }
     if e.op == .Tab {
         let f = shell_frame(app.shell, app.width, app.height)
         return move_stop(mut app.shell.controls, f.parts, if e.arg == .BackTab { .ControlPreviousGroup } else { .ControlNextGroup })
     }
+    if app.shell.profile.active { return false }
     if e.op == .Newline {
         app.shell.message = "입력 확정 · ${units(app.shell.query)} UTF-16 단위"
         return true

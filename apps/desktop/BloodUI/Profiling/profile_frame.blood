@@ -1,0 +1,124 @@
+namespace outline
+
+priv fn profile_legend(metric: ProfileMetric) -> (str, u64) {
+    match metric {
+        .CPU => ("CPU", 0xd48a19)
+        .Footprint => ("물리 메모리", 0x2088d8)
+        .Resident => ("상주 메모리", 0x6375cd)
+        .Heap => ("할당 힙", 0x995dce)
+        .Editor => ("편집 버퍼", 0xcf5697)
+        .Sent => ("보낸 데이터", 0x15987f)
+        .Received => ("받은 데이터", 0x0b95b0)
+    }
+}
+
+priv fn profile_decimal(value: f64, suffix: str) -> str {
+    let tenths = std.f64.floor(value * 10.0 + 0.5).to_u64()
+    if tenths == 0 && value > 0.0 { return "<0.1${suffix}" }
+    "${tenths / 10}.${tenths % 10}${suffix}"
+}
+
+priv fn profile_label(metric: ProfileMetric, value: f64) -> str {
+    if metric == .CPU { return profile_decimal(std.f64.min(value, 1000000.0), "%") }
+    if value >= 1000000000.0 { return profile_decimal(value / 1000000000.0, " GB") }
+    if value >= 1000000.0 { return profile_decimal(value / 1000000.0, " MB") }
+    if value >= 1000.0 { return profile_decimal(value / 1000.0, " KB") }
+    "${value.to_u64()} B"
+}
+
+priv fn profile_button(mut f: ShellFrame, s: Profile, r: Box, label: str, action: ProfileAction) {
+    let on = action == .Range(s.span) || (action == .Live && s.until == 0.0)
+    let enabled = profile_allowed(s, action)
+    paint_button(mut f, r, label, if on { .Primary } else { .Ghost }, on, enabled)
+    part(mut f, Hit { rect: r, op: .Profiler, a: .Profile(action) }, label, BUTTON, on, enabled)
+}
+
+priv fn profile_header(mut f: ShellFrame, s: Profile, w: f64) {
+    fill_shell(mut f, area(0.0, 0.0, w, 48.0), MATERIAL, 0.0)
+    caption(mut f, area(96.0, 0.0, 200.0, 48.0), "성능 프로파일러", 15.0, INK, true, false)
+    caption(mut f, area(w - 245.0, 0.0, 236.0, 48.0), "이 Mac에만 저장   ·   최근 72시간", 12.0, SECONDARY, false, true)
+    f.group = 1
+    profile_button(mut f, s, area(14.0, 58.0, 48.0, 28.0), "5분", .Range(.Minutes))
+    profile_button(mut f, s, area(65.0, 58.0, 60.0, 28.0), "1시간", .Range(.Hour))
+    profile_button(mut f, s, area(128.0, 58.0, 66.0, 28.0), "24시간", .Range(.Day))
+    profile_button(mut f, s, area(197.0, 58.0, 66.0, 28.0), "72시간", .Range(.ThreeDays))
+    f.group = 2
+    profile_button(mut f, s, area(w - 195.0, 58.0, 54.0, 28.0), "이전", .Previous)
+    profile_button(mut f, s, area(w - 138.0, 58.0, 54.0, 28.0), "다음", .Next)
+    profile_button(mut f, s, area(w - 81.0, 58.0, 66.0, 28.0), "실시간", .Live)
+}
+
+priv fn profile_axis(mut f: ShellFrame, s: Profile, r: Box, i: u64) {
+    let n = s.counts.len()
+    let start = s.labels[i]
+    let finish = s.labels[i + 1]
+    let status = "${start} – ${finish}   ·   ${s.counts[i]}개"
+    caption(mut f, area(267.0, 58.0, r.w - 15.0, 28.0), status, 11.0, SECONDARY, false, true)
+    caption(mut f, area(22.0, 98.0, 110.0, 30.0), "측정 항목", 12.0, SECONDARY, true, false)
+    let steps: u64 = if r.w < 520.0 { 2 } else { 4 }
+    for j in 0..(steps + 1) {
+        let x = r.x + r.w * j.to_f64() / steps.to_f64()
+        let label = s.labels[n * j / steps]
+        let center = std.f64.clamp(x, r.x + 47.0, r.x + r.w - 47.0)
+        caption(mut f, area(center - 47.0, 98.0, 94.0, 30.0), label, 10.0, SECONDARY, false, true)
+        fill_shell(mut f, area(x, r.y, 1.0, r.h), BORDER, 0.0)
+    }
+    let x = r.x + r.w + 8.0
+    caption(mut f, area(x, 98.0, 94.0, 30.0), if s.selected.is_some() { "선택 구간" } else { "최근 구간" }, 12.0, INK, true, true)
+    caption(mut f, area(x + 96.0, 98.0, 94.0, 30.0), "평균 / 합계", 12.0, SECONDARY, true, true)
+    caption(mut f, area(x + 192.0, 98.0, 94.0, 30.0), "최대", 12.0, SECONDARY, true, true)
+}
+
+priv fn profile_row(mut f: ShellFrame, row: ProfileTrack, counts: [u64], r: Box, index: u64) {
+    let (name, rgb) = profile_legend(row.metric)
+    let color = SYNTAX_PAIR | (rgb << 24) | rgb
+    fill_shell(mut f, area(18.0, r.y, r.x + r.w + 272.0, 1.0), BORDER, 0.0)
+    fill_shell(mut f, area(22.0, r.y + r.h * 0.5 - 4.0, 8.0, 8.0), color, 2.0)
+    caption(mut f, area(40.0, r.y, 104.0, r.h), name, 13.0, INK, true, false)
+    let step = r.w / counts.len().to_f64()
+    for j in 0..counts.len() {
+        if counts[j] == 0 { continue }
+        let fraction = if row.peak > 0.0 { std.f64.min(1.0, row.values[j] / row.peak) } else { 0.0 }
+        let h = std.f64.max(1.0, (r.h - 18.0) * fraction)
+        let x = r.x + step * j.to_f64()
+        fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, step - 0.75, h), color, 0.0)
+    }
+    let x = r.x + r.w + 8.0
+    let selected = if counts[index] == 0 { "—" } else { profile_label(row.metric, row.values[index]) }
+    caption(mut f, area(x, r.y, 94.0, r.h), selected, 12.0, INK, true, true)
+    caption(mut f, area(x + 96.0, r.y, 94.0, r.h), profile_label(row.metric, row.summary), 12.0, SECONDARY, false, true)
+    caption(mut f, area(x + 192.0, r.y, 94.0, r.h), profile_label(row.metric, row.peak), 12.0, SECONDARY, false, true)
+}
+
+priv fn profile_frame(mut f: ShellFrame, s: Profile, width: f64, height: f64) {
+    f.gallery = true
+    fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
+    profile_header(mut f, s, width)
+    let r = profile_plot(width, height)
+    let last: Option<u64> = .None
+    for j in 0..s.counts.len() {
+        if s.counts[j] > 0 { last = .Some(j) }
+    }
+    if last.is_none() || s.failed {
+        let status = if s.failed { "기록을 읽을 수 없습니다. 실시간을 눌러 다시 시도하세요." }
+                     else if s.counts.is_empty() { "기록을 불러오는 중…" }
+                     else if s.until == 0.0 { "최근 기록이 없습니다. 5초마다 측정합니다." }
+                     else { "이 시간대에 기록이 없습니다." }
+        caption(mut f, area(0.0, r.y, width, r.h), status, 14.0, SECONDARY, false, true)
+        return
+    }
+    let i = s.selected ?? (last ?? 0)
+    profile_axis(mut f, s, r, i)
+    let row_h = r.h / s.tracks.len().to_f64()
+    for k in 0..s.tracks.len() {
+        let row = area(r.x, r.y + row_h * k.to_f64(), r.w, row_h)
+        profile_row(mut f, s.tracks[k], s.counts, row, i)
+    }
+    let cursor = r.x + (i.to_f64() + 0.5) * r.w / s.counts.len().to_f64()
+    fill_shell(mut f, area(cursor, r.y, 1.0, r.h), INK, 0.0)
+    fill_shell(mut f, area(18.0, r.y + r.h, width - 36.0, 1.0), BORDER, 0.0)
+    caption(mut f, area(22.0, height - 61.0, width - 44.0, 24.0),
+            "CPU 한 코어 = 100%   ·   메모리 항목은 서로 겹칩니다. 편집 버퍼는 본문과 편집 이력 등의 추정치입니다.", 12.0, SECONDARY, false, false)
+    caption(mut f, area(22.0, height - 37.0, width - 44.0, 24.0),
+            "그래프를 눌러 구간 고정   ·   CPU와 메모리는 표본 평균, 송수신은 구간 합계입니다. 빈칸은 기록이 없는 시간입니다.", 12.0, SECONDARY, false, false)
+}

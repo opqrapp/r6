@@ -112,6 +112,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     }
     if is_space_action_op(op) { return request_space_action(mut app, op, arg_value(a), arg_value(b)) }
     if is_space_op(op) { return space_command(mut app, op, arg_value(a), arg_value(b)) }
+    if op == .Profiler { return a == .None && b == .None && set_effect(mut app, .Profiler, "") }
     if op == .Gallery { return set_effect(mut app, .Gallery, "") }
     if op == .FindExample { return start_example(mut app) }
     if op == .Search && b == .None && (app.shell.find.options.flags & 1) != 0 {

@@ -1,0 +1,136 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum ProfileSpan { Minutes, Hour, Day, ThreeDays }
+
+@derive(Copy, Eq)
+priv enum ProfileAction { Range(ProfileSpan), Previous, Next, Live }
+
+// These are local controls. Only the zero-argument menu action can open the window.
+priv fn profile_action_code(action: ProfileAction) -> u64 {
+    match action {
+        .Range(.Minutes) => 1
+        .Range(.Hour) => 2
+        .Range(.Day) => 3
+        .Range(.ThreeDays) => 4
+        .Previous => 5
+        .Next => 6
+        .Live => 7
+    }
+}
+
+priv fn profile_duration(span: ProfileSpan) -> f64 {
+    match span {
+        .Minutes => 300.0
+        .Hour => 3600.0
+        .Day => 86400.0
+        .ThreeDays => 259200.0
+    }
+}
+
+priv struct Profile {
+    active: bool = false
+    span: ProfileSpan = .Minutes
+    until: f64 = 0.0
+    end: f64 = 0.0
+    now: f64 = 0.0
+    selected: Option<u64> = .None
+    labels: Vec<str> = []
+    tracks: Vec<ProfileTrack> = []
+    counts: Vec<u64> = []
+    failed: bool = false
+}
+
+@export("hg_profile_open")
+pub fn profile_open() -> u64 {
+    let app = empty_editor()
+    app.ready = true
+    app.shell.gallery.active = true
+    app.shell.profile.active = true
+    std.hot.box_new(move app)
+}
+
+// Native/Profiler.h HGProfilerRange, with zero end meaning a live query.
+@export("hg_profile_query")
+pub fn profile_query(h: u64, mut until: [f64]) -> u64 {
+    if until.len() != 1 { return 0 }
+    std.hot.try_with_box<Editor, u64>(h) { app =>
+        until[0] = app.shell.profile.until
+        match app.shell.profile.span {
+            .Minutes => 0
+            .Hour => 1
+            .Day => 2
+            .ThreeDays => 3
+        }
+    } ?? 0
+}
+
+@export("hg_profile_failed")
+pub fn profile_failed(h: u64) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if !app.shell.profile.active { return false }
+        app.shell.profile.failed = true
+        true
+    } ?? false
+}
+
+priv fn profile_allowed(s: Profile, action: ProfileAction) -> bool {
+    match action {
+        .Previous => s.end > 0.0 && s.end - profile_duration(s.span) > s.now - profile_duration(.ThreeDays)
+        .Next => s.until > 0.0
+        _ => true
+    }
+}
+
+priv fn profile_change(mut s: Profile, action: ProfileAction) -> bool {
+    if !profile_allowed(s, action) { return false }
+    let duration = profile_duration(s.span)
+    match action {
+        .Range(span) => {
+            if s.selected is .Some(i) && !s.counts.is_empty() {
+                let t = s.end - duration + duration * (i.to_f64() + 0.5) / s.counts.len().to_f64()
+                s.until = t + profile_duration(span) * 0.5
+            }
+            s.span = span
+        }
+        .Previous => { s.until = s.end - duration }
+        .Next => { s.until += duration }
+        .Live => { s.until = 0.0 }
+    }
+    if s.until > 0.0 {
+        let oldest = s.now - profile_duration(.ThreeDays) + profile_duration(s.span)
+        s.until = std.f64.max(oldest, s.until)
+        if s.until >= s.now { s.until = 0.0 }
+    }
+    s.selected = .None
+    s.end = 0.0
+    s.counts.clear()
+    s.labels.clear()
+    s.tracks.clear()
+    s.failed = false
+    true
+}
+
+priv fn profile_select(mut app: Editor, p: Part) -> bool {
+    if p.op != .Profiler { return false }
+    let .Profile(action) = p.a else { return false }
+    if !profile_change(mut app.shell.profile, action) { return false }
+    set_effect(mut app, .Profiler, "")
+}
+
+priv fn profile_plot(width: f64, height: f64) -> Box {
+    area(144.0, 132.0, std.f64.max(1.0, width - 452.0), std.f64.max(7.0, height - 200.0))
+}
+
+priv fn profile_pointer(mut app: Editor, e: Event) -> bool {
+    if e.op != .MouseDown && (e.op != .Drag || !app.dragging) { return false }
+    let rect = profile_plot(app.width, app.height)
+    if !within(rect, e.x, e.y) || app.shell.profile.counts.is_empty() { return false }
+    let n = app.shell.profile.counts.len()
+    let column = std.f64.floor((e.x - rect.x) / rect.w * n.to_f64()).to_u64()
+    app.shell.profile.selected = .Some(std.num.min(n - 1, column))
+    app.shell.profile.until = app.shell.profile.end
+    app.shell.held = .None
+    app.dragging = true
+    true
+}

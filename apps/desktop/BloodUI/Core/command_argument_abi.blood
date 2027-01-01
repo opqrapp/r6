@@ -4,6 +4,7 @@ namespace outline
 // came from a newer app. Encoding the value again must preserve its bits.
 priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
     match op {
+        .Profiler => if raw == 0 { .None } else { .Invalid(raw) }
         .ChangeIndent => match raw {
             0 => .DecreaseIndent
             1 => .IncreaseIndent

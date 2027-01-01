@@ -2,6 +2,7 @@ namespace outline
 
 priv fn arg_code(arg: CommandArg) -> u64 {
     match arg {
+        .Profile(action) => profile_action_code(action)
         .None => 0
         .Value(value) => value
         .Invalid(raw) => raw

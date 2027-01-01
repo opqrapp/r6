@@ -1,0 +1,83 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum ProfileMetric { CPU, Footprint, Resident, Heap, Editor, Sent, Received }
+
+priv struct ProfileTrack {
+    metric: ProfileMetric
+    values: Vec<f64> = []
+    peak: f64 = 0.0
+    summary: f64 = 0.0
+}
+
+priv fn profile_transfer(metric: ProfileMetric) -> bool {
+    metric == .Sent || metric == .Received
+}
+
+// Wire layout in HGPresentProfile. Means are weighted by sample count.
+// A transfer is the sum for that interval, not an instantaneous rate.
+priv fn profile_track(data: [f64], metric: ProfileMetric) -> ProfileTrack {
+    let offset: u64 = match metric {
+        .CPU => 1
+        .Footprint => 3
+        .Resident => 5
+        .Heap => 7
+        .Editor => 9
+        .Sent => 11
+        .Received => 12
+    }
+    let row = ProfileTrack { metric }
+    let samples = 0.0f64
+    for i in 0..(data.len() / 13) {
+        let index = i * 13 + offset
+        let count = data[i * 13]
+        let value = data[index]
+        row.values.push(value)
+        if count == 0.0 { continue }
+        samples += count
+        if profile_transfer(metric) {
+            row.summary += value
+            row.peak = std.f64.max(row.peak, value)
+        } else {
+            row.summary += value * count
+            row.peak = std.f64.max(row.peak, data[index + 1])
+        }
+    }
+    if !profile_transfer(metric) && samples > 0.0 { row.summary /= samples }
+    move row
+}
+
+priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str) -> bool {
+    let n: u64 = if s.span == .Minutes { 60 } else { 120 }
+    if !s.active || data.len() != n * 13 || !std.f64.is_finite(end) || end <= 0.0 ||
+       !std.f64.is_finite(now) || now <= 0.0 { return false }
+    for value in data {
+        if !std.f64.is_finite(value) || value < 0.0 || value > 1.0e20 { return false }
+    }
+    let labels = text.split("\n")
+    if labels.len() != n + 1 { return false }
+    let counts = Vec.new<u64>()
+    for i in 0..n {
+        if data[i * 13] > 1000000.0 { return false }
+        counts.push(data[i * 13].to_u64())
+    }
+    s.labels = move labels
+    s.counts = move counts
+    s.end = end
+    s.now = now
+    s.failed = false
+    s.tracks.clear()
+    for metric in [ProfileMetric.CPU, .Footprint, .Resident, .Heap, .Editor, .Sent, .Received] {
+        s.tracks.push(profile_track(data, metric))
+    }
+    true
+}
+
+@export("hg_profile_data")
+pub fn profile_data(h: u64, end: f64, now: f64, data: [f64], bytes: [u8]) -> bool {
+    if bytes.len() > 4096 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        profile_read(mut app.shell.profile, end, now, data, text)
+    } ?? false
+}

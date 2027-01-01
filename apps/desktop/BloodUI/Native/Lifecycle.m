@@ -267,7 +267,7 @@ static void reportLaunchIfRequested(uint64_t handle) {
     if (!hg_action(self.handle, HGClearEffect, 0, 0, 0, 0, 0, 0, (const uint8_t *)"", 0)) return;
     if (effect == HGEffectCloseWindow) { [self.window performClose:nil]; return; }
 #ifndef R6_RELEASE
-    if (dp_find_example_active() && effect != HGEffectInspectUI && effect != HGEffectInspectPoint &&
+    if (dp_find_example_active() && effect != HGEffectProfiler && effect != HGEffectInspectUI && effect != HGEffectInspectPoint &&
         effect != HGEffectSidebarMenu && effect != HGEffectPreview && effect != HGEffectOpenToken && effect != HGEffectLanguages && effect != HGEffectFonts) {
         NSBeep();
         return;
@@ -291,6 +291,7 @@ static void reportLaunchIfRequested(uint64_t handle) {
         if (![self performExplorerEdit:action]) NSBeep();
         return;
     }
+    if (effect == HGEffectProfiler) { showProfiler(self); return; }
     if (effect == HGEffectGallery) { showComponentGallery(); return; }
     if (effect == HGEffectInspectUI || effect == HGEffectInspectPoint) {
         [self beginInspection:effect == HGEffectInspectPoint];
