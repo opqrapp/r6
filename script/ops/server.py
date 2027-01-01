@@ -13,7 +13,7 @@ import sys
 
 import exedev
 import httpx
-from release import backup, record_handoff, release, verify, test_beta
+from release import expect, backup, record_handoff, release, verify, test_beta
 
 WORKKIT = Path.home() / "prjs/personal/workkit/workkit"
 KEYS = ("EXE_TOKEN", "EXE_VM_TOKEN", "R6_PROBE_TOKEN")
@@ -114,6 +114,16 @@ def run(client, channel, action, *, ci_tokens=None, visibility="private"):
             deploy(vm, bundle, proxy, token)
     with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
         verify(http, proxy, token)
+        if action == "bandwidth":
+            usage = expect(http.get("/internal/status?attachments=1"), 200).json()
+            routes = usage["routes"]
+            for label, names in (("클라이언트", ("workspace", "personal", "published", "snapshots")),
+                                 ("R2", ("r2Put", "r2Get"))):
+                sent = sum(routes[name]["sentBytes"] for name in names)
+                received = sum(routes[name]["receivedBytes"] for name in names)
+                print(f"{label} · 서버 송신 {sent / 2**20:,.2f} MiB · 서버 수신 {received / 2**20:,.2f} MiB")
+            print(json.dumps(usage, indent=2))
+            return
         if action == "exercise":
             from beta_login import exercise_session
             with exercise_session(http):
@@ -127,7 +137,7 @@ def run(client, channel, action, *, ci_tokens=None, visibility="private"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("channel", choices=("beta", "prod"))
-    parser.add_argument("action", choices=("init", "transition", "deploy", "status", "logs", "verify", "backup", "exercise"))
+    parser.add_argument("action", choices=("init", "transition", "deploy", "status", "logs", "verify", "bandwidth", "backup", "exercise"))
     parser.add_argument("--visibility", choices=("private", "public"), default="private")
     args = parser.parse_args()
     os.umask(0o077)

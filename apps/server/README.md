@@ -17,6 +17,8 @@ go build -o server .
 
 저장 경로마다 한 프로세스만 실행합니다. 기본 주소는 이 Mac에서만 접근할 수 있습니다. 다른 기기의 접속에는 [베타·운영용 HTTPS와 채널별 Google 설정](../../docs/sync-environments.md)을 사용합니다. 프록시는 인증 헤더와 작업 원문을 그대로 전달하고, 128 MiB 첨부와 20초의 대기 요청을 허용해야 합니다.
 
+[첨부 원본의 R2 저장과 대역폭 측정](../../docs/r2-attachments.md)은 서버에서 설정합니다. 관리자는 `./script/server.sh beta bandwidth`로 첨부 요청과 R2 요청의 실제 본문 전송량을 확인할 수 있습니다.
+
 ## 베타와 운영의 서버 교체
 
 [채널별 배포 절차](../../docs/sync-environments.md#평소-배포)는 `r6-sync.socket`이 소유한 `127.0.0.1:8787`을 사용합니다. `-systemd-socket`은 현재 프로세스에 전달된 리스너 한 개를 확인하고 FD 3에서 연결을 받습니다. `-worktree`와 동시에 쓸 수 없습니다. VM에서는 설치된 서비스를 통해 실행해 `.writer.lock` 잠금을 유지하세요.
@@ -206,11 +208,14 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 
 ### 비공개 초안과 탭
 
-동기화 서버에서 `/v1/workspaces/{workspace}/private-tabs`는 이 공간에 접근할 수 있는 **현재 계정의 탭만** 다룹니다. 문서 하나만 공유받았다면 해당 초대에 부여된 공간 ID를 사용합니다. 서버는 본문, 첨부, 댓글, 위치와 개인 문서 저장 여부를 담은 최신 스냅샷을 `private_tabs`에 둡니다. Mac 앱은 개인 기본 워크스페이스에서 본인의 초안을 탐색기에 표시하고 검색에 포함합니다. 다른 사람이 보는 탐색기, 공동 편집 이력, 공유용 검색 자료와 첨부 API에는 초안을 넣지 않습니다.
+동기화 서버에서 `/v1/workspaces/{workspace}/private-tabs`는 이 공간에 접근할 수 있는 **현재 계정의 탭만** 다룹니다. 문서 하나만 공유받았다면 해당 초대에 부여된 공간 ID를 사용합니다. 서버는 본문, 첨부 정보, 댓글, 위치와 개인 문서 저장 여부를 담은 최신 스냅샷을 `private_tabs`에 둡니다. Mac 앱은 개인 기본 워크스페이스에서 본인의 초안을 탐색기에 표시하고 검색에 포함합니다. 다른 사람이 보는 탐색기, 공동 편집 이력, 공유용 검색 자료와 첨부 API에는 초안을 넣지 않습니다.
 
 | 요청 | 동작 |
 | --- | --- |
 | `POST /private-tabs` | `clientID`와 그 기기에서 편집용으로 연 탭 ID 배열 `open`을 보냅니다. 응답 `tabs`에는 `id`, `revision`, 다른 기기에서 열려 있는지 나타내는 `otherOpen`, 저장 잠금 여부 `sealed`와 현재 기기가 잠갔는지 나타내는 `sealedByMe`가 있습니다. |
+| `HEAD /private-tabs` | 개인 첨부 분리 전송을 지원하면 200을 반환합니다. 목록 요청에 `X-Private-Assets: 1`을 보냈을 때도 응답의 `privateAssets: true`로 확인합니다. |
+| `HEAD /private-tabs/{tab}/assets/{hash}`, `PUT`, `GET` | 해당 작성자와 탭 범위에서 원본 존재 확인, 검증 후 저장, 최신 판이 참조하는 원본 다운로드를 처리합니다. |
+| `GET /private-tabs/{tab}?assets=1`, `POST` | 분리 전송을 지원하는 서버에서는 `files[].bytes`를 빈 문자열로 보낼 수 있습니다. 원본이 확인된 뒤에만 저장합니다. 미이관 스냅샷에는 원본이 들어 있을 수 있습니다. |
 | `GET /private-tabs/{tab}` | `id`, `revision`, Base64로 인코딩한 `data`를 반환합니다. |
 | `POST /private-tabs/{tab}` | `clientID`, `base`(기준 판), `action`을 보내면 처리한 `id`와 `revision`을 반환합니다. |
 

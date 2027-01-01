@@ -66,6 +66,21 @@ class DeployCredentials(unittest.TestCase):
             self.receipt.assert_called_once_with("hash")
             verify.assert_called_once()
 
+    def test_bandwidth_uses_only_authenticated_status(self):
+        with (patch.object(httpx, "Client") as client, patch.object(server, "verify") as verify,
+              patch("builtins.print") as output):
+            http = client.return_value.__enter__.return_value
+            response = http.get.return_value
+            response.status_code = 200
+            response.json.return_value = {"routes": {route: {"sentBytes": 1048576, "receivedBytes": 0}
+                for route in ("workspace", "personal", "published", "snapshots", "r2Put", "r2Get")}}
+            server.run(Mock(), "beta", "bandwidth", ci_tokens=("proxy", "a"*64))
+            verify.assert_called_once_with(http, "proxy", "a"*64)
+            http.get.assert_called_once_with("/internal/status?attachments=1")
+            output.assert_any_call("R2 · 서버 송신 2.00 MiB · 서버 수신 0.00 MiB")
+            self.deploy.assert_not_called()
+            self.build.assert_not_called()
+
     def test_bad_ci_auth_stops_before_build_or_install(self):
         with (patch.object(httpx, "Client"),
               patch.object(server, "verify", side_effect=SystemExit("rejected")),
