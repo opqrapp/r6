@@ -42,6 +42,36 @@ priv fn compact_find_notice(notice: str) -> str {
     notice.clone()
 }
 
+priv struct DocumentFindBar {
+    count: str
+    toggle: deskui.PanelButton<DocumentFindCommand>
+    previous: deskui.PanelButton<DocumentFindCommand>
+    next: deskui.PanelButton<DocumentFindCommand>
+    close: deskui.PanelButton<DocumentFindCommand>
+    replace: Option<deskui.PanelButton<DocumentFindCommand>> = .None
+}
+
+priv fn document_find_bar(search: DocumentFind) -> DocumentFindBar {
+    DocumentFindBar {
+        count: if search.term.is_empty() { "" } else { "${search.ordinal} / ${search.total}" }
+        toggle: .{ command: .ToggleReplace, style: .Icon { size: 12.0, inset: 1.0 },
+                   icon: if search.expanded { "chevron.down" } else { "chevron.right" },
+                   label: if search.expanded { "바꾸기 접기" } else { "바꾸기 펼치기" } }
+        previous: .{ command: .Previous, style: .Icon { size: 13.0, inset: 1.0 }, icon: "arrow.up", label: "이전 찾기" }
+        next: .{ command: .Next, style: .Icon { size: 13.0, inset: 1.0 }, icon: "arrow.down", label: "다음 찾기" }
+        close: .{ command: .Close, style: .Icon { size: 11.0, inset: 1.0 }, icon: "xmark", label: "찾기 닫기" }
+        replace: if !search.expanded { .None } else {
+            .Some(.{ command: .ReplaceOne, label: if search.replacement.is_empty() { "일치 삭제" } else { "바꾸기" },
+                     enabled: search.writable && search.ordinal != 0 })
+        }
+    }
+}
+
+priv fn document_find_command(msg: DocumentFindCommand) -> PanelCommand {
+    let (op, a) = document_find_code(msg)
+    PanelCommand { op, a }
+}
+
 priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
     let search: view DocumentFind = s.doc_find
     let width = std.f64.min(330.0, bounds.w - 12.0)
@@ -59,29 +89,21 @@ priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
         .Fixed(if search.expanded { 2.0 } else { 0.0 }), .Fixed(if search.expanded { row } else { 0.0 }),
         .Fill
     ])
-    let count = if search.term.is_empty() { "" } else { "${search.ordinal} / ${search.total}" }
-    let length = std.f64.clamp(count.len().to_f64() * 6.5 + 8.0, 48.0, 86.0)
+    let bar = document_find_bar(search)
+    let length = std.f64.clamp(bar.count.len().to_f64() * 6.5 + 8.0, 48.0, 86.0)
     let controls = shell_cells(rows[1], false, [
         .Fixed(22.0), .Fill, .Fixed(length.to_f32()), .Fixed(22.0), .Fixed(22.0), .Fixed(22.0)
     ])
-    let toggle = document_find_hit_target(controls[0], .ToggleReplace)
-    let icon = if search.expanded { "chevron.down" } else { "chevron.right" }
-    pane_button(mut f, toggle, icon, if search.expanded { "바꾸기 접기" } else { "바꾸기 펼치기" }, 12.0, false)
+    draw_panel_button(mut f, controls[0], bar.toggle, document_find_command)
     document_find_field(mut f, s, controls[1], search.term, false)
-    caption(mut f, controls[2], count, 11.0, SECONDARY, false, true)
-    let previous = document_find_hit_target(controls[3], .Previous)
-    let next = document_find_hit_target(controls[4], .Next)
-    let close = document_find_hit_target(controls[5], .Close)
-    pane_button(mut f, previous, "arrow.up", "이전 찾기", 13.0, false)
-    pane_button(mut f, next, "arrow.down", "다음 찾기", 13.0, false)
-    pane_button(mut f, close, "xmark", "찾기 닫기", 11.0, false)
-    if search.expanded {
+    caption(mut f, controls[2], bar.count, 11.0, SECONDARY, false, true)
+    draw_panel_button(mut f, controls[3], bar.previous, document_find_command)
+    draw_panel_button(mut f, controls[4], bar.next, document_find_command)
+    draw_panel_button(mut f, controls[5], bar.close, document_find_command)
+    if bar.replace is .Some(button) {
         let replace = shell_cells(rows[3], false, [.Fixed(22.0), .Fill, .Fixed(4.0), .Fixed(66.0)])
         document_find_field(mut f, s, replace[1], search.replacement, true)
-        let apply = document_find_hit_target(replace[3], .ReplaceOne)
-        let title = if search.replacement.is_empty() { "일치 삭제" } else { "바꾸기" }
-        let enabled = search.writable && search.ordinal != 0
-        font_button(mut f, apply, title, enabled)
+        font_button(mut f, document_find_hit_target(replace[3], button.command), button.label, button.enabled)
     }
     let status_h = if compact { 14.0 } else { 16.0 }
     let footer = rows[4]

@@ -1,0 +1,22 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum CommandInput { Blocked, CommitComposition, Proceed }
+
+// The native input method owns a marked Return or Escape. Apply the same
+// decision to commands from a pointer, a shortcut and an accessibility action.
+priv fn command_input(app: Editor, op: CommandOp, a: CommandArg, document_find: Option<DocumentFindCommand>) -> CommandInput {
+    let search_tool = op == .Sidebar && a == .Search
+    if app.shell.field == .Search && app.docs[0].input.mark.is_some() &&
+       (field_search_command(op) || search_tool || op == .Dismiss) { return .Blocked }
+    if document_find.is_some() && app.docs[app.active].input.mark.is_some() { return .Blocked }
+    if organization_field(app.shell.field) && app.docs[0].input.mark.is_some() &&
+       (op == .Submit || op == .Dismiss || op == .OrganizationConfirm) { return .Blocked }
+    if is_editor_op(op) && !(document_find.is_some() && document_finding(app.shell)) &&
+       (app.shell.field != .Idle || explorer_scope(app) >= 4) { return .Blocked }
+    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field) || app.shell.space_share.is_some()) &&
+       (op == .Submit || op == .Dismiss || workspace_grant_command(op) || op == .WorkspaceConfirm || op == .WorkspaceOwner) && app.docs[0].input.mark.is_some() { return .Blocked }
+    if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
+       (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() { return .CommitComposition }
+    .Proceed
+}

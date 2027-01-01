@@ -1,0 +1,81 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum DocumentFindEffect {
+    Ignored
+    Handled
+    Open(bool)
+    Repeat(bool)
+    Close
+    Dismiss
+    Focus(bool)
+    Refresh(u64)
+    Replace { index: u64, button: bool }
+}
+
+// Commands on a closed field can still repeat the last query. Never let a
+// command from a previous tab borrow the newly selected document's matches.
+priv fn reduce_document_find(mut app: Editor, move msg: DocumentFindCommand) -> DocumentFindEffect {
+    if msg == .OpenFind || msg == .OpenReplace { return .Open(msg == .OpenReplace) }
+    if msg == .Next || msg == .Previous {
+        app.shell.controls.active = false
+        if !document_finding(app.shell) { return .Repeat(msg == .Previous) }
+    }
+    if !document_finding(app.shell) { return .Ignored }
+    if msg == .Close { return .Close }
+    let .Some(i) = selected_index(app) else { return .Ignored }
+    if !document_find_owner(app.shell) { return .Dismiss }
+    let replacing = document_find_field_active(app.shell, true)
+    document_find_update(mut app.shell.doc_find, app.docs[i].input, i, replacing, msg)
+}
+
+priv fn document_find_update(mut state: DocumentFind, input: Input, index: u64, replacing: bool,
+                            msg: DocumentFindCommand) -> DocumentFindEffect {
+    match msg {
+        .ToggleReplace => {
+            state.expanded = !state.expanded
+            .Focus(state.expanded)
+        }
+        .FocusFind | .FocusReplace => .Focus(msg == .FocusReplace)
+        .Background => .Handled
+        .OpenFind | .OpenReplace | .Close => .Ignored
+        .Up | .Down | .Previous | .Next | .Enter | .ShiftEnter | .ReplaceOne => {
+            if !current_document_match(state, input) { return .Refresh(index) }
+            if msg == .ReplaceOne || (msg == .Enter && replacing) {
+                return .Replace { index, button: msg == .ReplaceOne }
+            }
+            let previous = msg == .Up || msg == .Previous || msg == .ShiftEnter
+            step_document_match(mut state, input, previous)
+            .Handled
+        }
+    }
+}
+
+priv fn invalidate_document_matches(mut f: DocumentFind, input: Input) needs { GlyphMeasure } {
+    f.original_folds.clear()
+    collect_document_matches(mut f, input, false)
+    choose_document_match(mut f, input, 0)
+    f.notice = FIND_STALE
+}
+
+priv fn prepare_document_find(mut app: Editor) needs { GlyphMeasure } {
+    if !document_finding(app.shell) { return }
+    if !document_find_owner(app.shell) || selected_index(app).is_none() {
+        dismiss_field(mut app.shell)
+        return
+    }
+    let .Some(i) = selected_index(app) else { return }
+    update_document_field(mut app)
+    let writable = can_replace_document(app, i)
+    let input: view Input = app.docs[i].input
+    if !current_document_match(app.shell.doc_find, input) {
+        invalidate_document_matches(mut app.shell.doc_find, input)
+    }
+    app.shell.doc_find.writable = writable
+    let scope = document_find_scope(app.docs[i])
+    if !writable {
+        if !scope.is_empty() { scope.push(" · ") }
+        scope.push("읽기 전용")
+    }
+    app.shell.doc_find.scope = move scope
+}

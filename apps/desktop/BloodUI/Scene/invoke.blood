@@ -23,17 +23,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if op == .FollowPeer { return toggle_follow(mut app, arg_value(a), arg_value(b)) }
     if app.following.client != 0 { set_follow(mut app, Follow {}) }
     let search_tool = op == .Sidebar && a == .Search
-    if app.shell.field == .Search && app.docs[0].input.mark.is_some() &&
-       (field_search_command(op) || search_tool || op == .Dismiss) { return false }
-    if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
-    if organization_field(app.shell.field) && app.docs[0].input.mark.is_some() &&
-       (op == .Submit || op == .Dismiss || op == .OrganizationConfirm) { return false }
-    if is_editor_op(op) && !(finding && find.is_some()) &&
-       (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
-    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field) || app.shell.space_share.is_some()) &&
-       (op == .Submit || op == .Dismiss || workspace_grant_command(op) || op == .WorkspaceConfirm || op == .WorkspaceOwner) && app.docs[0].input.mark.is_some() { return false }
-    if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
-       (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() {
+    let policy = command_input(app, op, a, find)
+    if policy == .Blocked { return false }
+    if policy == .CommitComposition {
         let _ = finish_active(mut app)
         app.shell.query = app.docs[0].input.base.text.clone()
         reflow(mut app)

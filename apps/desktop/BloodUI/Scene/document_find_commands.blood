@@ -114,34 +114,23 @@ priv fn apply_document_replacement(mut app: Editor, i: u64, button: bool) -> boo
 }
 
 priv fn document_find_action(mut app: Editor, command: DocumentFindCommand) -> bool needs { GlyphMeasure } {
-    if command == .OpenFind || command == .OpenReplace { return start_document_find(mut app, command == .OpenReplace) }
-    if command == .Next || command == .Previous {
-        app.shell.controls.active = false
-        if !document_finding(app.shell) { return repeat_document_find(mut app, command == .Previous) }
+    deskui.dispatch_panel(mut app, command, reduce_document_find,
+        |mut host, move effect| .Finish(run_document_find(mut host, effect)))
+}
+
+priv fn run_document_find(mut app: Editor, effect: DocumentFindEffect) -> bool needs { GlyphMeasure } {
+    match effect {
+        .Ignored => false
+        .Handled => true
+        .Open(replace) => start_document_find(mut app, replace)
+        .Repeat(previous) => repeat_document_find(mut app, previous)
+        .Close => { let _ = close_document_find(mut app); true }
+        .Dismiss => { dismiss_field(mut app.shell); false }
+        .Focus(replace) => { focus_document_field(mut app.shell, replace); true }
+        .Refresh(i) => {
+            invalidate_document_matches(mut app.shell.doc_find, app.docs[i].input)
+            true
+        }
+        .Replace { index, button } => apply_document_replacement(mut app, index, button)
     }
-    if !document_finding(app.shell) { return false }
-    if command == .Close { let _ = close_document_find(mut app); return true }
-    let .Some(i) = selected_index(app) else { return false }
-    if !document_find_owner(app.shell) { dismiss_field(mut app.shell); return false }
-    if command == .ToggleReplace {
-        app.shell.doc_find.expanded = !app.shell.doc_find.expanded
-        let replace = app.shell.doc_find.expanded
-        focus_document_field(mut app.shell, replace)
-        return true
-    }
-    if command == .FocusFind || command == .FocusReplace {
-        focus_document_field(mut app.shell, command == .FocusReplace)
-        return true
-    }
-    if command == .Background { return true }
-    if !current_document_match(app.shell.doc_find, app.docs[i].input) {
-        invalidate_document_matches(mut app.shell.doc_find, app.docs[i].input)
-        return true
-    }
-    if command == .ReplaceOne || (command == .Enter && document_find_field_active(app.shell, true)) {
-        return apply_document_replacement(mut app, i, command == .ReplaceOne)
-    }
-    let previous = command == .Up || command == .Previous || command == .ShiftEnter
-    step_document_match(mut app.shell.doc_find, app.docs[i].input, previous)
-    true
 }

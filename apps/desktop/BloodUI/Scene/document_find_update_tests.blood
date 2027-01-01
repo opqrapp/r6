@@ -1,0 +1,34 @@
+namespace outline
+
+test "document find update separates navigation, verified replacement and stale matches" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의 준비", "다음 회의"], 0)
+        find_fixture(mut app, "회의")
+        let state = app.shell.doc_find.clone()
+        let input: view Input = app.docs[1].input
+        assert document_find_update(mut state, input, 1, false, .ToggleReplace) == .Focus(true)
+        assert state.expanded
+        assert document_find_update(mut state, input, 1, true, .Enter) == .Replace { index: 1, button: false }
+        assert document_find_update(mut state, input, 1, true, .ReplaceOne) == .Replace { index: 1, button: true }
+        assert document_find_update(mut state, input, 1, true, .ShiftEnter) == .Handled
+        assert state.ordinal == 2 && !dirty(app)
+        state.original = "수정됨"
+        assert document_find_update(mut state, input, 1, true, .ReplaceOne) == .Refresh(1)
+        assert !dirty(app)
+    }
+}
+
+test "document find bar only enables replacement for a writable selected match" {
+    let state = DocumentFind { term: "회의", total: 1, ordinal: 1 }
+    assert document_find_bar(state).replace.is_none()
+    state.expanded = true
+    let assert .Some(readonly) = document_find_bar(state).replace
+    assert readonly.command == .ReplaceOne && !readonly.enabled && readonly.label == "일치 삭제"
+    state.writable = true
+    state.replacement = "미팅"
+    let assert .Some(write) = document_find_bar(state).replace
+    assert write.enabled && write.label == "바꾸기"
+    state.ordinal = 0
+    let assert .Some(stale) = document_find_bar(state).replace
+    assert !stale.enabled
+}
