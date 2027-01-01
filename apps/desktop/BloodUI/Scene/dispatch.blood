@@ -2,6 +2,7 @@ namespace outline
 
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
+    if update_invocation(mut app, op, a) is .Some(done) { return done }
     let finding = document_finding(app.shell)
     let find = decode_document_find(finding, op, a, b)
     if find.is_none() && is_document_find_op(finding, op) { return false }
@@ -103,17 +104,18 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
         return .Some(started)
     }
     if e.op == .Poll {
+        let updates = refresh_updates(mut app)
         let writing = app.writing.is_some()
         // A failed write must not hide remote revisions or revoked access.
         let _ = finish_write(mut app, false)
-        if app.writing.is_some() { return .Some(hide) }
+        if app.writing.is_some() { return .Some(hide || updates) }
         let changed = poll_store(mut app, e)
         if changed {
             reflow(mut app)
             track_peer(mut app)
         }
         if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
-        return .Some(changed || hide || writing)
+        return .Some(changed || hide || writing || updates)
     }
     if e.op == .Autosave { return .Some(save_documents(mut app, e.arg == .BackgroundSave && !app.shell.file)) }
     if e.op == .Stop {
@@ -221,6 +223,7 @@ priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
             app.shell.menu.context = .Some(area(e.x, e.y, 0.0, 0.0))
         }
     }
+    if app.shell.update_open && update_popover_event(mut app, e) is .Some(done) { return done }
     if app.archive_job != .Idle && archive_wait_event(mut app, e) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }

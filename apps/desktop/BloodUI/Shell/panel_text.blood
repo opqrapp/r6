@@ -202,7 +202,8 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
         caption(mut f, area(rect.x + 16.0 + lead, y, rect.w - 32.0 - lead, 16.0), line.value, 11.0, ink, line.role == .Heading, false)
         y += 16.0
     }
-    let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title}, ${row.detail}" }
+    let name = update_action_label(row.op, row.title, s.update.version) ??
+        (if row.detail.is_empty() { row.title.clone() } else { "${row.title}, ${row.detail}" })
     if row.comment is .Some(label) && label.unread { name = "읽지 않음 · $name" }
     if row.op == .Idle && slice.count < row.content.lines.len() {
         name = ""

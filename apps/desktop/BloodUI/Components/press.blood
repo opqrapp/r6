@@ -64,7 +64,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     if !release_inside(held, p) { return .Some(true) }
     if entry { return .Some(login_action(mut app, p.op)) }
     let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
-    if shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
+    if p.a == .UpdateStatus || shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))
     }
     shell_pointer(mut app, Event { op: .MouseDown, ..e })

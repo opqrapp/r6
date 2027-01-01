@@ -68,10 +68,15 @@ priv fn update_rows(s: UpdateSession) -> Vec<PanelRow> needs { Store } {
 }
 
 priv fn updates_panel(mut app: Editor, op: CommandOp) -> bool needs { Store } {
-    let h = Store.update_session(command_code(op), dirty(app))
+    if app.panel_pending { return false }
+    if op != .Updates { return perform_update(mut app, op) }
+    if !save_all(mut app) { return false }
+    let h = Store.update_session(command_code(.Idle), false)
     if h == 0 { return false }
-    let .Some(rows) = std.hot.try_with_box<UpdateSession, Vec<PanelRow>>(h) { s => update_rows(s) } else { return false }
-    if op == .Idle && std.json.encode(rows) == std.json.encode(app.shell.rows) { return false }
-    app.shell.rows = move rows
+    blur_field(mut app.shell)
+    app.shell.sidebar = UPDATE_PANEL
+    app.shell.hidden_columns &= 2
+    app.shell.offset = 0
+    let _ = present_updates(mut app, h)
     true
 }

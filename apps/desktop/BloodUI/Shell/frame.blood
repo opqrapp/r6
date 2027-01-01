@@ -46,7 +46,8 @@ priv fn shell_hit(frame: ShellFrame, x: f64, y: f64) -> Option<Hit> {
 }
 
 priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
-    let save = dock_buttons(mut f, s, width, y)
+    let space = dock_buttons(mut f, s, width, y)
+    let save = update_button(mut f, s, space)
     if s.waiting_key is .Some(key) {
         let prefix = stroke_label(key.key, key.mods)
         caption(mut f, save, "$prefix 입력됨   ·   다음 키를 누르세요   ·   Esc 취소", 11.0, ACCENT, true, false)
