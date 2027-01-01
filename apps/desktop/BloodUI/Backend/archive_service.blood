@@ -4,8 +4,9 @@ priv fn archive_cleanup(mut b: Backend) needs { Workers, SQLite, Disk, Defaults 
     release_admin_leases(mut b.admin)
     b.archive.pending = .None
     b.admin.worker = 0
-    let key = std.mem.replace(mut b.archive.stopped, 0)
-    if key != 0 && (try space_index(b, key)) is .Ok(_) {
+    let stopped = std.mem.replace(mut b.archive.stopped, Set.new<u64>())
+    for key in stopped.items_view() {
+        if (try space_index(b, key)).is_err() { continue }
         if (try sync_start(mut b, key)) is .Err(error) { b.sync.status = error.message.clone() }
     }
 }
@@ -72,7 +73,29 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
         b.archive.targets = Map.new<u64, ArchiveTarget>()
     }
     if reply.refreshed { apply_library_refresh(mut b, reply)? }
-    if reply.error is .Some(error) {
+    let batch = op == .Restore && request.keys.len() > 1
+    if batch && b.archive.stagedPersonal {
+        // A private push follows the local commit. Only local failures remain in the trash.
+        let count = request.keys.len()
+        let failures = b.archive.result.failed.len()
+        if failures > count || total > count - failures { fail invalid_entry() }
+        let restored = count - failures
+        if total < count {
+            let summary = "이 Mac에서 ${restored}개 복원 · 서버 확인 ${total}개 · 동기화 대기 ${restored - total}개"
+            if failures > 0 { summary.push(" · 복원 실패 ${failures}개 · ${b.archive.result.message}") }
+            if reply.error is .Some(issue) { summary.push(" · ${issue.message}") }
+            b.archive.result.message = move summary
+        }
+    } else if batch && (!b.archive.result.failed.is_empty() || !reply.failed.is_empty()) {
+        for key in reply.failed { b.archive.result.failed.push(key) }
+        let count = request.keys.len()
+        let reason = b.archive.result.message.clone()
+        if reply.error is .Some(issue) {
+            if !reason.is_empty() { reason.push(" · ") }
+            reason.push(issue.message)
+        }
+        b.archive.result.message = "선택한 ${count}개 중 ${total}개 복원 확인 · $reason"
+    } else if reply.error is .Some(error) {
         if total == 0 && !b.archive.stagedPersonal {
             if reply.uncertain { return archive_unknown(mut b, request, error.message)? }
             fail error.clone()

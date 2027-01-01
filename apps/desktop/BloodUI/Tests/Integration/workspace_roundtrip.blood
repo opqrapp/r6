@@ -231,7 +231,7 @@ priv fn verify_workspace_isolation(mut b: Backend, fixture: SyncFixture)
     } else { false }
     assert offersPreview
     let trash = menu_action(mut b, .TrashWorkspace, second.remote)?
-    let _ = admin_request(mut b, .TrashWorkspace, trash, "아카이브")?
+    let _ = admin_request(mut b, .TrashWorkspace, trash, "휴지통")?
     assert b.active == first.key && (try remote_key(b, second.remote)) is .Err(_)
     let denied = load_library(app, b.api, b.suite)?
     for item in library_choices(denied, b.api, b.profile, []) { assert item.id != second.id }

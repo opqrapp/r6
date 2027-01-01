@@ -155,7 +155,7 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
         if task.org == group.id { fail Issue { message: "개인 공간으로 전환하고 다시 시도하세요." } }
         if op == .DeleteOrganization {
             if !account_workspaces(task.api, group.id, false)?.is_empty() {
-                fail Issue { message: "등록과 동기화를 마치고 조직의 워크스페이스를 모두 아카이브로 옮겨 주세요." }
+                fail Issue { message: "등록과 동기화를 마치고 조직의 워크스페이스를 모두 휴지통으로 옮겨 주세요." }
             }
             require_organization(key)?
             organization_delete(task.api, group.id)?

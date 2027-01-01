@@ -142,7 +142,7 @@ priv fn rebind_window(mut b: Backend, org: u64, key: u64, value: str) -> str
     if sync_binding(space.db)?.is_some() { b.paused = setting_read(b.suite, pause_key(space)?) == "true" }
     if b.paused { b.sync.status = "일시 정지" }
     else if b.sync.jobs.lookup(space.key) is .Some(job) { b.sync.status = job.status.clone() }
-    else if b.archive.stopped != space.key && !space.local_only && !space.remote.is_empty() &&
+    else if !b.archive.stopped.contains(space.key) && !space.local_only && !space.remote.is_empty() &&
             (try sync_start(mut b, space.key)) is .Err(issue) {
         b.sync.status = issue.message.clone()
     }

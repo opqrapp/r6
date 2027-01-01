@@ -25,7 +25,7 @@ priv fn organization_request(api: AccountAPI, method: str, path: str, body: str)
         403 => "이 조직에서 해당 작업을 할 권한이 없습니다."
         409 => if method == "GET" || path.contains("/members/") { "멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요." }
                else if method == "POST" { "이미 같은 이름의 조직을 관리하고 있습니다. 조직 목록을 새로고침해 확인하세요." }
-               else { "조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 아카이브로 옮겨 주세요." }
+               else { "조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 휴지통으로 옮겨 주세요." }
         507 => "계정당 조직 수 또는 조직당 멤버 수 한도에 도달했습니다."
         _ => { fail problem }
     }

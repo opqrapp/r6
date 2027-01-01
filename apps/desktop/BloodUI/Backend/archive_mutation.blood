@@ -36,7 +36,7 @@ priv fn archive_workspace_job(mut b: Backend, request: ArchiveRequest, target: A
             private_stop(mut b)
         }
         prepare_trash(mut b, remote)?
-        b.archive.stopped = target.space
+        let _ = b.archive.stopped.insert(target.space)
     }
     if b.api.local && local_space_impact(b, mut record, op == .Purge)? != target.snapshot {
         fail revision_conflict()
@@ -68,7 +68,7 @@ priv fn archive_entry_job(mut b: Backend, request: ArchiveRequest, target: Archi
     if space.db != 0 && archive_action(request.action)? != .Purge {
         check_uploaded(space)?
         sync_stop(mut b, space.key)
-        b.archive.stopped = space.key
+        let _ = b.archive.stopped.insert(space.key)
         job.path = space.root.clone()
         job.package = space.id.clone()
     }
@@ -103,20 +103,53 @@ priv fn apply_local_selection(mut b: Backend, request: ArchiveRequest, space: Wo
     }
 }
 
-// Validate the complete selection before changing any package. A package
-// transaction covers every selected root in it, including mutual references.
+// Validate the whole selection before any write. Only restores can commit
+// independently. Purge must keep mutually linked roots in one transaction.
 priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jobs: Vec<ArchiveJob>)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let targets = checked_archive_targets(b.archive, request, b.api.user)?
     for target in targets {
         if !org_allows(b, target.record.org) { fail other_org_issue() }
     }
+    let personal = targets[0].personal
+    if !personal && !targets[0].active && managed_organization(b.profile, targets[0].record.org).is_none() {
+        fail Issue { message: "조직 관리자만 휴지통을 관리할 수 있습니다." }
+    }
+    if archive_action(request.action)? != .Restore || targets.len() == 1 {
+        prepare_archive_selection(mut b, request, targets, mut jobs)?
+        return
+    }
+    // A child can be archived separately only before its enclosing tree.
+    // Session keys preserve listing order (newest first locally, oldest first on the server).
+    let keys = request.keys.clone()
+    keys.sort()
+    if !b.api.local && !personal { keys.reverse() }
+    for key in keys {
+        let .Some(target) = b.archive.targets.lookup(key) else { fail revision_conflict() }
+        let start = jobs.len()
+        let one = ArchiveRequest { action: "restore", window: request.window, keys: [key] }
+        if (try prepare_archive_selection(mut b, one, [target.clone()], mut jobs)) is .Err(issue) {
+            jobs.truncate(start)
+            b.archive.result.failed.push(key)
+            if b.archive.result.message.is_empty() {
+                b.archive.result.message = "‘${target.record.name}’ · ${issue.message}"
+            }
+        } else if jobs.len() > start {
+            assert jobs.len() - start == 1
+            jobs[start].key = key
+            jobs[start].label = target.record.name.clone()
+        }
+    }
+    // No replay if the worker disappears after sending a write.
+    b.archive.targets = Map.new<u64, ArchiveTarget>()
+}
+
+priv fn prepare_archive_selection(mut b: Backend, request: ArchiveRequest, targets: Vec<ArchiveTarget>,
+                                 mut jobs: Vec<ArchiveJob>)
+    needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let local = Map.new<u64, Vec<ArchiveRecord>>()
     let personal = targets[0].personal
     for target in targets {
-        if !personal && !target.active && managed_organization(b.profile, target.record.org).is_none() {
-            fail Issue { message: "조직 관리자만 아카이브를 관리할 수 있습니다." }
-        }
         if target.record.kind == "workspace" {
             jobs.push(archive_workspace_job(mut b, request, target)?)
             continue

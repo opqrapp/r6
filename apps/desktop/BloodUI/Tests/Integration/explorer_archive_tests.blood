@@ -64,13 +64,17 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     let group = archive_test_request(mut b, root)?
     assert group.items[0].count == 3 && group.items[0].restoreCount == 2 && group.items[0].nested == 1
     let archive = ArchiveRequest { action: "archive", keys: [group.items[0].key] }
-    assert (try archive_test_request(mut b, archive)).is_err()
-    archive.word = "아카이브"
     assert archive_test_request(mut b, archive)?.switched && b.active == primary
+    let other = named_item(call_desktop(mut b, .Catalog)?, "이전 문서")?.id
+    let otherPreview = archive_test_request(mut b, ArchiveRequest { action: "preview", space: primary, entry: other })?
+    let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [otherPreview.items[0].key] })?
     let roots = archive_test_request(mut b, list)?
-    assert roots.items.len() == 1 && roots.items[0].kind == "workspace"
-    let restore = ArchiveRequest { action: "restore", keys: [roots.items[0].key], word: "복원" }
+    assert roots.items.len() == 2 && roots.items[0].scope == roots.items[1].scope
+    let restore = ArchiveRequest { action: "restore", keys: [roots.items[0].key, roots.items[1].key] }
+    let revision = b.access_revision
     let _ = archive_test_request(mut b, restore)?
+    assert b.access_revision != revision && b.archive.stopped.is_empty()
+    assert backend_entry(b, current_space(b)?, other)?.name == "이전 문서"
     let _ = admin_request(mut b, .OpenWorkspace, active, "")?
     let reopened = current_space(b)?
     let files = archive_test_request(mut b, list)?
@@ -79,6 +83,19 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [more.items[0].key] })?
     let both = archive_test_request(mut b, list)?
     assert both.items.len() == 2 && both.items[0].scope == both.items[1].scope
+    let child = if both.items[0].kind == "document" { 0u64 } else { 1u64 }
+    let parent = if child == 0 { 1u64 } else { 0u64 }
+    assert both.items[child].path.contains("새 컬렉션")
+    assert both.items[parent].admin && !both.items[parent].identity.is_empty()
+    let batch = ArchiveRequest { action: "restore", keys: [both.items[child].key, both.items[parent].key] }
+    let result = archive_test_request(mut b, batch)?
+    assert result.failed.is_empty() && backend_entry(b, reopened, document)?.parent == .Some(uuid_for(b, folder))
+    assert (try archive_test_request(mut b, batch)).is_err()
+    for entry in [document, folder] {
+        let item = archive_test_request(mut b, ArchiveRequest { action: "preview", space: active, entry })?
+        let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [item.items[0].key] })?
+    }
+    both = archive_test_request(mut b, list)?
     let keys: Vec<u64> = [both.items[0].key, both.items[1].key]
     let purge = ArchiveRequest { action: "purge", keys }
     assert (try archive_test_request(mut b, purge)).is_err()
@@ -259,7 +276,7 @@ test "archive honors each inactive workspace pause when clearing private documen
             if paused {
                 let query = ArchiveRequest { action: "restore", keys: [1] }
                 assert (try archive_entry_job(mut b, query, target, space)).is_err()
-                assert b.archive.stopped == 0
+                assert b.archive.stopped.is_empty()
             } else {
                 assert (try archive_entry_job(mut b, purge, target, space)).is_ok()
             }

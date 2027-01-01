@@ -41,7 +41,14 @@ priv fn register_archive_item(mut b: Backend, move target: ArchiveTarget) fails 
     }
     let key = issue_id(mut b)
     let restoreCount = if record.restoreCount == 0 { record.count } else { record.restoreCount }
-    b.archive.result.items.push(ArchiveItem { key, scope, group, name: record.name.clone(),
+    let fingerprint: Vec<str> = [b.api.server.clone(), target.user.clone(), record.org.clone(),
+                                 record.workspace.clone(), record.id.clone(), record.token.clone()]
+    let identity = sha_hex(std.bytes.of_str(std.json.encode(fingerprint)))
+    let admin = !target.personal && managed_organization(b.profile, record.org).is_some()
+    let team = !target.personal && record.team
+    b.archive.result.items.push(ArchiveItem { key, scope, group, identity, admin, team, path: record.path.clone(),
+        direct: record.direct, published: record.published, external: record.external,
+        impactKnown: record.impactKnown, name: record.name.clone(),
         kind: record.kind.clone(), count: record.count, detail: record.detail.clone(), restoreCount, nested: record.nested,
         shared: record.shared, canPurge: target.available })
     b.archive.targets.insert(key, move target)
@@ -106,9 +113,11 @@ priv fn local_space_impact(b: Backend, mut record: ArchiveRecord, purging: bool)
     let active = db_entries(reader.db)?
     let all = db_entries(reader.db, true)?
     if active.len() > all.len() || all.len() >= u64.MAX { fail corrupt_data() }
+    record.path = record.name.clone()
+    record.impactKnown = true
     record.count = 1 + all.len()
     record.restoreCount = 1 + active.len()
-    record.detail = "하위 항목 ${active.len()}개 · 별도 보관 ${all.len() - active.len()}개"
+    record.detail = "하위 항목 ${active.len()}개 · 휴지통에 따로 있는 항목 ${all.len() - active.len()}개"
     let saved = local_archive(reader, false, LocalArchive { op: .List })?
     record.nested = saved.len()
     let names = Vec.new<str>()
@@ -173,9 +182,9 @@ priv fn archive_preview_job(mut b: Backend, request: ArchiveRequest)
     org_check(b, space)?
     if space.recovery || space.remote.is_empty() || !space.grant.is_empty() { fail invalid_entry() }
     if id == 0 {
-        if space.default_space { fail Issue { message: "기본 워크스페이스는 아카이브로 옮길 수 없습니다." } }
+        if space.default_space { fail Issue { message: "기본 워크스페이스는 휴지통으로 옮길 수 없습니다." } }
         if managed_organization(b.profile, space.org).is_none() {
-            fail Issue { message: "조직 관리자만 워크스페이스를 아카이브로 옮길 수 있습니다." }
+            fail Issue { message: "조직 관리자만 워크스페이스를 휴지통으로 옮길 수 있습니다." }
         }
     } else {
         if space_for(b, id) != space.key { fail invalid_entry() }
@@ -185,7 +194,7 @@ priv fn archive_preview_job(mut b: Backend, request: ArchiveRequest)
         let personal = original.personal
         if !personal {
             require_write(space, true)?
-            if space.shared { fail Issue { message: "공유받은 항목은 아카이브로 옮길 수 없습니다." } }
+            if space.shared { fail Issue { message: "공유받은 항목은 휴지통으로 옮길 수 없습니다." } }
         }
         if personal || space.local_only {
             let opened = open_cached_space(mut b, space.key)?

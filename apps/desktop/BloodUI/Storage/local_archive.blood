@@ -83,7 +83,7 @@ priv fn require_private_archive_receipt(store: Workspace, id: str) needs { SQLit
     let version = private_version(store.db, id)?
     if version.remote == 0 && version.sent.is_none() { return }
     if private_revision(store.db, id)? != .Some(version.local) {
-        fail Issue { message: "‘${store.name}’에서 아카이브 동기화를 마친 뒤 다시 시도하세요." }
+        fail Issue { message: "‘${store.name}’에서 휴지통 동기화를 마친 뒤 다시 시도하세요." }
     }
 }
 
