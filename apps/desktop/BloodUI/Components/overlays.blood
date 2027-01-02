@@ -110,12 +110,18 @@ priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool, icon
     if !icon.is_empty() { symbol(mut f, rect, icon, 16.0, if enabled { INK } else { MUTED }) }
 }
 
-priv fn picker_trigger(mut f: ShellFrame, hit: Hit, label: str, name: str, enabled: bool, placeholder: bool) {
+priv fn picker_trigger(mut f: ShellFrame, hit: Hit, label: str, name: str, enabled: bool,
+                       placeholder: bool, font_size: f64 = 0.0) {
     let rect = hit.rect
-    let h = f.style.height(32.0).to_f64()
-    rect.y += (rect.h - h) * 0.5
-    rect.h = h
-    f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Select { enabled, placeholder } })
+    if font_size <= 0.0 {
+        let h = f.style.height(32.0).to_f64()
+        rect.y += (rect.h - h) * 0.5
+        rect.h = h
+    }
+    f.draws.push(Draw {
+        rect, color: INK, text: label.clone(), size: font_size
+        widget: .Select { enabled, placeholder }
+    })
     part(mut f, Hit { rect, ..hit }, name, BUTTON, false, enabled)
 }
 

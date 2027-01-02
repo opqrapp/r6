@@ -4,10 +4,13 @@ namespace deskui
 pub fn select<Msg>(
     mut v: ui.View<Msg>, key: str, placeholder: str,
     items: [SelectItem], state: SelectState, theme: Theme, send: |SelectAction| -> Msg,
+    size: Option<ControlSize> = .None,
 ) {
     let p = theme.palette()
     let mac = theme.is_mac()
     let figma = theme.is_figma()
+    let height: ui.Sizing = if size is .Some(exact) { .Fixed(exact.height) } else { theme.control_height(32.0) }
+    let font_pt = if size is .Some(exact) { exact.font_pt } else { theme.control_type() }
     let enabled = select_step(items, .None, .Next) is .Some
     let open = select_enabled(items, state.focused)
     let index: Option<u64> = .None
@@ -15,11 +18,11 @@ pub fn select<Msg>(
         if state.selected == .Some(items[i].key) { index = .Some(i) }
     }
     v.col(key, ui.Box { h: .Hug, gap: SPACE_XS }, |mut v| {
-        v.stack("field", ui.Box { h: theme.control_height(32.0) }, |mut v| {
+        v.stack("field", ui.Box { h: height }, |mut v| {
             let trigger = v.scope_id().child("trigger")
             let weight = if figma { theme.control_face() } else { ui.FACE_REGULAR }
             let face = ui.Style {
-                font: theme.control_font(ui.Font.sized(theme.control_type(), weight))
+                font: theme.control_font(ui.Font.sized(font_pt, weight))
                 pad: if figma {
                     ui.Insets { right: SPACE_XL, ..theme.control_pad() }
                 } else if mac {

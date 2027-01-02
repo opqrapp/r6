@@ -1,5 +1,11 @@
 namespace deskui
 
+@derive(Copy)
+pub struct ControlSize {
+    pub height: f32
+    pub font_pt: f32
+}
+
 fn Theme.style(theme: Theme) -> ThemeStyle {
     match theme {
         .Light | .Dark => .Desk

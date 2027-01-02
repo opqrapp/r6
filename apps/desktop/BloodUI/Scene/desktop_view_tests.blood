@@ -157,3 +157,26 @@ test "UI3 desktop keeps empty checkbox contrast when binding named icons" {
         }
     }
 }
+
+test "sized Figma actions and picker triggers fill the same bounds as their targets" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    let f = control_frame(s)
+    let picker = area(10.0, 10.0, 140.0, 35.0)
+    picker_trigger(mut f, Hit { rect: picker, op: .ChooseFont, a: .FontPicker }, "서체", "서체", true, false, 13.0)
+    draw_action_button(mut f, area(160.0, 10.0, 80.0, 35.0), .{
+        command: .{ op: .Dismiss }, title: "취소", font_size: 13.0
+    })
+    let content = prepare_content(s, move f.draws, move f.parts)
+    let scene = ui.Scene.open<u64>(32, 260.0, 60.0)
+    step_desktop(mut scene, mut content, s.pointer, 260.0, 60.0, 0, .Instant)
+    assert content.parts.len() == 2 && content.commands.len() == 2
+    for i in 0..2 {
+        let assert .Some(node) = scene.slab.shown.find(control_id(content.commands[i]))
+        let rect = scene.slab.shown.presented[node]
+        let target = part_rect(content.parts[i])
+        assert rect.y == 10.0 && rect.h == 35.0 && scene.slab.shown.style[node].font.effective_pt() == 13.0
+        assert rect.y == target.y.to_f32() && rect.h == target.h.to_f32()
+        assert rect.x == target.x.to_f32() && rect.w == target.w.to_f32()
+    }
+}

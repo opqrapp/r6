@@ -1,0 +1,130 @@
+namespace outline
+
+priv fn share_layout_fixture() -> Shell {
+    let s = tree_shell_fixture()
+    s.theme.style = .Figma
+    let sheet = SpaceSharePopover {
+        space: 12, mode: .Manage, anchor: area(0.0, 0.0, 24.0, 24.0), selection: publication_selection(s),
+        rows: [
+            PanelRow { title: "봄 프로젝트", detail: "관리 · 스튜디오 온", shareKind: .Some(.Workspace) },
+            PanelRow { title: "이메일로 추가", op: .WorkspaceRead, a: .Value(2) },
+            PanelRow { title: "조직", op: .ChooseGrant, a: .Value(3) },
+            PanelRow { title: "관리 이관…", op: .ChooseManager, a: .Value(4) }
+        ]
+    }
+    for row in share_table_fixture(s).rows { sheet.rows.push(row.clone()) }
+    s.space_share = .Some(move sheet)
+    s
+}
+
+priv fn share_text_slot(f: ShellFrame, label: str) -> Box {
+    for d in f.draws {
+        if d.text == label && d.clip is .Some(rect) { return rect }
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+test "UI3 sharing aligns the title, invite bar, full-width rules and six recipients" {
+    let s = share_layout_fixture()
+    let f = shell_frame(s, 1200.0, 800.0)
+    let assert .Some(r) = f.side
+    assert r.w == 854.0 && r.h == 606.0
+    assert share_text_slot(f, "공간 공유 · 봄 프로젝트") == area(r.x + 23.0, r.y + 21.0, 658.0, 26.0)
+    let y = r.y + 89.0
+    assert tree_row(f, .WorkspaceRead, 2) == area(r.x + 141.0, y, 541.0, 35.0)
+    assert share_table_control(f, .Role) == area(r.x + 691.0, y, 67.0, 35.0)
+    assert tree_row(f, .Submit, 0) == area(r.x + 767.0, y, 63.0, 35.0)
+    assert share_table_control(f, .Search) == area(r.x + 634.0, r.y + 162.0, 197.0, 30.0)
+    let input = tree_row(f, .WorkspaceRead, 2)
+    let fields = Vec.new<Box>()
+    let rules = Vec.new<f64>()
+    for d in f.draws {
+        if d.widget is .Panel { face } && (d.rect == input || d.rect == share_table_control(f, .Search)) {
+            assert face.edge == .Border
+            fields.push(d.rect)
+        }
+        if d.floating && d.rect.h == 1.0 && d.rect.w == r.w - 2.0 {
+            assert d.rect.x == r.x + 1.0
+            rules.push(d.rect.y - r.y)
+        }
+    }
+    assert fields == [input, share_table_control(f, .Search)]
+    assert rules == [145.0, 206.0, 237.0, 298.0, 359.0, 420.0, 481.0, 542.0]
+    assert tree_row(f, .InspectGrant, 14).x == share_text_slot(f, "부여 권한").x
+    assert f.panel_limits[0] == 0
+    for (op, label) in [(CommandOp.WorkspaceRead, "공유할 이메일 주소"), (.ShareModal, "이름 또는 이메일 검색")] {
+        s.field = op
+        let editing = shell_frame(s, 1200.0, 800.0)
+        assert editing.field == .Some(share_text_slot(f, label))
+        let icon = for d in editing.draws {
+            if d.floating && d.symbol == "magnifyingglass" { break true }
+        } else { false }
+        assert icon
+    }
+}
+
+test "the member sheet uses the same recipient alignment without exposing management controls" {
+    let s = share_layout_fixture()
+    let assert .Some(sheet) = std.mem.replace(mut s.space_share, .None)
+    sheet.mode = .OwnAccess
+    sheet.rows = [
+        PanelRow { title: "봄 프로젝트", shareKind: .Some(.Workspace) },
+        PanelRow { title: "min@example.com (나)", detail: "보기", shareKind: .Some(.Me) }
+    ]
+    s.space_share = .Some(move sheet)
+    let f = shell_frame(s, 1200.0, 800.0)
+    let assert .Some(r) = f.side
+    assert r.w == 430.0 && r.h == 153.0
+    assert share_text_slot(f, "min@example.com (나)").x == r.x + 68.0
+    assert share_text_slot(f, "공유받은 공간").x == r.x + 68.0
+    for hit in f.hits { assert hit.op == .Dismiss || hit.op == .Idle }
+}
+
+test "delivery detail aligns to the recipient gutter, even with an error and refresh in a short window" {
+    let s = share_layout_fixture()
+    let assert .Some(sheet) = std.mem.replace(mut s.space_share, .None)
+    sheet.failure = .Value(7)
+    sheet.error = "요청을 다시 확인하세요."
+    sheet.rows.push(PanelRow { op: .WorkspaceAccess, title: "다시 읽기" })
+    s.space_share = .Some(move sheet)
+    for (width, height) in [(490.0f64, 300.0f64), (630.0, 340.0), (1200.0, 800.0)] {
+        let f = shell_frame(s, width, height)
+        let assert .Some(r) = f.side
+        let note = share_text_slot(f, "서버 로그에 상세 원인이 남아 있지 않습니다.")
+        assert note.x == r.x + 1.0 + share_inset(r.w - 2.0)
+        assert note.y + note.h <= r.y + r.h - 1.0
+        let close = share_table_control(f, .Back)
+        assert close.x + close.w <= r.x + r.w - 1.0 - share_inset(r.w - 2.0)
+    }
+}
+
+test "an inline permission review keeps its body edges, actions and close target aligned" {
+    provide { GlyphMeasure } {
+        let s = share_layout_fixture()
+        let list = shell_frame(s, 1200.0, 800.0)
+        let assert .Some(r) = list.side
+        let assert .Some(sheet) = std.mem.replace(mut s.space_share, .None)
+        sheet.opening = PanelCommand { op: .InspectGrant, a: .Value(10) }
+        sheet.request = .ReviewGrant
+        let info = AccessConfirmation { scope: "봄 프로젝트", member: "0@test", impact: "이전 기록 포함" }
+        sheet.details = [
+            PanelRow { title: "공유 권한 변경", detail: "보기 → 편집" },
+            PanelRow { title: "권한 변경", op: .CommitGrant, a: .Value(16), confirmation: .Some(info) }
+        ]
+        s.space_share = .Some(move sheet)
+        prepare_space_share_rows(mut s, 1200.0)
+        let review = shell_frame(s, 1200.0, 800.0)
+        let back = share_table_control(review, .Back)
+        let approve = share_table_control(review, .Confirm)
+        assert back.y == approve.y && back.h == approve.h && back.h == 32.0
+        assert back.x + back.w + 9.0 == approve.x
+        assert approve.x + approve.w == r.x + r.w - 25.0
+        let heading = share_text_slot(review, "공유 권한 변경")
+        let note = share_text_slot(review, "보기 → 편집")
+        assert heading.x == r.x + 25.0 && note.x == heading.x
+        assert heading.y == r.y + 238.0 + 2.0 * 61.0 + 13.0
+        assert note.y + note.h <= back.y
+        assert tree_row(list, .Dismiss, 0) == tree_row(review, .Dismiss, 0)
+    }
+}

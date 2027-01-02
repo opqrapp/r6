@@ -18,7 +18,7 @@ priv fn space_share_anchor(s: Shell, width: f64, height: f64, space: u64) -> Box
 
 priv fn space_share_bounds(width: f64, height: f64, member: bool) -> Box {
     let w = std.f64.min(width - 16.0, if member { 430.0 } else { SPACE_SHARE_WIDTH })
-    let h = std.f64.min(height - TITLE_BAR_HEIGHT - 8.0, if member { 144.0 } else { 608.0 })
+    let h = std.f64.min(height - TITLE_BAR_HEIGHT - 8.0, if member { 153.0 } else { 606.0 })
     area((width - w) * 0.5, std.f64.max(TITLE_BAR_HEIGHT, (height - h) * 0.5), w, h)
 }
 
@@ -43,9 +43,18 @@ priv fn reset_share_controls(mut f: ShellFrame) {
     f.group = SPACE_SHARE_GROUP
 }
 
-priv fn share_header(mut f: ShellFrame, sheet: SpaceSharePopover, r: Box) -> f64 {
-    let full = sheet.mode == .Manage && r.h >= 380.0
-    let w = r.w - 68.0
+// Positions are relative to the inside edge of the one-point UI3 surface.
+priv fn share_inset(width: f64) -> f64 {
+    if width < 750.0 { 12.0 } else { 24.0 }
+}
+
+priv fn share_close_target(mut f: ShellFrame, close: Box) {
+    part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true, .IconOnly)
+}
+
+priv fn share_header(mut f: ShellFrame, sheet: SpaceSharePopover, r: Box, x: f64, close: Box) -> f64 {
+    let member = sheet.mode == .OwnAccess
+    let compact = !member && r.h < 380.0
     let title = "공간 공유"
     let description = ""
     for row in sheet.rows {
@@ -55,143 +64,150 @@ priv fn share_header(mut f: ShellFrame, sheet: SpaceSharePopover, r: Box) -> f64
             break
         }
     }
-    let h = if full { 70.0 } else { 42.0 }
-    let right = r.x + r.w - 46.0
-    let extra: f64 = 0.0
-    if sheet.mode == .Manage && sheet.details.is_empty() && !sheet.pending {
+    let right = close.x - 8.0
+    if !member && sheet.details.is_empty() && !sheet.pending {
         for row in sheet.rows {
             if row.op != .ChooseManager && row.op != .ReviewManager { continue }
-            extra = 112.0
-            draw_action_button(mut f, area(right - extra, r.y + 7.0, extra, 28.0), .{
-                title: row.title.clone(), label: "${row.title} ${row.detail}", command: share_row_command(row), kind: .Ghost
+            right -= 112.0
+            draw_action_button(mut f, area(right, close.y, 112.0, close.h), .{
+                title: row.title.clone(), label: "${row.title} ${row.detail}", command: share_row_command(row),
+                kind: .Ghost, font_size: 13.0
             })
+            break
         }
     }
-    let heading = area(r.x + 18.0, r.y + if full { 12.0 } else { 8.0 }, w - extra, 24.0)
-    caption(mut f, heading, transfer_label(title, heading.w, 15.0), 15.0, INK, true, false)
-    if full {
-        caption(mut f, area(heading.x, r.y + 38.0, w, 22.0), description, 11.0, SECONDARY, false, false)
+    let heading = area(x, close.y, right - x, if compact { 28.0 } else { 26.0 })
+    let size = if compact { 15.0 } else { 18.0 }
+    caption(mut f, heading, transfer_label(title, heading.w, size), size, INK, true, false)
+    if !compact && !member {
+        let note = area(x, r.y + 50.0, close.x - x - 8.0, 20.0)
+        caption(mut f, note, transfer_label(description, note.w, 12.0), 12.0, SECONDARY, false, false)
     }
-    let close = area(right + 6.0, r.y + 7.0, 28.0, 28.0)
     selection_surface(mut f, close, false)
-    symbol(mut f, close, "xmark", 14.0, SECONDARY)
-    part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true, .IconOnly)
-    r.y + h
+    symbol(mut f, close, "xmark", 16.0, SECONDARY)
+    share_close_target(mut f, close)
+    if member { fill_shell(mut f, area(r.x + 1.0, r.y + 69.0, r.w - 2.0, 1.0), BORDER, 0.0) }
+    r.y + if member { 70.0 } else if compact { 42.0 } else { 89.0 }
 }
 
 priv fn share_field(mut f: ShellFrame, r: Box, value: str, hint: str, command: PanelCommand, active: bool) {
+    // Keep the field edge aligned with the adjacent UI3 select, including at rest.
+    let face = deskui.field_face(f.style, active, contact(f, r))
+    if !active { face.edge = .Border }
+    draw_face(mut f, r, face)
+    let x = r.x + 12.0
+    if command.a == .Share(.Search) {
+        symbol(mut f, area(x, r.y, 14.0, r.h), "magnifyingglass", 14.0, SECONDARY)
+        x += 24.0
+    }
+    let text = area(x, r.y, r.x + r.w - x - 10.0, r.h)
     if active {
-        field_box(mut f, r)
+        f.field = .Some(text)
         return
     }
-    input_surface(mut f, control_plate(f.style, r), false)
-    let x = r.x + 10.0
-    if command.a == .Share(.Search) {
-        symbol(mut f, area(x, r.y, 14.0, r.h), "magnifyingglass", 13.0, SECONDARY)
-        x += 20.0
-    }
-    let text = area(x, r.y, r.x + r.w - x - 6.0, r.h)
-    let label = if value.is_empty() { hint.clone() } else { transfer_label(value, text.w, 12.0) }
-    caption(mut f, text, label, 12.0, if value.is_empty() { SECONDARY } else { INK }, false, false)
+    let label = if value.is_empty() { hint.clone() } else { transfer_label(value, text.w, 13.0) }
+    caption(mut f, text, label, 13.0, if value.is_empty() { SECONDARY } else { INK }, false, false)
     part(mut f, panel_hit(r, command), "$hint $value", BUTTON, false, true)
 }
 
 priv fn share_role_toggle(mut f: ShellFrame, r: Box, role: CommandOp) {
     let label = if role == .WorkspaceWrite { "편집" } else { "보기" }
     let hit = panel_hit(r, share_modal_command(.Role))
-    picker_trigger(mut f, hit, label, "부여 권한 · $label", true, false)
+    picker_trigger(mut f, hit, label, "부여 권한 · $label", true, false, 13.0)
 }
 
 priv fn share_invite_bar(mut f: ShellFrame, s: Shell, sheet: SpaceSharePopover, r: Box) {
-    let cells = shell_cells(r, false, [.Fixed(57.0), .Fixed(48.0), .Fixed(8.0), .Fill,
-                                      .Fixed(8.0), .Fixed(70.0), .Fixed(8.0), .Fixed(62.0)])
-    let track = area(r.x, r.y + 2.0, 105.0, 32.0)
-    fill_shell(mut f, track, TRACK, 7.0)
+    let cells = shell_cells(r, false, [.Fixed(108.0), .Fixed(9.0), .Fill,
+                                      .Fixed(9.0), .Fixed(67.0), .Fixed(9.0), .Fixed(63.0)])
+    let track = cells[0]
+    fill_shell(mut f, track, MATERIAL, 8.0)
     let choosing = sheet.request == .ChooseGrant && sheet.opening.op == .ChooseGrant && !sheet.details.is_empty()
     segment_track(mut f, track, 2, if choosing { 1 } else { 0 })
-    segment(mut f, cells[0], "이메일", panel_hit(cells[0], share_modal_command(.Email)), !choosing)
+    let tabs = shell_cells(inset_box(track, 2.0), false, [.Fixed(58.0), .Fill])
+    segment(mut f, tabs[0], "이메일", panel_hit(tabs[0], share_modal_command(.Email)), !choosing, "이메일", true, 13.0)
     for row in sheet.rows {
         if row.op == .ChooseGrant {
-            segment(mut f, cells[1], "조직", panel_row_hit(row, cells[1]), choosing, "조직", !choosing)
+            segment(mut f, tabs[1], "조직", panel_row_hit(row, tabs[1]), choosing, "조직", !choosing, 13.0)
             break
         }
     }
     if choosing {
-        caption(mut f, cells[3], "공유할 조직을 선택하세요.", 12.0, SECONDARY, false, false)
-        share_role_toggle(mut f, cells[5], sheet.role)
+        caption(mut f, cells[2], "공유할 조직을 선택하세요.", 13.0, SECONDARY, false, false)
+        share_role_toggle(mut f, cells[4], sheet.role)
         return
     }
     let editing = s.field == .WorkspaceRead || s.field == .WorkspaceWrite
     for row in sheet.rows {
         if row.op != sheet.role { continue }
-        share_field(mut f, cells[3], sheet.draft, "공유할 이메일 주소", share_row_command(row), editing)
+        share_field(mut f, cells[2], sheet.draft, "공유할 이메일 주소", share_row_command(row), editing)
         break
     }
-    share_role_toggle(mut f, cells[5], sheet.role)
-    draw_action_button(mut f, cells[7], .{ command: .{ op: .Submit }, title: "검토", kind: .Primary })
+    share_role_toggle(mut f, cells[4], sheet.role)
+    draw_action_button(mut f, cells[6], .{ command: .{ op: .Submit }, title: "검토", kind: .Primary, font_size: 13.0 })
 }
 
 priv fn draw_share_member(mut f: ShellFrame, sheet: SpaceSharePopover, r: Box) {
     for row in sheet.rows {
         if row.shareKind != .Some(.Me) { continue }
-        let y = r.y + 14.0
-        symbol(mut f, area(r.x + 20.0, y, 22.0, 46.0), "person", 19.0, ACCENT)
-        let name = area(r.x + 56.0, y, r.w - 128.0, 23.0)
-        caption(mut f, name, transfer_label(row.title, name.w, 12.0), 12.0, INK, true, false)
-        caption(mut f, Box { y: y + 23.0, ..name }, "공유받은 공간", 11.0, SECONDARY, false, false)
-        caption(mut f, area(r.x + r.w - 64.0, y, 52.0, 46.0), row.detail, 12.0, INK, true, true)
+        let line = area(r.x + 24.0, r.y, r.w - 48.0, r.h - 8.0)
+        share_person(mut f, Box { w: line.w - 60.0, ..line }, .Some(.Me), row.title, false)
+        let role = area(line.x + line.w - 28.0, line.y, 28.0, line.h)
+        caption(mut f, role, row.detail, 13.0, INK, true, true)
         part(mut f, Hit { rect: r, op: .Idle }, "${row.title}, ${row.detail}", LIST_ITEM, false, false)
         return
     }
 }
 
 priv fn draw_share_body(mut f: ShellFrame, s: Shell, sheet: SpaceSharePopover, r: Box, width: f64, height: f64) {
-    let y = share_header(mut f, sheet, r)
-    let x = r.x + 14.0
-    let w = r.w - 28.0
-    let bottom = r.y + r.h - 6.0
+    let member = sheet.mode == .OwnAccess
+    let compact = !member && r.h < 380.0
+    let inset = if member { 24.0 } else { share_inset(r.w - 2.0) }
+    let x = r.x + inset
+    let w = r.w - 2.0 * inset
+    let close = area(x + w - 29.0, r.y + if compact { 7.0 } else { 21.0 }, 30.0, if compact { 28.0 } else { 32.0 })
+    let y = share_header(mut f, sheet, r, x - 1.0, close)
+    let bottom = r.y + r.h - 1.0
     if !sheet.error.is_empty() {
-        caption(mut f, area(x, y, w, 21.0), sheet.error, 11.0, BROWSE_ALERT, false, false)
+        caption(mut f, area(x, y, w, 21.0), sheet.error, 12.0, BROWSE_ALERT, false, false)
         y += 21.0
     }
-    let body = area(x, y, w, bottom - y)
+    let body = area(r.x + 1.0, y, r.w - 2.0, bottom - y)
+    let invite = area(x, y, w, 35.0)
     let direct = sheet.direct_confirm && sheet.confirm.is_some()
     let inline = !sheet.details.is_empty() && !direct && body.h >= 400.0 &&
         (sheet.opening.op == .InspectGrant || sheet.opening.a == .Share(.More))
     if direct && (sheet.rows.is_empty() || sheet.rows[0].shareKind != .Some(.Workspace)) {
-        share_direct_confirmation(mut f, sheet, body, width, height)
+        share_direct_confirmation(mut f, sheet, invite, width, height)
     } else if !sheet.details.is_empty() && !direct && !inline {
         if sheet.request == .ChooseGrant && sheet.opening.op == .ChooseGrant {
-            share_invite_bar(mut f, s, sheet, area(x, y, w, 36.0))
-            y += 42.0
+            share_invite_bar(mut f, s, sheet, invite)
+            y += if compact { 42.0 } else { 56.0 }
         }
-        draw_share_review(mut f, s, sheet, area(x, y, w, bottom - y), width, height)
+        draw_share_review(mut f, s, sheet, area(body.x, y, body.w, bottom - y), width, height)
     } else if sheet.rows.is_empty() || sheet.rows[0].shareKind != .Some(.Workspace) {
-        if !sheet.pending { share_detail_list(mut f, sheet.rows, body, sheet.detail_offset) }
-    } else if sheet.mode == .OwnAccess {
+        if !sheet.pending { share_detail_list(mut f, sheet.rows, area(x, y, w, bottom - y), sheet.detail_offset) }
+    } else if member {
         draw_share_member(mut f, sheet, body)
     } else {
-        share_invite_bar(mut f, s, sheet, area(x, y, w, 36.0))
-        y += if r.h >= 380.0 { 54.0 } else { 38.0 }
-        fill_shell(mut f, area(r.x, y, r.w, 1.0), BORDER, 0.0)
-        let panel = draw_share_table(mut f, s, sheet, area(x, y, w, bottom - y))
-        if direct { share_direct_confirmation(mut f, sheet, body, width, height) }
+        share_invite_bar(mut f, s, sheet, invite)
+        y += if compact { 39.0 } else { 56.0 }
+        fill_shell(mut f, area(body.x, y, body.w, 1.0), BORDER, 0.0)
+        y += 1.0
+        let panel = draw_share_table(mut f, s, sheet, area(body.x, y, body.w, bottom - y))
+        if direct { share_direct_confirmation(mut f, sheet, invite, width, height) }
         else if inline {
             reset_share_controls(mut f)
-            let close = area(r.x + r.w - 40.0, r.y + 7.0, 28.0, 28.0)
-            part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true, .IconOnly)
-            let review = panel ?? body
+            share_close_target(mut f, close)
             if panel.is_none() { fill_shell(mut f, body, POPOVER, 0.0) }
-            draw_share_review(mut f, s, sheet, review, width, height)
+            draw_share_review(mut f, s, sheet, panel ?? body, width, height)
         }
     }
     if sheet.pending {
         reset_share_controls(mut f)
-        let progress = area(x, r.y + 6.0, w - 40.0, 30.0)
+        let progress = area(x, close.y, close.x - x - 8.0, close.h)
         fill_shell(mut f, progress, POPOVER, 4.0)
-        let close = area(r.x + r.w - 40.0, r.y + 7.0, 28.0, 28.0)
-        part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true, .IconOnly)
-        caption(mut f, progress, "처리 중…", 12.0, SECONDARY, false, true)
+        share_close_target(mut f, close)
+        caption(mut f, progress, "처리 중…", 13.0, SECONDARY, false, true)
     }
 }
 

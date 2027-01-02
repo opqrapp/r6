@@ -326,7 +326,9 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     if old != 0 && (current != old || tab != previous_tab || moved) { close_undo_groups(mut app) }
     app.scroll = app.docs[current].offset
     let standard = if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
-    let size = if current != 0 { app.shell.font } else { navigation_size(app.shell.theme.style, standard) }
+    let size = if current != 0 { app.shell.font }
+               else if app.shell.space_share.is_some() && space_share_field(app.shell.field) { 13.0 }
+               else { navigation_size(app.shell.theme.style, standard) }
     let instructions = current == 0 && app.shell.field == .AgentInstructions && agent_wizard(app.shell.orgTree.wizard)
     let width = if instructions { bounds.w + 2.0 * EDITOR_INSET - 3.0 }
                 else if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }

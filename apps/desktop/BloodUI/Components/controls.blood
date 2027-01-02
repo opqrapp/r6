@@ -149,10 +149,11 @@ priv fn segment_track(mut f: ShellFrame, track: Box, count: u64, selected: u64, 
 }
 
 priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool,
-                name: str = "", enabled: bool = true) {
+                name: str = "", enabled: bool = true, font_size: f64 = 0.0) {
     let face = deskui.segment_face(f.style, selected, contact(f, rect))
     if !selected || f.style != .MacOS { draw_face(mut f, inset_box(rect, 1.0), face) }
-    caption(mut f, rect, text, navigation_size(f.style, 12.0), view_tone(face.ink), selected, true)
+    let size = if font_size > 0.0 { font_size } else { navigation_size(f.style, 12.0) }
+    caption(mut f, rect, text, size, view_tone(face.ink), selected, true)
     let role = if hit.op == .Setting || hit.op == .SpaceHeader || hit.op == .Wizard { RADIO } else { SWITCH }
     part(mut f, hit, if name.is_empty() { text } else { name }, role, selected, enabled)
 }

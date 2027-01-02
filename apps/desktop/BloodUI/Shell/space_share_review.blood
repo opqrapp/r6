@@ -2,7 +2,8 @@ namespace outline
 
 priv fn prepare_space_share_rows(mut s: Shell, width: f64) needs { GlyphMeasure } {
     let .Some(sheet) = std.mem.replace(mut s.space_share, .None) else { return }
-    let room = space_share_bounds(width, 600.0, sheet.mode == .OwnAccess).w - 64.0
+    let inner = space_share_bounds(width, 600.0, sheet.mode == .OwnAccess).w - 2.0
+    let room = inner - 2.0 * share_inset(inner)
     if !sheet.rows.is_empty() && sheet.rows[0].shareKind != .Some(.Workspace) {
         measure_share_details(mut sheet.rows, room)
     }
@@ -24,8 +25,11 @@ priv fn measure_share_details(mut rows: Vec<PanelRow>, width: f64) needs { Glyph
     for i in 0..rows.len() {
         if rows[i].content.width == width || rows[i].op != .Idle { continue }
         let content = PanelContent { width }
-        panel_paragraph(mut content, rows[i].title, .Heading, u64.MAX)
-        panel_paragraph(mut content, rows[i].detail, .Note, u64.MAX)
+        for (text, role) in [(rows[i].title.clone(), PanelTextRole.Heading), (rows[i].detail.clone(), .Note)] {
+            for line in panel_wrap(text, width, 13.0, caption_weight(.Figma, role == .Heading), u64.MAX) {
+                content.lines.push(PanelText { value: line.clone(), role })
+            }
+        }
         rows[i].content = move content
     }
 }
@@ -34,7 +38,7 @@ priv fn measure_share_details(mut rows: Vec<PanelRow>, width: f64) needs { Glyph
 priv struct ShareDetailLine {
     index: u64
     line: u64 = 0
-    height: f64 = 32.0
+    height: f64 = 36.0
 }
 
 // Split informational rows by measured lines so long addresses and impact lists
@@ -45,7 +49,7 @@ priv fn share_detail_list(mut f: ShellFrame, rows: Vec<PanelRow>, r: Box, offset
         let row: view PanelRow = rows[i]
         if row.op == .Idle && !row.content.lines.is_empty() {
             for line in 0..row.content.lines.len() {
-                lines.push(ShareDetailLine { index: i, line, height: if line == 0 { 24.0 } else { 18.0 } })
+                lines.push(ShareDetailLine { index: i, line, height: 24.0 })
             }
         } else { lines.push(ShareDetailLine { index: i }) }
     }
@@ -60,7 +64,8 @@ priv fn share_detail_list(mut f: ShellFrame, rows: Vec<PanelRow>, r: Box, offset
         if row.op != .Idle {
             let title = if row.detail.is_empty() { row.title.clone() } else { "${row.title} · ${row.detail}" }
             draw_action_button(mut f, inset_box(rect, 2.0), .{
-                command: share_row_command(row), title: transfer_label(title, rect.w - 30.0, 12.0), label: title.clone()
+                command: share_row_command(row), title: transfer_label(title, rect.w - 30.0, 13.0),
+                label: title.clone(), font_size: 13.0
             })
         } else {
             let label = row.title.clone()
@@ -70,7 +75,7 @@ priv fn share_detail_list(mut f: ShellFrame, rows: Vec<PanelRow>, r: Box, offset
                 label = line.value.clone()
                 bold = line.role == .Heading
             }
-            caption(mut f, rect, label, 11.0, if bold { INK } else { SECONDARY }, bold, false)
+            caption(mut f, rect, label, 13.0, if bold { INK } else { SECONDARY }, bold, false)
             part(mut f, Hit { rect, op: .Idle }, label, LIST_ITEM, false, false)
         }
     }
@@ -85,7 +90,7 @@ priv fn share_review_target(hit: PanelCommand, row: PanelRow) -> bool {
 }
 
 priv fn share_direct_confirmation(mut f: ShellFrame, sheet: SpaceSharePopover, body: Box, width: f64, height: f64) {
-    let anchor = area(body.x + body.w - 62.0, body.y, 62.0, 36.0)
+    let anchor = area(body.x + body.w - 63.0, body.y, 63.0, body.h)
     for hit in f.hits {
         if panel_command(hit) == sheet.opening || (space_share_input(sheet.opening.op) && hit.op == .Submit) {
             anchor = hit.rect
@@ -102,7 +107,7 @@ priv fn share_confirm(mut f: ShellFrame, sheet: SpaceSharePopover, row: PanelRow
     let .Some(info) = row.confirmation else { return }
     if !sheet.direct_confirm {
         draw_action_button(mut f, anchor, .{
-            command: share_modal_command(.Confirm, row.a), title: "${row.title} 검토", kind: .Primary
+            command: share_modal_command(.Confirm, row.a), title: "${row.title} 검토", kind: .Primary, font_size: 13.0
         })
     }
     if sheet.confirm != .Some(share_row_command(row)) { return }
@@ -128,36 +133,40 @@ priv fn share_review_rows(sheet: SpaceSharePopover) -> Vec<PanelRow> {
 }
 
 priv fn draw_share_review(mut f: ShellFrame, s: Shell, sheet: SpaceSharePopover, body: Box, width: f64, height: f64) {
-    let y = body.y
-    let end = body.y + body.h
-    let right = body.x + body.w - 12.0
-    let panel = area(body.x, y, body.w, end - y)
-    f.draws.push(Draw { rect: panel, radius: 6.0, color: BROWSE_TINT, opacity: 0.08 })
-    fill_shell(mut f, area(body.x, y, body.w, 1.0), BROWSE_STRIPE, 0.0)
-    let x = body.x + 12.0
-    let footer = end - 40.0
+    let margin = share_inset(body.w)
+    let x = body.x + margin
+    let w = body.w - 2.0 * margin
+    let right = x + w
+    let footer = body.y + body.h - 48.0
+    f.draws.push(Draw { rect: body, color: BROWSE_TINT, opacity: 0.08 })
+    fill_shell(mut f, Box { h: 1.0, ..body }, BROWSE_STRIPE, 0.0)
     let replacing = s.field == .ReplaceWithViewer || s.field == .ReplaceWithEditor
     if replacing {
-        caption(mut f, area(x, y + 4.0, body.w - 24.0, 24.0), s.prompt, 12.0, INK, true, false)
-        field_box(mut f, area(x, y + 32.0, body.w - 104.0, 36.0))
-        share_role_toggle(mut f, area(right - 72.0, y + 32.0, 72.0, 36.0), sheet.role)
-        draw_action_button(mut f, area(right - 158.0, footer, 78.0, 30.0), .{ command: .{ op: .Dismiss }, title: "취소" })
-        draw_action_button(mut f, area(right - 72.0, footer, 72.0, 30.0), .{
-            command: .{ op: .Submit }, title: "검토", kind: .Primary
+        caption(mut f, area(x, body.y + 8.0, w, 24.0), s.prompt, 13.0, INK, true, false)
+        let input = area(x, body.y + 35.0, w - 76.0, 35.0)
+        share_field(mut f, input, "", "", .{ op: s.field }, true)
+        share_role_toggle(mut f, area(right - 67.0, input.y, 67.0, input.h), sheet.role)
+        draw_action_button(mut f, area(right - 141.0, footer, 66.0, 32.0), .{
+            command: .{ op: .Dismiss }, title: "취소", font_size: 13.0
+        })
+        draw_action_button(mut f, area(right - 66.0, footer, 66.0, 32.0), .{
+            command: .{ op: .Submit }, title: "검토", kind: .Primary, font_size: 13.0
         })
         return
     }
     if sheet.request == .ChooseGrant && sheet.opening.op != .ChooseGrant {
-        share_role_toggle(mut f, area(x, footer, 76.0, 30.0), sheet.role)
+        share_role_toggle(mut f, area(x, footer, 67.0, 32.0), sheet.role)
     }
     let rows = share_review_rows(sheet)
-    share_detail_list(mut f, rows, area(x, y + 5.0, body.w - 24.0, footer - y - 10.0), sheet.detail_offset)
+    share_detail_list(mut f, rows, area(x, body.y + 13.0, w, body.h - 73.0), sheet.detail_offset)
     let commit = for i in 0..sheet.details.len() {
         if sheet.details[i].confirmation.is_some() { break Option.Some(i) }
     } else { .None }
-    let back_x = if commit.is_some() { right - 244.0 } else { right - 82.0 }
-    draw_action_button(mut f, area(back_x, footer, 82.0, 30.0), .{ command: share_modal_command(.Back), title: "돌아가기" })
+    let back_x = right - if commit.is_some() { 213.0 } else { 78.0 }
+    draw_action_button(mut f, area(back_x, footer, 78.0, 32.0), .{
+        command: share_modal_command(.Back), title: "돌아가기", font_size: 13.0
+    })
     if commit is .Some(i) {
-        share_confirm(mut f, sheet, sheet.details[i], area(right - 154.0, footer, 154.0, 30.0), width, height)
+        share_confirm(mut f, sheet, sheet.details[i], area(right - 126.0, footer, 126.0, 32.0), width, height)
     }
 }

@@ -6,7 +6,7 @@ namespace outline
 priv enum ViewWidget {
     Plain
     Scrollbar { state: deskui.ScrollbarState, group: u64 }
-    Button { kind: ui.kit.ButtonKind, state: deskui.Interaction, selected: bool }
+    Button { kind: ui.kit.ButtonKind, state: deskui.Interaction, selected: bool, fit: bool }
     Select { enabled: bool, placeholder: bool }
     Check { selected: bool, placement: deskui.ChoicePlacement }
     Radio { selected: bool }
@@ -53,6 +53,11 @@ priv fn figma_popover(cmd: Draw, colors: FrameColors) -> bool {
     colors.figma && cmd.widget is .Popover && cmd.color == POPOVER
 }
 
+priv fn widget_size(request: Draw) -> Option<deskui.ControlSize> {
+    if request.size <= 0.0 { return .None }
+    .Some(deskui.ControlSize { height: request.rect.h.to_f32(), font_pt: request.size.to_f32() })
+}
+
 priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: deskui.Theme, colors: FrameColors) {
     let bounds = view_slot(request.rect)
     if request.widget is .Popover {
@@ -71,20 +76,21 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
             } else { theme }
             deskui.scrollbar(mut v, "thumb", state, local)
         }
-        .Button { kind, state } => {
+        .Button { kind, state, fit } => {
             let spec = ui.kit.ButtonStyle {
                 kind, size: if request.rect.h < 24.0 { .Sm } else { .Md }
                 disabled: state == .Disabled, fill: true
                 radius: request.radius.to_f32()
             }
-            deskui.button(mut v, "button", request.text, spec, theme, index, .Some(request.rect.h.to_f32()))
+            deskui.button(mut v, "button", request.text, spec, theme, index, .Some(request.rect.h.to_f32()),
+                          if fit { widget_size(request) } else { .None })
         }
         .Select { enabled, placeholder } => {
             // The native font chooser and organization menu own the choices.
             // Desk UI owns the closed trigger, including its arrow and spring.
             let item = deskui.SelectItem { key: request.view_key, label: request.text.clone(), disabled: !enabled }
             let state = deskui.SelectState { selected: if placeholder { .None } else { .Some(item.key) } }
-            deskui.select(mut v, "select", request.text, [item], state, theme, |_action| index)
+            deskui.select(mut v, "select", request.text, [item], state, theme, |_action| index, widget_size(request))
         }
         .Check { selected, placement } => {
             let state: ui.kit.CheckState = if selected { .Checked } else { .Unchecked }
