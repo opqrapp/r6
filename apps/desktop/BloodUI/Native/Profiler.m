@@ -39,7 +39,8 @@ double HGCPUPercent(HGProfilerReading before, HGProfilerReading after) {
 }
 
 // All mutable state belongs to the same serial queue, including shutdown.
-static dispatch_source_t timer;
+static dispatch_source_t backgroundTimer;
+static dispatch_source_t fastTimer;
 static dispatch_block_t refreshWindow;
 static uint64_t sampleSeconds;
 static const uint64_t backgroundSeconds = 5;
@@ -69,10 +70,7 @@ static NSURL *historyFile(void) {
     return [directory URLByAppendingPathComponent:@"Profiler.sqlite"];
 }
 
-static void collect(void) {
-    HGProfilerReading current;
-    if (!HGReadProcess(&current)) return;
-    HGFeedbackSample(current);
+static void recordHistory(HGProfilerReading current) {
     if (!history) history = HGOpenHistory(historyFile(), current.time);
     if (history && previous.uptime > 0 && !HGWriteInterval(history, previous, current)) {
         NSLog(@"Profiler write failed (%d)", sqlite3_errcode(history));
@@ -82,45 +80,61 @@ static void collect(void) {
     previous = current;
 }
 
-static void scheduleSamples(uint64_t seconds) {
-    if (sampleSeconds == seconds) return;
-    sampleSeconds = seconds;
+static dispatch_source_t startTimer(uint64_t seconds) {
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, profilerQueue());
     const uint64_t interval = seconds * NSEC_PER_SEC;
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, interval), interval, 100 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        @autoreleasepool {
+            HGProfilerReading current;
+            if (!HGReadProcess(&current)) return;
+            // Feedback always needs five-second samples for its rolling 30-second window.
+            if (seconds == backgroundSeconds) HGFeedbackSample(current);
+            if (seconds != sampleSeconds) return;
+            recordHistory(current);
+            if (refreshWindow) dispatch_async(dispatch_get_main_queue(), refreshWindow);
+        }
+    });
+    dispatch_resume(timer);
+    return timer;
 }
 
 void HGSetProfilerRefresh(uint64_t seconds, dispatch_block_t refresh) {
     dispatch_async(profilerQueue(), ^{
-        if (!timer) return;
+        if (!backgroundTimer) return;
         refreshWindow = refresh;
-        scheduleSamples(refresh && seconds > 0 && seconds <= backgroundSeconds ? seconds : backgroundSeconds);
+        uint64_t next = refresh && seconds > 0 && seconds < backgroundSeconds ? seconds : backgroundSeconds;
+        if (sampleSeconds == next) return;
+        if (fastTimer) dispatch_source_cancel(fastTimer);
+        sampleSeconds = next;
+        fastTimer = next == backgroundSeconds ? nil : startTimer(next);
     });
 }
 
 void HGStartProfiler(void) {
     dispatch_async(profilerQueue(), ^{
-        if (timer) return;
-        collect();
-        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, profilerQueue());
-        scheduleSamples(backgroundSeconds);
-        dispatch_source_set_event_handler(timer, ^{
-            @autoreleasepool {
-                collect();
-                if (refreshWindow) dispatch_async(dispatch_get_main_queue(), refreshWindow);
-            }
-        });
-        dispatch_resume(timer);
+        if (backgroundTimer) return;
+        HGProfilerReading current;
+        if (HGReadProcess(&current)) {
+            HGFeedbackSample(current);
+            recordHistory(current);
+        }
+        sampleSeconds = backgroundSeconds;
+        backgroundTimer = startTimer(backgroundSeconds);
     });
 }
 
 void HGStopProfiler(void) {
     dispatch_sync(profilerQueue(), ^{
-        if (!timer) return;
-        dispatch_source_cancel(timer);
-        timer = nil;
+        if (!backgroundTimer) return;
+        dispatch_source_cancel(backgroundTimer);
+        backgroundTimer = nil;
+        if (fastTimer) dispatch_source_cancel(fastTimer);
+        fastTimer = nil;
         refreshWindow = nil;
         sampleSeconds = 0;
-        collect();
+        HGProfilerReading current;
+        if (HGReadProcess(&current)) recordHistory(current);
         sqlite3_close(history);
         history = NULL;
         previous = (HGProfilerReading){0};
