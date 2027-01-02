@@ -5,11 +5,11 @@
 // an isolated Blood handle with no database, sync worker or autosave timer.
 static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *data, NSTimeInterval end) {
     NSUInteger n = data.length / sizeof(HGProfilerBucket);
-    if (n == 0 || n > HGProfilerBucketCount)
+    if (n == 0 || n > HGProfilerMaxBuckets)
         return hg_profile_failed(handle);
     const HGProfilerBucket *buckets = data.bytes;
     // One count, then mean and peak per gauge and totals for both counters.
-    double values[HGProfilerBucketCount][13];
+    double values[HGProfilerMaxBuckets][13];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     formatter.dateFormat = @"MM/dd HH:mm:ss";
@@ -33,7 +33,6 @@ static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *dat
 @interface HGComponentWindow : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) HGInputView *view;
-@property(nonatomic, strong) NSTimer *refresh;
 @property(nonatomic) NSUInteger request;
 - (void)loadProfile:(BOOL)automatic;
 @end
@@ -52,9 +51,10 @@ static HGComponentWindow *gallery, *profiler;
     _window.contentView = nil;
     uint64_t handle = _view.sessionHandle;
     if (!hg_gallery_close(handle)) NSLog(@"Could not release component gallery");
-    [_refresh invalidate];
-    if (self == profiler) profiler = nil;
-    else gallery = nil;
+    if (self == profiler) {
+        HGSetProfilerRefresh(0, nil);
+        profiler = nil;
+    } else gallery = nil;
 }
 
 - (void)loadProfile:(BOOL)automatic {
@@ -65,8 +65,12 @@ static HGComponentWindow *gallery, *profiler;
     HGQueryProfiler(range, end, ^(NSData *data, NSTimeInterval until) {
         if (self != profiler || request != self.request) return;
         double requestedEnd = 0;
-        if (range != (HGProfilerRange)hg_profile_query(self.view.handle, &requestedEnd, 1) ||
-            requestedEnd != end) return;
+        if (range != (HGProfilerRange)hg_profile_query(self.view.handle, &requestedEnd, 1)) return;
+        if (requestedEnd != end) {
+            // A click can pin the old graph while its new interval is loading.
+            if (requestedEnd != 0) [self loadProfile:NO];
+            return;
+        }
         if (HGPresentProfile(self.view.handle, range, data, until)) [self.view paint];
     });
 }
@@ -114,11 +118,14 @@ void showProfiler(HGInputView *source) {
     if (!profiler) {
         profiler = openTool(YES);
         if (!profiler) return;
-        profiler.refresh = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *timer) {
-            if (timer == profiler.refresh && (profiler.window.occlusionState & NSWindowOcclusionStateVisible)) [profiler loadProfile:YES];
-        }];
     } else if (source != profiler.view) {
         [profiler.window makeKeyAndOrderFront:nil];
     }
+    __weak HGComponentWindow *owner = profiler;
+    HGSetProfilerRefresh(hg_profile_interval(profiler.view.handle), ^{
+        if (owner == profiler && (profiler.window.occlusionState & NSWindowOcclusionStateVisible)) {
+            [profiler loadProfile:YES];
+        }
+    });
     [profiler loadProfile:NO];
 }

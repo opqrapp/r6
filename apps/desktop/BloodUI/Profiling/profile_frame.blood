@@ -27,7 +27,7 @@ priv fn profile_label(metric: ProfileMetric, value: f64) -> str {
 }
 
 priv fn profile_button(mut f: ShellFrame, s: Profile, r: Box, label: str, action: ProfileAction) {
-    let on = action == .Range(s.span) || (action == .Live && s.until == 0.0)
+    let on = action == .Range(s.span) || action == .Interval(s.interval) || (action == .Live && s.until == 0.0)
     let enabled = profile_allowed(s, action)
     draw_action_button(mut f, r, .{
         title: label.clone(), command: .{ op: .Profiler, a: .Profile(action) }
@@ -37,8 +37,16 @@ priv fn profile_button(mut f: ShellFrame, s: Profile, r: Box, label: str, action
 
 priv fn profile_header(mut f: ShellFrame, s: Profile, w: f64) {
     fill_shell(mut f, area(0.0, 0.0, w, 48.0), MATERIAL, 0.0)
-    caption(mut f, area(96.0, 0.0, 200.0, 48.0), "성능 프로파일러", 15.0, INK, true, false)
+    caption(mut f, area(96.0, 0.0, 160.0, 48.0), "성능 프로파일러", 15.0, INK, true, false)
     caption(mut f, area(w - 245.0, 0.0, 236.0, 48.0), "이 Mac에만 저장   ·   최근 72시간", 12.0, SECONDARY, false, true)
+    let center = std.f64.floor(w * 0.5)
+    caption(mut f, area(center - 124.0, 0.0, 60.0, 48.0), "갱신 주기", 12.0, SECONDARY, false, true)
+    f.group = 3
+    let x = center - 60.0
+    for interval in [ProfileInterval.OneSecond, .TwoSeconds, .ThreeSeconds, .FiveSeconds] {
+        profile_button(mut f, s, area(x, 10.0, 44.0, 28.0), "${profile_seconds(interval)}초", .Interval(interval))
+        x += 46.0
+    }
     f.group = 1
     profile_button(mut f, s, area(14.0, 58.0, 48.0, 28.0), "5분", .Range(.Minutes))
     profile_button(mut f, s, area(65.0, 58.0, 60.0, 28.0), "1시간", .Range(.Hour))
@@ -59,8 +67,9 @@ priv fn profile_axis(mut f: ShellFrame, s: Profile, r: Box, i: u64) {
     caption(mut f, area(22.0, 98.0, 110.0, 30.0), "측정 항목", 12.0, SECONDARY, true, false)
     let steps: u64 = if r.w < 520.0 { 2 } else { 4 }
     for j in 0..(steps + 1) {
-        let x = r.x + r.w * j.to_f64() / steps.to_f64()
-        let label = s.labels[n * j / steps]
+        let tick = n * j / steps
+        let x = r.x + r.w * tick.to_f64() / n.to_f64()
+        let label = s.labels[tick]
         let center = std.f64.clamp(x, r.x + 47.0, r.x + r.w - 47.0)
         caption(mut f, area(center - 47.0, 98.0, 94.0, 30.0), label, 10.0, SECONDARY, false, true)
         fill_shell(mut f, area(x, r.y, 1.0, r.h), BORDER, 0.0)
@@ -78,12 +87,13 @@ priv fn profile_row(mut f: ShellFrame, row: ProfileTrack, counts: [u64], r: Box,
     fill_shell(mut f, area(22.0, r.y + r.h * 0.5 - 4.0, 8.0, 8.0), color, 2.0)
     caption(mut f, area(40.0, r.y, 104.0, r.h), name, 13.0, INK, true, false)
     let step = r.w / counts.len().to_f64()
+    let bar_width = std.f64.min(step, std.f64.max(1.0, step - 0.75))
     for j in 0..counts.len() {
         if counts[j] == 0 { continue }
         let fraction = if row.peak > 0.0 { std.f64.min(1.0, row.values[j] / row.peak) } else { 0.0 }
         let h = std.f64.max(1.0, (r.h - 18.0) * fraction)
         let x = r.x + step * j.to_f64()
-        fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, step - 0.75, h), color, 0.0, .Some(.MetricBar))
+        fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, bar_width, h), color, 0.0, .Some(.MetricBar))
     }
     let x = r.x + r.w + 8.0
     let selected = if counts[index] == 0 { "—" } else { profile_label(row.metric, row.values[index]) }
@@ -104,20 +114,20 @@ priv fn profile_frame(mut f: ShellFrame, s: Profile, width: f64, height: f64) {
     if last.is_none() || s.failed {
         let status = if s.failed { "기록을 읽을 수 없습니다. 실시간을 눌러 다시 시도하세요." }
                      else if s.counts.is_empty() { "기록을 불러오는 중…" }
-                     else if s.until == 0.0 { "최근 기록이 없습니다. 5초마다 측정합니다." }
+                     else if s.until == 0.0 { "최근 기록이 없습니다. ${profile_seconds(s.interval)}초마다 측정합니다." }
                      else { "이 시간대에 기록이 없습니다." }
         caption(mut f, area(0.0, r.y, width, r.h), status, 14.0, SECONDARY, false, true)
         return
     }
     let i = s.selected ?? (last ?? 0)
     profile_axis(mut f, s, r, i)
+    let cursor = r.x + (i.to_f64() + 0.5) * r.w / s.counts.len().to_f64()
+    fill_shell(mut f, area(cursor - 0.5, r.y, 1.0, r.h), INK, 0.0)
     let row_h = r.h / s.tracks.len().to_f64()
     for k in 0..s.tracks.len() {
         let row = area(r.x, r.y + row_h * k.to_f64(), r.w, row_h)
         profile_row(mut f, s.tracks[k], s.counts, row, i)
     }
-    let cursor = r.x + (i.to_f64() + 0.5) * r.w / s.counts.len().to_f64()
-    fill_shell(mut f, area(cursor, r.y, 1.0, r.h), INK, 0.0)
     fill_shell(mut f, area(18.0, r.y + r.h, width - 36.0, 1.0), BORDER, 0.0)
     caption(mut f, area(22.0, height - 61.0, width - 44.0, 24.0),
             "CPU 한 코어 = 100%   ·   메모리 항목은 서로 겹칩니다. 편집 버퍼는 본문과 편집 이력 등의 추정치입니다.", 12.0, SECONDARY, false, false)

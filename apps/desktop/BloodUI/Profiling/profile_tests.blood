@@ -41,10 +41,13 @@ test "profiler compares the same time across metrics and keeps missing buckets e
     app.width = 786.0
     app.height = 584.0
     let frame = shell_frame(app.shell, app.width, app.height)
-    assert frame.parts.len() == 7
+    assert frame.parts.len() == 11
     let r = profile_plot(app.width, app.height)
     assert profile_pointer(mut app, Event { op: .MouseDown, a: 1, b: 0, c: 0, d: 0, x: r.x + 1.0, y: r.y + 8.0 })
     assert app.shell.profile.selected == .Some(0) && app.shell.profile.until == 500000.0
+    assert profile_change(mut app.shell.profile, .Interval(.TwoSeconds))
+    assert app.shell.profile.selected == .Some(0) && app.shell.profile.until == 500000.0
+    assert app.shell.profile.counts.len() == 60 && app.shell.profile.tracks.len() == 7
     assert !scene_commands(app).is_empty()
     assert profile_change(mut app.shell.profile, .Previous)
     assert app.shell.profile.until == 499700.0 && app.shell.profile.selected.is_none()
@@ -68,4 +71,82 @@ test "profiler keeps a separate read-only window and reacts to a range button" {
         assert profile_query(h, mut until) == 1 && until[0] == 0.0
         assert gallery_close(h)
     }
+}
+
+test "profiler interval buttons change the refresh period at minimum window width" {
+    provide { Store, GlyphMeasure } {
+        let h = profile_open()
+        assert profile_interval(h) == 5
+        assert editor_action(h, command_code(.Resize), 0, 0, 0, 0, 786.0, 584.0, [])
+        assert editor_action(h, command_code(.Focus), 1, 0, 0, 0, 0.0, 0.0, [])
+        let x = 355.0f64
+        for seconds in [1u64, 2, 3, 5] {
+            assert !title_drag(h, x, 24.0)
+            assert editor_action(h, command_code(.MouseDown), 1, 0, 0, 0, x, 24.0, [])
+            assert editor_action(h, command_code(.MouseUp), 0, 0, 0, 0, x, 24.0, [])
+            assert profile_interval(h) == seconds
+            assert editor_query(h, 12) == command_code(.Profiler)
+            assert editor_action(h, command_code(.ClearEffect), 0, 0, 0, 0, 0.0, 0.0, [])
+            x += 46.0
+        }
+        assert gallery_close(h)
+    }
+}
+
+priv fn profile_test_labels(n: u64) -> str {
+    let labels = "01/02 03:04:05"
+    for _ in 0..n { labels = "${labels}\n01/02 03:04:05" }
+    move labels
+}
+
+test "profiler accepts 301 timestamps and draws one second bars at minimum width" {
+    let h = profile_open()
+    let data = Vec.filled<f64>(300 * 13, 1.0)
+    let labels = profile_test_labels(300)
+    assert std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        profile_change(mut app.shell.profile, .Interval(.OneSecond))
+    } ?? false
+    assert profile_data(h, 500000.0, 500000.0, data, std.bytes.of_str(labels))
+    assert std.hot.try_with_box<Editor, bool>(h) { app =>
+        let f = shell_frame(app.shell, 786.0, 584.0)
+        let bars = 0u64
+        for d in f.draws {
+            if d.inspect is .Some(.MetricBar) {
+                assert d.rect.w >= 1.0
+                bars += 1
+            }
+        }
+        bars == 300 * 7
+    } ?? false
+    assert gallery_close(h)
+}
+
+test "profiler remaps pinned bar midpoints only after receiving matching data" {
+    let s = Profile { active: true, interval: .OneSecond }
+    let data = Vec.filled<f64>(300 * 13, 1.0)
+    let labels = profile_test_labels(300)
+    assert profile_read(mut s, 500000.0, 500000.0, data, labels)
+    s.selected = .Some(299)
+    s.until = s.end
+    assert profile_change(mut s, .Interval(.FiveSeconds))
+    assert !profile_read(mut s, 500000.0, 500000.0, data, labels)
+    assert s.selected == .Some(299)
+    assert profile_read(mut s, 500000.0, 500000.0, data[0..(60 * 13)], profile_test_labels(60))
+    assert s.selected == .Some(59)
+    assert profile_change(mut s, .Interval(.TwoSeconds))
+    assert profile_read(mut s, 500000.0, 500000.0, data[0..(150 * 13)], profile_test_labels(150))
+    assert s.selected == .Some(148)
+    let f = ShellFrame {}
+    let r = profile_plot(1052.0, 584.0)
+    profile_axis(mut f, s, r, 148)
+    let first_tick = for d in f.draws {
+        if d.rect.y == r.y && d.rect.x > r.x { break d.rect.x }
+    } else { 0.0 }
+    assert first_tick == r.x + 37.0 * 4.0
+    assert profile_change(mut s, .Interval(.ThreeSeconds))
+    assert profile_read(mut s, 500000.0, 500000.0, data[0..(100 * 13)], profile_test_labels(100))
+    assert s.selected == .Some(99) && s.until == 500000.0
+    assert profile_change(mut s, .Range(.Hour))
+    assert profile_read(mut s, 500000.0, 500000.0, data[0..(120 * 13)], profile_test_labels(120))
+    assert s.selected.is_none()
 }

@@ -8,7 +8,7 @@ typedef NS_ENUM(NSInteger, HGProfilerRange) {
     HGProfilerThreeDays,
 };
 
-enum { HGProfilerBucketCount = 120 };
+enum { HGProfilerBucketCount = 120, HGProfilerMaxBuckets = 300 };
 
 // Empty buckets have count zero. CPU is percent of one core, memory is bytes.
 // elapsed (awake seconds), sent and received (HTTP bytes) are totals.
@@ -20,9 +20,11 @@ typedef struct {
 
 void HGStartProfiler(void);
 void HGStopProfiler(void);
+// A nil callback restores background sampling. Refresh runs on the main queue.
+void HGSetProfilerRefresh(uint64_t seconds, dispatch_block_t refresh);
 NSTimeInterval HGProfilerDuration(HGProfilerRange range);
 
 // Unix seconds, end == 0 follows now. Main-queue completion receives nil on error
-// or 60 (five minutes) / 120 buckets in chronological order, (start, end].
+// or one bucket per interval (five minutes) / 120 longer-range buckets in chronological order, (start, end].
 void HGQueryProfiler(HGProfilerRange range, NSTimeInterval end,
                      void (^completion)(NSData *buckets, NSTimeInterval end));

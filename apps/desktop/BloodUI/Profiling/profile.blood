@@ -4,7 +4,10 @@ namespace outline
 priv enum ProfileSpan { Minutes, Hour, Day, ThreeDays }
 
 @derive(Copy, Eq)
-priv enum ProfileAction { Range(ProfileSpan), Previous, Next, Live }
+priv enum ProfileInterval { OneSecond, TwoSeconds, ThreeSeconds, FiveSeconds }
+
+@derive(Copy, Eq)
+priv enum ProfileAction { Range(ProfileSpan), Previous, Next, Live, Interval(ProfileInterval) }
 
 // These are local controls. Only the zero-argument menu action can open the window.
 priv fn profile_action_code(action: ProfileAction) -> u64 {
@@ -16,6 +19,10 @@ priv fn profile_action_code(action: ProfileAction) -> u64 {
         .Previous => 5
         .Next => 6
         .Live => 7
+        .Interval(.OneSecond) => 8
+        .Interval(.TwoSeconds) => 9
+        .Interval(.ThreeSeconds) => 10
+        .Interval(.FiveSeconds) => 11
     }
 }
 
@@ -31,6 +38,7 @@ priv fn profile_duration(span: ProfileSpan) -> f64 {
 priv struct Profile {
     active: bool = false
     span: ProfileSpan = .Minutes
+    interval: ProfileInterval = .FiveSeconds
     until: f64 = 0.0
     end: f64 = 0.0
     now: f64 = 0.0
@@ -48,6 +56,22 @@ pub fn profile_open() -> u64 {
     app.shell.gallery.active = true
     app.shell.profile.active = true
     std.hot.box_new(move app)
+}
+
+priv fn profile_seconds(interval: ProfileInterval) -> u64 {
+    match interval {
+        .OneSecond => 1
+        .TwoSeconds => 2
+        .ThreeSeconds => 3
+        .FiveSeconds => 5
+    }
+}
+
+@export("hg_profile_interval")
+pub fn profile_interval(h: u64) -> u64 {
+    std.hot.try_with_box<Editor, u64>(h) { app =>
+        profile_seconds(app.shell.profile.interval)
+    } ?? profile_seconds(.FiveSeconds)
 }
 
 // Native/Profiler.h HGProfilerRange, with zero end meaning a live query.
@@ -86,6 +110,10 @@ priv fn profile_change(mut s: Profile, action: ProfileAction) -> bool {
     if !profile_allowed(s, action) { return false }
     let duration = profile_duration(s.span)
     match action {
+        .Interval(interval) => {
+            s.interval = interval
+            return true
+        }
         .Range(span) => {
             if s.selected is .Some(i) && !s.counts.is_empty() {
                 let t = s.end - duration + duration * (i.to_f64() + 0.5) / s.counts.len().to_f64()
