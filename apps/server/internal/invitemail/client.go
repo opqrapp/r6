@@ -1,4 +1,4 @@
-// Package invitemail sends organization invitations.
+// Package invitemail sends organization and workspace invitations.
 package invitemail
 
 import (
@@ -71,10 +71,14 @@ func newClient(endpoint, accountID string) *Client {
 }
 
 func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
-	to, inviter, organization := i.Email, i.InviterEmail, i.OrganizationName
-	if len(to) > 512 || len(inviter) > 512 || len(organization) > 180 ||
-		inviter == "" || organization == "" || strings.IndexFunc(inviter, unicode.IsControl) >= 0 ||
-		strings.IndexFunc(organization, unicode.IsControl) >= 0 {
+	to, inviter := i.Email, i.InviterEmail
+	name, kind, maxName := i.OrganizationName, "조직", 180
+	if i.WorkspaceID != "" {
+		name, kind, maxName = i.WorkspaceName, "워크스페이스", 255
+	}
+	if len(to) > 512 || len(inviter) > 512 || len(name) > maxName ||
+		inviter == "" || name == "" || strings.IndexFunc(inviter, unicode.IsControl) >= 0 ||
+		strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return nil, errors.New("invalid invitation details")
 	}
 	address, err := mail.ParseAddress(to)
@@ -85,15 +89,29 @@ func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	role := "멤버"
-	if i.Role == catalog.InviteAdmin {
-		role = "관리자"
-	}
 	server := "베타 서버"
 	if c.token != "" {
 		server = "개발 서버"
 	}
-	textIntro := fmt.Sprintf("%s님이 닷빔 %s의 ‘%s’ 조직에 %s로 초대했습니다.", inviter, server, organization, role)
+	subject := fmt.Sprintf("[닷빔 · %s] ‘%s’ %s 초대", server, name, kind)
+	role := "멤버로"
+	if i.Role == catalog.InviteAdmin {
+		role = "관리자로"
+	}
+	if i.WorkspaceID != "" {
+		switch i.Role {
+		case catalog.InviteViewer:
+			role = "보기 권한으로"
+		case catalog.InviteEditor:
+			role = "편집 권한으로"
+		default:
+			return nil, errors.New("invalid workspace invitation role")
+		}
+	}
+	textIntro := fmt.Sprintf("%s님이 닷빔 %s의 ‘%s’ %s에 %s 초대했습니다.", inviter, server, name, kind, role)
+	if i.WorkspaceID != "" {
+		textIntro += " 로그인한 뒤 초대를 수락해야 워크스페이스에 접근할 수 있습니다."
+	}
 	htmlIntro := "<p>" + html.EscapeString(textIntro) + "</p>"
 	if message != "" {
 		textIntro += "\n\n> " + strings.ReplaceAll(message, "\n", "\n> ")
@@ -105,7 +123,7 @@ func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
 		return json.Marshal(map[string]string{
 			"from":    "invite@r6.opqr.app",
 			"to":      to,
-			"subject": "[닷빔 · 개발 서버] ‘" + organization + "’ 조직 초대",
+			"subject": subject,
 			"text":    textIntro + "\n\n" + steps + "\n" + c.app + "\n\n" + fallback + "\n" + c.callback,
 			"html": htmlIntro + "<p>" + html.EscapeString(steps) +
 				`</p><p><a href="` + html.EscapeString(c.app) + `">개발 앱에서 받은 초대 열기</a><br>` + html.EscapeString(c.app) + `</p><p>` + fallback +
@@ -117,7 +135,7 @@ func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
 	return json.Marshal(map[string]string{
 		"from":    "invite@r6.opqr.app",
 		"to":      to,
-		"subject": "[닷빔 · 베타 서버] ‘" + organization + "’ 조직 초대",
+		"subject": subject,
 		"text":    textIntro + "\n\n" + steps + "\n" + openApp + "\n\n" + install + "\n" + downloads,
 		"html": htmlIntro + "<p>" + html.EscapeString(steps) +
 			`</p><p><a href="` + openApp + `">닷빔에서 받은 초대 열기</a></p><p>` + install +

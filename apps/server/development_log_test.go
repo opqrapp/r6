@@ -65,11 +65,13 @@ func TestDevelopmentLogSharing(t *testing.T) {
 	expect(t, request("POST", changes, seed), 200)
 	expect(t, request("HEAD", changes, ""), 204)
 	expect(t, request("GET", receivedInvitations, ""), 200)
+	expect(t, request("GET", workspaceInvitesPath, ""), 200)
+	expect(t, request("DELETE", receivedWorkspaceInvitations+"/"+ws, ""), 404)
 	initial := accessResponse(t, request("GET", path, ""))
 	body := accessBody(initial.Revision, shareRequest("missing@example.invalid", "editor"))
 	expect(t, request("POST", path, body), 404)
 	expect(t, request("SECRET", "/private?secret=abcd", ""), 404)
-	const want = "R6LOG sync POST 200 ok\nR6LOG access GET 200 ok\nR6LOG access POST 404 not-found\nR6LOG server EVENT 404 not-found\n"
+	const want = "R6LOG sync POST 200 ok\nR6LOG invite GET 200 ok\nR6LOG invite DELETE 404 not-found\nR6LOG access GET 200 ok\nR6LOG access POST 404 not-found\nR6LOG server EVENT 404 not-found\n"
 	if logs.String() != want {
 		t.Fatal(logs.String())
 	}

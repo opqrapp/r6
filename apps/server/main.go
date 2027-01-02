@@ -46,6 +46,7 @@ type server struct {
 	// Serialize trash, membership and sharing changes with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
+	adminEmails           map[string]bool
 	google                *auth.Google
 	agentModels           *agents.Client
 	developmentLinks      *developmentLinks
@@ -197,6 +198,12 @@ func (s *server) open() error {
 		return err
 	}
 	s.catalog = db
+	if len(s.adminEmails) > 0 {
+		if err := db.BindServerAdmins(context.Background(), s.adminEmails); err != nil {
+			db.Close()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -244,6 +251,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	if localOnly {
 		return s, nil
 	}
+	s.adminEmails = serverAdminEmails(os.Getenv("R6_ADMIN_EMAILS"))
+	s.mux.HandleFunc("GET /v1/admin", s.adminPage)
 	s.registerPublicReader()
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("GET "+prefix+"access", s.workspaceAccess)

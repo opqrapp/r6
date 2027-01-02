@@ -161,3 +161,30 @@ func TestInvalidOrCanceledInvite(t *testing.T) {
 		t.Error("canceled send succeeded")
 	}
 }
+
+func TestWorkspaceInvitationMail(t *testing.T) {
+	for _, tc := range []struct {
+		client           Client
+		role             catalog.InvitationRole
+		permission, link string
+	}{
+		{Client{}, catalog.InviteEditor, "편집 권한", openApp},
+		{Client{token: "dev", app: "example://invitations", callback: "http://127.0.0.1/dev"}, catalog.InviteViewer, "보기 권한", "example://invitations"},
+	} {
+		i := catalog.Invitation{WorkspaceID: "workspace", WorkspaceName: "자료 <팀>", Email: to, InviterEmail: inviter, Role: tc.role}
+		data, err := tc.client.invitation(i)
+		var msg map[string]string
+		if err != nil || json.Unmarshal(data, &msg) != nil || !strings.Contains(msg["subject"], "‘자료 <팀>’ 워크스페이스 초대") || !strings.Contains(msg["html"], "자료 &lt;팀&gt;") {
+			t.Fatal("invalid workspace invitation", err, msg)
+		}
+		for _, detail := range []string{tc.permission, tc.link, to, inviter, "로그인", "초대를 수락", "참여"} {
+			if !strings.Contains(msg["text"], detail) || !strings.Contains(msg["html"], detail) {
+				t.Error("missing workspace invitation detail", detail)
+			}
+		}
+		i.Role = catalog.InviteAdmin
+		if _, err := tc.client.invitation(i); err == nil {
+			t.Fatal("accepted organization role in workspace mail")
+		}
+	}
+}

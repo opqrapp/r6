@@ -40,6 +40,9 @@ func (s *server) configureInvitationMail() {
 }
 
 func (s *server) registerInvitations() {
+	if !s.localOnly {
+		s.registerWorkspaceInvitations()
+	}
 	s.mux.HandleFunc("GET "+sentInvitations, s.listInvitations)
 	s.mux.HandleFunc("GET "+receivedInvitations, s.listInvitations)
 	s.mux.HandleFunc("POST "+sentInvitations, s.sendInvitation)
@@ -50,7 +53,8 @@ func (s *server) registerInvitations() {
 }
 
 type invitationList struct {
-	Invitations []catalog.Invitation `json:"invitations"`
+	Invitations          []catalog.Invitation `json:"invitations"`
+	WorkspaceInvitations []catalog.Invitation `json:"workspaceInvitations,omitzero"`
 }
 
 func (s *server) listInvitations(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +66,11 @@ func (s *server) listInvitations(w http.ResponseWriter, r *http.Request) {
 	var list invitationList
 	var err error
 	if org == "" {
-		list.Invitations, err = s.catalog.ReceivedInvitations(r.Context(), current(r), time.Now())
+		now := time.Now()
+		list.Invitations, err = s.catalog.ReceivedInvitations(r.Context(), current(r), now)
+		if err == nil && !s.localOnly {
+			list.WorkspaceInvitations, err = s.catalog.ReceivedWorkspaceInvitations(r.Context(), current(r), now)
+		}
 	} else {
 		list.Invitations, err = s.catalog.OrganizationInvitations(r.Context(), current(r), org, time.Now())
 	}
@@ -75,7 +83,8 @@ func (s *server) listInvitations(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 	org, id := r.PathValue("organization"), r.PathValue("invitation")
-	if r.URL.RawQuery != "" || !uuid.MatchString(org) || (id != "" && (!uuid.MatchString(id) || r.ContentLength != 0)) {
+	workspace := r.PathValue("workspace")
+	if r.URL.RawQuery != "" || (!uuid.MatchString(org) && !uuid.MatchString(workspace)) || (id != "" && (!uuid.MatchString(id) || r.ContentLength != 0)) {
 		fault(w, errInvalid)
 		return
 	}
@@ -84,13 +93,18 @@ func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Email   string                 `json:"email"`
-		Message string                 `json:"message"`
-		Role    catalog.InvitationRole `json:"role"`
+		Email    string                 `json:"email"`
+		Message  string                 `json:"message"`
+		Role     catalog.InvitationRole `json:"role"`
+		Revision string                 `json:"revision"`
 	}
 	if id == "" {
 		in.Role = catalog.InviteMember
 		if !readRequest(w, r, &in) {
+			return
+		}
+		if (workspace != "" && !hash.MatchString(in.Revision)) || (org != "" && in.Revision != "") {
+			fault(w, errInvalid)
 			return
 		}
 		in.Email = strings.TrimSpace(in.Email)
@@ -108,7 +122,16 @@ func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 	send := true
 	var invitation catalog.Invitation
 	var err error
-	if id == "" {
+	if workspace != "" {
+		_, err = s.managedPublishedWorkspace(r)
+		if err == nil {
+			if id == "" {
+				invitation, send, err = s.catalog.CreateWorkspaceInvitation(r.Context(), current(r), workspace, in.Email, in.Message, in.Role, time.Now(), in.Revision)
+			} else {
+				invitation, err = s.catalog.ResendWorkspaceInvitation(r.Context(), current(r), workspace, id, time.Now())
+			}
+		}
+	} else if id == "" {
 		invitation, send, err = s.catalog.CreateInvitationWithMessage(r.Context(), current(r), org, in.Email, in.Message, in.Role, time.Now())
 	} else {
 		invitation, err = s.catalog.ResendInvitation(r.Context(), current(r), org, id, time.Now())
@@ -156,7 +179,11 @@ func (s *server) deliverInvitation(parent context.Context, invitation *catalog.I
 	}
 	ctx, cancel := context.WithTimeout(base, 5*time.Second)
 	defer cancel()
-	if err := s.catalog.FinishInvitationMail(ctx, invitation.ID, status); err != nil {
+	finish := s.catalog.FinishInvitationMail
+	if invitation.WorkspaceID != "" {
+		finish = s.catalog.FinishWorkspaceInvitationMail
+	}
+	if err := finish(ctx, invitation.ID, status); err != nil {
 		log.Print("could not record invitation mail status")
 		return
 	}

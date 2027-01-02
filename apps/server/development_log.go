@@ -42,7 +42,8 @@ func developmentArea(pattern string) string {
 	switch {
 	case strings.HasSuffix(route, "/access"), strings.Contains(route, "/collaborators"):
 		return "access"
-	case strings.HasPrefix(route, receivedInvitations), strings.HasPrefix(route, sentInvitations):
+	case strings.HasPrefix(route, receivedInvitations), strings.HasPrefix(route, sentInvitations),
+		strings.HasPrefix(route, receivedWorkspaceInvitations), strings.HasPrefix(route, sentWorkspaceInvitations):
 		return "invite"
 	case strings.HasPrefix(route, "/v1/organizations"):
 		return "organization"
@@ -88,7 +89,8 @@ func (w *developmentResponse) report(logger *log.Logger, r *http.Request) {
 	method := r.Method
 	switch method {
 	case http.MethodGet, http.MethodHead:
-		if w.status < http.StatusBadRequest && area != "access" && r.Pattern != "GET "+sentInvitations {
+		if w.status < http.StatusBadRequest && area != "access" &&
+			r.Pattern != "GET "+sentInvitations && r.Pattern != "GET "+sentWorkspaceInvitations {
 			return
 		}
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
