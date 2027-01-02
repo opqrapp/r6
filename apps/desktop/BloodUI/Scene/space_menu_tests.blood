@@ -16,7 +16,7 @@ test "folder buttons open with a plus and distinguish document and folder action
         for row in [Hit { op: .ToggleCollection, a: .Value(1), rect }, preview.clone()] {
             let frame = control_frame(s)
             let space = if row.op == .ToggleCollection { 11u64 } else { 12u64 }
-            let _ = tree_actions(mut frame, s, row, space, "기록", false, false)
+            let _ = tree_actions(mut frame, s, row, space, "기록", false, false, rect.x + 65.0)
             assert frame.draws[0].symbol == "plus"
             assert frame.draws[0].rect.w == 12.0 && frame.draws[0].rect.h == 12.0
             assert frame.hits[0].rect.w == 24.0 && frame.hits[0].rect.h == 24.0

@@ -28,13 +28,15 @@ priv fn ui3_menu_active(contrast: bool) -> u64 {
 
 @derive(Copy)
 priv struct PaneMenuMetrics {
-    x: f64, y: f64, row: f64, divider: f64, child_offset: f64
+    x: f64, y: f64, row: f64, detail: f64, divider: f64, child_offset: f64
 }
 
-priv fn pane_menu_metrics(style: deskui.ThemeStyle) -> PaneMenuMetrics {
+priv fn pane_menu_metrics(style: deskui.ThemeStyle, spacing: deskui.UISpacing) -> PaneMenuMetrics {
     // Child offsets start at the inner row edge. UI3 leaves 4pt between surfaces.
-    if style == .Figma { return PaneMenuMetrics { x: 8.0, y: 8.0, row: 24.0, divider: 16.0, child_offset: 12.0 } }
-    PaneMenuMetrics { x: 5.0, y: 6.0, row: 22.0, divider: 9.0, child_offset: 3.0 }
+    let row = spacing.row_height(.Browse)
+    let detail = 32.0 + 2.0 * spacing.padding()
+    if style == .Figma { return PaneMenuMetrics { x: 8.0, y: 8.0, row, detail, divider: 16.0, child_offset: 12.0 } }
+    PaneMenuMetrics { x: 5.0, y: 6.0, row: spacing.row_height(.Shortcut), detail, divider: 9.0, child_offset: 3.0 }
 }
 
 // Figma UI3 Menu examples 2327:96374 and 2327:96388.
@@ -47,7 +49,7 @@ priv const PANE_BADGE_LEAD: f64 = 54.0
 
 // End, bounds, drawing, hits, measuring and reveal all use this height.
 priv fn pane_item_height(item: PaneItem, metrics: PaneMenuMetrics) -> f64 {
-    if item.detail.is_empty() { metrics.row } else { 40.0 }
+    if item.detail.is_empty() { metrics.row } else { metrics.detail }
 }
 
 priv fn pane_item_lead(item: PaneItem) -> f64 {
@@ -55,7 +57,7 @@ priv fn pane_item_lead(item: PaneItem) -> f64 {
 }
 
 priv fn pane_list_page(list: PaneList, height: f64) -> (u64, f64) {
-    let metrics = pane_menu_metrics(list.style)
+    let metrics = pane_menu_metrics(list.style, list.spacing)
     let used = 2.0 * metrics.y
     for i in list.offset..list.rows.len() {
         let gap = if i > list.offset && list.rows[i].divider { metrics.divider } else { 0.0 }
@@ -84,7 +86,7 @@ priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, 
     let (_, h) = pane_list_page(list, height)
     let w = list.width
     if w == 0.0 { w = std.f64.min(pane_default_width(list.style, nested), pane_list_limit(width, true)) }
-    let metrics = pane_menu_metrics(list.style)
+    let metrics = pane_menu_metrics(list.style, list.spacing)
     let x = anchor.x
     if nested {
         x = anchor.x + anchor.w + metrics.child_offset
@@ -133,8 +135,9 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
     let box = columns[1]
     if item.detail.is_empty() { caption(mut f, box, label, size, ink, false, false) }
     else {
-        caption(mut f, Box { y: r.y + 4.0, h: 17.0, ..box }, label, size, ink, false, false)
-        caption(mut f, Box { y: r.y + 21.0, h: 15.0, ..box }, item.detail, 11.0, note, false, false)
+        let y = r.y + (r.h - 32.0) * 0.5
+        caption(mut f, Box { y, h: 17.0, ..box }, label, size, ink, false, false)
+        caption(mut f, Box { y: y + 17.0, h: 15.0, ..box }, item.detail, 11.0, note, false, false)
     }
     if item.child { symbol(mut f, area(right - 21.0, r.y, 17.0, r.h), "chevron.right", 11.0, ink) }
     // VoiceOver reads the name, then the detail that tells equal names apart.
@@ -143,7 +146,7 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
 }
 
 priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: bool, height: f64) -> Option<Box> {
-    let metrics = pane_menu_metrics(list.style)
+    let metrics = pane_menu_metrics(list.style, list.spacing)
     popover_surface(mut f, rect, 12.0, if f.style == .Figma { UI3_MENU_SURFACE } else { POPOVER })
     let anchor: Option<Box> = .None
     let last = pane_list_end(list, height)

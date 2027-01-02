@@ -33,7 +33,7 @@ priv enum CommandArg {
     ResetSize, ToggleWriting, SmallerText, LargerText, ToggleMotion, ToggleSystemScroll,
     SwapSidebar, ToggleSpacePin, ToggleReplacements, EditReplacements, ToggleRule, EditRuleInput,
     EditRuleOutput, AddRule, ResetRules, SaveRules, DeleteRule, SystemTheme, LightTheme, DarkTheme,
-    DisplaySection, WorkspaceSection, AppSection, SyncMenu,
+    DisplaySection, WorkspaceSection, AppSection, SyncMenu, SpacingMenu, SetSpacing(Option<deskui.UISpacing>),
     ScrollUp, ScrollDown, ExplorerUp, ExplorerDown,
     ToggleSync, SyncNow, ConfigureSync, RecoverWorkspace,
     UpdateStatus, Beta, Production,

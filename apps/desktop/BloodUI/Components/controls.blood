@@ -17,14 +17,14 @@ priv fn caption(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, 
 }
 
 priv fn caption_face(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, face: u64,
-                     center: bool, preview_italic: bool = false) {
+                     center: bool, preview_italic: bool = false, elide_middle: bool = false) {
     if rect.w <= 0.0 || text.is_empty() { return }
     let y = rect.y + std.f64.floor((rect.h + size * 0.72) / 2.0)
     // Allow slanted ink past either edge without changing the measured advance.
     let clip = if preview_italic { Box { x: rect.x - 2.0, w: rect.w + 5.0, ..rect } } else { rect }
     f.draws.push(Draw {
         rect: area(rect.x, y, rect.w, 0.0), color, text: text.clone(), size,
-        centered: center, face, preview_italic, clip: .Some(clip)
+        centered: center, face, preview_italic, elide_middle, clip: .Some(clip)
     })
 }
 

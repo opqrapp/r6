@@ -16,7 +16,7 @@ priv fn over_control(f: ShellFrame, r: Box) -> bool {
 }
 
 priv fn control_help(s: Shell, p: Part) -> str {
-    if !p.enabled || (p.content != .IconOnly && !is_pin_open(p.op)) { return "" }
+    if !p.enabled || (p.content == .Standard && !is_pin_open(p.op)) { return "" }
     if p.op == .Palette { return "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}" }
     p.label.clone()
 }

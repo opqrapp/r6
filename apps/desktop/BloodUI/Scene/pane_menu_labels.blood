@@ -38,7 +38,7 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
     let end = pane_list_end(list, height)
     let size = list.style.font_size().to_f64()
     let face = caption_weight(list.style, false)
-    let padding = 2.0 * pane_menu_metrics(list.style).x
+    let padding = 2.0 * pane_menu_metrics(list.style, list.spacing).x
     let scrolling = end < list.rows.len() || list.offset > 0
     let reserve = nested
     let natural = pane_default_width(list.style, nested)
@@ -77,7 +77,7 @@ priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
     for h in frame.hits {
         if h.op != .PaneItem || h.b != .None || h.a != value_arg(app.shell.menu.main.index) { continue }
-        let offset = pane_menu_metrics(app.shell.menu.child.style).child_offset
+        let offset = pane_menu_metrics(app.shell.menu.child.style, app.shell.menu.child.spacing).child_offset
         let available = std.f64.max(h.rect.x, app.width - h.rect.x - h.rect.w) - 8.0 - offset
         measure_pane_list(mut app.shell.menu.child, true, app.width, app.height, std.f64.max(1.0, available))
         break

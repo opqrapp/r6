@@ -116,13 +116,15 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     app.shell.motion = other.shell.motion
     app.shell.system_scroll = other.shell.system_scroll
     app.shell.night = other.shell.night
-    app.shell.theme = other.shell.theme
+    // Share the preference. Keep this window's last layout until a gesture or composition ends.
+    app.shell.theme = Theme { spacing: app.shell.theme.spacing, ..other.shell.theme }
     if relocation_lock(app) is .Some(locked) { app.switching = locked }
     app.windows.push(move other)
     app.active = 0
     app.view_tab = 0
     app.preferred = .None
     refresh_navigation(mut app)
+    let _ = apply_pending_spacing(mut app)
     reflow(mut app)
     true
 }

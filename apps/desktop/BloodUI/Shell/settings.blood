@@ -7,6 +7,7 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
         rows.push(PanelRow { title: "편집기 이동 효과", detail: "square.motion", op: .Setting, a: .ToggleMotion })
         rows.push(PanelRow { title: "macOS 스크롤 막대", detail: "window.scrollbar", op: .Setting, a: .ToggleSystemScroll })
         rows.push(PanelRow { title: "편집기 폰트", detail: "textformat.abc", op: .ChooseFont, a: .FontSettings, b: .Settings })
+        rows.push(PanelRow { title: "UI 간격", detail: "arrow.up.and.down", op: .Setting, a: .SpacingMenu })
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
@@ -57,6 +58,10 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     let control = area(r.x + x, r.y, r.w - x - trailing, r.h)
     let icon = area(control.x - 20.0, r.y, 14.0, r.h)
     symbol(mut f, icon, row.detail, 14.0, if f.contrast { BROWSE_INK } else { BROWSE_NOTE })
+    if row.a == .SpacingMenu {
+        spacing_setting(mut f, s.theme, row, r, control)
+        return
+    }
     if state is .Some(checked) {
         if f.style == .Figma {
             let widget = ViewWidget.Switch { selected: checked, placement: .Trailing }
@@ -76,7 +81,7 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
 
 priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     let rows = settings_rows(s)
-    let height = navigation_height(f.style)
+    let height = f.spacing.row_height(.Setting)
     let window = deskui.panel_window(rows.len(), r.h, height, dock_offset(s, sidebar_tool(.Settings)))
     draw_panel_rows(mut f, .Settings, r, window, rows.len(), |_| false, |mut frame, i, _, rect| {
         let row: view PanelRow = rows[i]

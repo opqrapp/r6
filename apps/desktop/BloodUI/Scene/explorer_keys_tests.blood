@@ -132,12 +132,14 @@ test "preview focus consumes clipboard keys without exposing the active text and
 test "a wheel at the bottom reverses immediately after folding or resizing the explorer" {
     let s = tree_shell_fixture()
     s.dock_offsets[1] = 80
-    let limit = list_limit(s, 1, area(0.0, 0.0, 220.0, 93.0))
+    let height = 2.0 * s.theme.spacing.row_height(.Browse) + s.theme.spacing.group_gap()
+    let viewport = area(0.0, 0.0, 220.0, height)
+    let limit = list_limit(s, 1, viewport)
     assert limit == 5
     assert scroll_tool_range(mut s, 1, limit, false, 1) && dock_offset(s, 1) == 4
     assert scroll_tool_range(mut s, 1, limit, true, 20) && dock_offset(s, 1) == 5
     assert toggle_space(mut s, 11)
-    let next = list_limit(s, 1, area(0.0, 0.0, 220.0, 93.0))
+    let next = list_limit(s, 1, viewport)
     assert scroll_tool_range(mut s, 1, next, false, 1) && dock_offset(s, 1) == 0
 }
 
@@ -165,7 +167,7 @@ test "preview ellipsis, secondary click and keyboard use the same workspace-scop
     let parent = tree_row(frame, .PreviewCollection, 1)
     let .Some(drop) = space_drop(app.shell, frame, parent.x + 55.0, parent.y + 5.0) else { assert false; return }
     assert drop.a == .Value(12) && drop.b == .Value(1)
-    assert drop.rect.y == tree_row(frame, .PreviewCollection, 1).y + 4.0
+    assert drop.rect == tree_surface(frame.style, parent)
     app.shell.catalog.spaces[1].canOrganize = false
     preview_select(mut app.shell, 12, 1, 0)
     let readonly = shell_frame(app.shell, app.width, app.height)
@@ -201,4 +203,26 @@ test "clicking a document in a compact tree and moving left focuses the workspac
         assert navigate_tree(mut app, motion_event(.Move, .MoveBackward)).is_none()
         assert app.shell.spaceTree.headerID == 11 && space_open(app.shell, 11)
     }
+}
+
+test "tree spacing keeps a visible keyboard lead but does not chase an offscreen selection" {
+    let app = space_drag_fixture()
+    app.height = 340.0
+    for id in 5u64..36 { app.shell.catalog.entries.push(Entry { id, parent: 0, kind: 1, name: "$id" }) }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(r) = list_bounds(frame, 1)
+    let rows = space_rows(app.shell)
+    let end = list_page_end(rows, 0, r.h)
+    assert end > 4 && end < rows.len()
+    let id = app.shell.catalog.entries[rows[end - 1].index].id
+    explorer_select(mut app.shell, id, 0)
+    scroll_tree_for_spacing(mut app, .Large)
+    app.shell.theme.spacing = .Large
+    let moved = dock_offset(app.shell, 1)
+    assert moved > 0 && app.shell.files.lead == id
+    let row = row_hit(shell_frame(app.shell, app.width, app.height), id)
+    assert row.y >= r.y && row.y + row.h <= r.y + r.h
+    explorer_select(mut app.shell, 35, 0)
+    scroll_tree_for_spacing(mut app, .Small)
+    assert dock_offset(app.shell, 1) == moved
 }

@@ -16,8 +16,11 @@ priv fn account_bounds(s: Shell) -> Box {
         _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
     }
     if s.theme.style == .Figma {
-        if s.account_menu == .Appearance { height = 128.0 }
-        if s.account_menu == .Home { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
+        let row = s.theme.spacing.row_height(.Browse)
+        if s.account_menu == .Appearance { height = 32.0 + 4.0 * row }
+        if s.account_menu == .Home {
+            height = if s.catalog.account.is_empty() { 52.0 + 2.0 * row } else { 106.0 + 4.0 * row }
+        }
     }
     area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
@@ -86,7 +89,7 @@ priv fn account_divider(mut f: ShellFrame, gap: Box, menu: bool = false) {
 priv fn account_header(mut f: ShellFrame, body: Box, name: str, menu: bool = false) -> Box {
     let ui3 = menu && f.style == .Figma
     let rows = shell_cells(body, true, [
-        .Fixed(if ui3 { 24.0 } else { 32.0 }), .Fixed(if ui3 { 16.0 } else { 9.0 }), .Fill
+        .Fixed(if ui3 { f.spacing.row_height(.Browse).to_f32() } else { 32.0 }), .Fixed(if ui3 { 16.0 } else { 9.0 }), .Fill
     ])
     let back = Hit { rect: rows[0], op: .Account, a: .AccountBack }
     account_row(mut f, back, name, "chevron.left", "", 0.0, menu)
@@ -95,7 +98,7 @@ priv fn account_header(mut f: ShellFrame, body: Box, name: str, menu: bool = fal
 }
 
 priv fn account_appearance(mut f: ShellFrame, s: Shell, body: Box) {
-    let rows = shell_rows(account_header(mut f, body, "화면 모드", true), 3, if f.style == .Figma { 24.0 } else { 32.0 })
+    let rows = shell_rows(account_header(mut f, body, "화면 모드", true), 3, if f.style == .Figma { f.spacing.row_height(.Browse) } else { 32.0 })
     let names = ["시스템 설정 따르기", "라이트", "다크"]
     let icons = ["desktopcomputer", "sun.max", "moon"]
     for i in 0..3 {
@@ -167,7 +170,7 @@ priv fn account_home_view(s: Shell) -> Vec<AccountItem> {
 
 priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     let signed_in = !s.catalog.account.is_empty()
-    let metrics = pane_menu_metrics(f.style)
+    let metrics = pane_menu_metrics(f.style, f.spacing)
     let line = if f.style == .Figma { metrics.row.to_f32() } else { 32.0 }
     let divider = metrics.divider.to_f32()
     let actions = account_home_view(s)

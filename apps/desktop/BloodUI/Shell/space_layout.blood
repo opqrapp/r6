@@ -1,7 +1,6 @@
 namespace outline
 
 priv const COLLECTION_ROW_HEIGHT: f64 = 28.0
-priv const SPACE_GAP: f64 = 10.0
 
 priv fn tree_surface(style: deskui.ThemeStyle, r: Box) -> Box {
     let box = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h)
@@ -17,10 +16,6 @@ priv fn collection_indent(depth: u64, width: f64) -> f64 {
     std.f64.min(first + nested, std.f64.max(0.0, width - 149.0))
 }
 
-priv fn space_gap(row: ListedEntry) -> f64 {
-    if row.op == .SpaceHeader { SPACE_GAP } else { 0.0 }
-}
-
 // Offsets count real rows. A workspace gap is never a selectable row,
 // and disappears when the workspace is the first visible item.
 priv fn list_page_start(rows: Vec<ListedEntry>, end: u64, available: f64) -> u64 {
@@ -28,7 +23,7 @@ priv fn list_page_start(rows: Vec<ListedEntry>, end: u64, available: f64) -> u64
     let remaining = available
     while limit > 0 && remaining >= rows[limit - 1].height {
         limit -= 1
-        remaining -= rows[limit].height + space_gap(rows[limit])
+        remaining -= rows[limit].height + rows[limit].gap
     }
     limit
 }
@@ -37,7 +32,7 @@ priv fn list_page_end(rows: Vec<ListedEntry>, start: u64, available: f64) -> u64
     let end = start
     let remaining = available
     while end < rows.len() {
-        let height = rows[end].height + if end == start { 0.0 } else { space_gap(rows[end]) }
+        let height = rows[end].height + if end == start { 0.0 } else { rows[end].gap }
         if remaining < height { break }
         remaining -= height
         end += 1

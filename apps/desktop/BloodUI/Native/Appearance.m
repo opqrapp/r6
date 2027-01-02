@@ -21,6 +21,7 @@ static uint64_t channel(CGFloat value) {
 
 static NSString *const modeKey = @"r6.appearanceMode";
 static NSString *const nightKey = @"r6.nightTheme";
+static NSString *const spacingKey = @"r6.uiSpacing";
 
 @implementation HGInputView (Appearance)
 - (void)observeAppearance {
@@ -64,6 +65,14 @@ static NSString *const nightKey = @"r6.nightTheme";
         writing = hg_query(handle, HGWritingMode) == 1;
         [defaults setObject:modes[mode] forKey:modeKey];
         [defaults setBool:writing forKey:nightKey];
+    }
+    if (!gallery) {
+        uint64_t choice = hg_sync_ui_spacing(handle, [defaults integerForKey:spacingKey]);
+        if (choice != UINT64_MAX) {
+            if (choice == 0) [defaults removeObjectForKey:spacingKey];
+            else [defaults setInteger:choice forKey:spacingKey];
+            changed = YES;
+        }
     }
     uint64_t display = writing ? 2 : mode;
     NSAppearance *appearance = display == 0 ? nil : [NSAppearance appearanceNamed:

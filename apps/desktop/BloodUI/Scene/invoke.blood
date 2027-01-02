@@ -14,6 +14,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         return ok
     }
     if update_invocation(mut app, op, a) is .Some(done) { return done }
+    if op == .Setting && (a == .SpacingMenu || a is .SetSpacing(_)) {
+        return b == .None && spacing_command(mut app, a)
+    }
     if is_navigation_button(op) { return navigate_visit(mut app, op == .NavigateBack, arg_value(a)) }
     let finding = document_finding(app.shell)
     let find = decode_document_find(finding, op, a, b)

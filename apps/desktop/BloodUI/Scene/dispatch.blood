@@ -99,6 +99,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if popover_input(mut app, e) is .Some(done) { return done }
     if format_navigation(mut app, e) { return true }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
+    let had_focus = e.op == .MouseDown && app.shell.controls.active
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Focus || e.op == .Mark || e.op == .Insert || is_desktop_op(e.op) {
         app.shell.controls.active = false
     }
@@ -154,7 +155,13 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         app.shell.files.focused = false
     }
     let returning_click = e.op == .MouseDown && shortcut_has_focus(app.shell)
-    if control(mut app, e, returning_click) is .Some(done) { return done }
+    if control(mut app, e, returning_click) is .Some(done) {
+        // Keep the previous keyboard stop as the spacing menu's return target.
+        if had_focus && app.shell.held is .Some(p) && p.op == .Setting && p.a == .SpacingMenu {
+            app.shell.controls.active = true
+        }
+        return done
+    }
     // An unowned drag after a cancelled grab must not reach input that commits the IME.
     if e.op == .Drag && !app.dragging { return false }
     if e.op == .KeyStroke {

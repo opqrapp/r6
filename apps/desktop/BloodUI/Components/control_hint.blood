@@ -38,9 +38,9 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
         // A layout change can replace an icon without a mouse-moved event.
         let .Some(i) = action_at(parts, p.x, p.y) else { return }
         let button: view Part = parts[i]
-        if (button.content != .IconOnly && !is_pin_open(button.op)) || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
+        if (button.content == .Standard && !is_pin_open(button.op)) || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
            button.x != hit.rect.x || button.y != hit.rect.y || button.w != hit.rect.w || button.h != hit.rect.h { return }
-        if (is_navigation_button(button.op) || is_pin_open(button.op)) && (!button.enabled || button.label != p.help) { return }
+        if (button.content == .LongName || is_navigation_button(button.op) || is_pin_open(button.op)) && (!button.enabled || button.label != p.help) { return }
         draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
         return
     }
@@ -48,10 +48,11 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     if !focus.active { return }
     let op = focus.stop.op
     let create = focus.stop.group == 11 && (op == .NewWorkspace || op == .CreateEntryMenu)
-    if !create && !is_navigation_button(op) && !is_pin_open(op) { return }
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]
-    if !button.focused || (button.content != .IconOnly && !is_pin_open(op)) { return }
+    if !button.focused { return }
+    if button.content != .LongName && !is_pin_open(op) &&
+       (button.content != .IconOnly || (!create && !is_navigation_button(op))) { return }
     let width = units(button.label).to_f64() * 11.0 + 2.0 * hint_padding(app.shell.theme.style)
     draw_hint_box(mut out, app, part_rect(button), button.label, width)
 }

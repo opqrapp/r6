@@ -91,7 +91,7 @@ priv fn pane_menu_select(mut s: Shell, index: u64, nested: bool, expand: bool) -
     s.menu.main.index = index
     if expand && row.child && s.menu.child.rows.is_empty() {
         let rows = pane_submenu(s, row)
-        s.menu.child = PaneList { rows, style: s.menu.main.style }
+        s.menu.child = PaneList { rows, style: s.menu.main.style, spacing: s.menu.main.spacing }
     }
     true
 }

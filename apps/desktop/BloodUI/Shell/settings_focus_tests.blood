@@ -66,15 +66,17 @@ priv fn setting_dividers(s: Shell, height: f64) -> Vec<f64> needs { std.test.Ass
 test "settings dividers follow visible section boundaries without adding rows" {
     let s = shell_fixture()
     s.catalog.synced = true
-    assert setting_dividers(s, 352.0) == [160.0, 224.0]
-    s.dock_offsets[6] = 5
-    assert setting_dividers(s, 192.0) == [64.0]
+    assert setting_dividers(s, 352.0) == [168.0, 224.0]
+    s.dock_offsets[6] = 6
+    assert setting_dividers(s, 192.0) == [56.0]
     s.dock_offsets[6] = 0
     s.folded_settings.push(30)
     s.theme.contrast = true
-    assert setting_dividers(s, 224.0) == [32.0, 96.0]
+    assert setting_dividers(s, 224.0) == [28.0, 84.0]
     s.catalog.synced = false
+    assert setting_dividers(s, 224.0) == [28.0]
+    s.theme.spacing = .Medium
     assert setting_dividers(s, 224.0) == [32.0]
-    s.theme.style = .MacOS
-    assert setting_dividers(s, 224.0) == [26.0]
+    s.theme.spacing = .Large
+    assert setting_dividers(s, 224.0) == [38.0]
 }

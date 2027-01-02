@@ -216,16 +216,16 @@ priv fn preview_rows(s: Shell, space: u64) -> Vec<ListedEntry> {
     let .Some(preview) = s.spaceTree.previews.get_view(space) else { return [] }
     if preview.pending || !preview.error.is_empty() { return [] }
     if s.spaceTree.previewFolders.get_view(space) is .Some(folders) {
-        return entry_order(preview.entries, folders, true)
+        return entry_order(preview.entries, folders, true, s.theme.spacing)
     }
-    entry_order(preview.entries, [], true)
+    entry_order(preview.entries, [], true, s.theme.spacing)
 }
 
 priv fn collection_ids(s: Shell, space: u64) -> Vec<u64> {
     let ids = Vec.new<u64>()
     if !space_open(s, space) { return ids }
     if space == s.catalog.activeSpace {
-        for row in entry_order(s.catalog.entries, s.collapsed, false) {
+        for row in entry_order(s.catalog.entries, s.collapsed, false, s.theme.spacing) {
             ids.push(s.catalog.entries[row.index].id)
         }
     } else if s.spaceTree.previews.get_view(space) is .Some(preview) {
@@ -252,12 +252,12 @@ priv fn space_visible(s: Shell, index: u64) -> bool {
 
 priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
     if !space_visible(s, index) { return }
-    let height = navigation_height(s.theme.style)
-    rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space, height })
+    let height = s.theme.spacing.row_height(.Browse)
+    rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space, height, gap: s.theme.spacing.group_gap() })
     if !space_open(s, space) { return }
     if space == s.catalog.activeSpace {
-        for item in entry_order(s.catalog.entries, s.collapsed, false) {
-            rows.push(ListedEntry { depth: item.depth + 1, space, height: navigation_height(s.theme.style, item.height), ..item })
+        for item in entry_order(s.catalog.entries, s.collapsed, false, s.theme.spacing) {
+            rows.push(ListedEntry { depth: item.depth + 1, space, ..item })
         }
         return
     }
@@ -265,7 +265,7 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
         for item in preview_rows(s, space) {
             let kind = preview.entries[item.index].kind
             let op = preview_operation(kind)
-            rows.push(ListedEntry { depth: item.depth + 1, op, space, height: navigation_height(s.theme.style, item.height), ..item })
+            rows.push(ListedEntry { depth: item.depth + 1, op, space, ..item })
         }
         return
     }

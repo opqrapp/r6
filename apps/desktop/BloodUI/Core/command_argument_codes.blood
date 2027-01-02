@@ -135,6 +135,11 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .LightTheme => 21
         .DarkTheme => 22
         .DisplaySection | .WorkspaceSection | .AppSection | .SyncMenu => setting_section(arg)
+        .SpacingMenu => 35
+        .SetSpacing(.None) => 36
+        .SetSpacing(.Some(.Small)) => 37
+        .SetSpacing(.Some(.Medium)) => 38
+        .SetSpacing(.Some(.Large)) => 39
         .ScrollUp => 0
         .ScrollDown => 1
         .ExplorerUp => 2

@@ -194,6 +194,11 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             31 => .WorkspaceSection
             32 => .AppSection
             34 => .SyncMenu
+            35 => .SpacingMenu
+            36 => .SetSpacing(.None)
+            37 => .SetSpacing(.Some(.Small))
+            38 => .SetSpacing(.Some(.Medium))
+            39 => .SetSpacing(.Some(.Large))
             _ => .Invalid(raw)
         }
         .ScrollList => match raw {
