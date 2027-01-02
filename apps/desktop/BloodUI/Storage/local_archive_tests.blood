@@ -212,3 +212,34 @@ test "local archive preserves private titles at the byte limit despite explorer 
         if (try check_private_archive_titles()) is .Err(error) { std.test.fail_msg(error.message) }
     }
 }
+
+test "archive cursor skips empty personal paths and preserves each tree's token order" {
+    provide { SQLite } {
+        let db = db_open(":memory:", true, false)?
+        defer { assert sql_close(db) }
+        // This fixture lacks the live workspace columns needed by db_entries.
+        db_exec(db, "CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT, revision INTEGER, asset_id TEXT)")?
+        install_archive(db)?
+        let space = Workspace { id: "space", name: "자료", root: "", db }
+        let personal = space.clone()
+        personal.personal = true
+        assert archived_records(space, personal, "")?.is_empty()
+        db_exec(db, r#"
+            INSERT INTO entries VALUES ('b','document',1,NULL),('a','document',2,NULL),
+                ('root','folder',1,NULL),('other','document',1,NULL);
+            INSERT INTO entry_archive VALUES
+                ('root','root','s','폴더',NULL,'최상위'),('a','root','s','가','root',''),
+                ('other','other','t','문서',NULL,'최상위'),('b','root','s','나','root','')
+        "#)?
+        let records = archived_records(space, space, "")?
+        assert records.len() == 2 && records[0].id == "other" && records[1].id == "root"
+        let tree = archived_entries(space, "root")?
+        let expected = entry_archive_record(space, tree[0], tree, "s", "최상위")?
+        assert records[1].count == 3 && records[1].detail.contains("나, 가")
+        assert records[1].token == expected.token
+        assert archived_records(space, space, "root")?[0].token == expected.token
+        db_exec(db, "PRAGMA foreign_keys=OFF; DELETE FROM entries WHERE id='b'")?
+        assert (try archived_records(space, space, "")).is_err()
+        assert archived_records(space, space, "other")?.len() == 1
+    }
+}
