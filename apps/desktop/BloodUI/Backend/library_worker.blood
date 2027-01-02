@@ -68,7 +68,8 @@ priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
     needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
     if !task.archive.is_empty() { run_archive_batch(key, task, mut reply)?; return }
     let action = task.action
-    if action == "verify-private-trash" {
+    if action == "verify-trash" {
+        reply.archive = archive_http(task.api, ArchiveRPC { action: "list" })?
         reply.personal = archive_http(task.api, ArchiveRPC { action: "private" })?
         return
     }

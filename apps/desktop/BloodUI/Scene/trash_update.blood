@@ -4,6 +4,7 @@ namespace outline
 priv enum TrashMsg {
     Back
     More
+    Purge(bool)
     Search
     Filter { clear: bool }
     Toggle { key: u64, shift: bool }
@@ -20,6 +21,7 @@ priv enum TrashEffect {
     Done
     Close
     More
+    Purge(bool)
     Reveal
     Filter { clear: bool }
     Edit { key: u64, parent: bool }
@@ -29,6 +31,7 @@ priv enum TrashEffect {
 priv fn trash_message(op: CommandOp, key: u64, shifted: bool) -> Option<TrashMsg> {
     match op {
         .TrashBack => .Some(.Back)
+        .TrashPurge | .TrashEmpty => .Some(.Purge(op == .TrashEmpty))
         .TrashMore => .Some(.More)
         .TrashSearch => .Some(.Search)
         .TrashFilter | .TrashClearFilter => .Some(.Filter { clear: op == .TrashClearFilter })
@@ -47,6 +50,7 @@ priv fn trash_update(mut t: TrashPanel, msg: TrashMsg) -> TrashEffect {
     match msg {
         .Back => .Close
         .More => .More
+        .Purge(emptying) => .Purge(emptying)
         .Search => update_trash_search(mut t, !t.search, t.search)
         .Filter { clear } => update_trash_search(mut t, true, clear)
         .Toggle { key, shift } => {
@@ -76,7 +80,6 @@ priv fn trash_input_update(mut t: TrashPanel, field: CommandOp, move value: str)
         }
         .TrashName => t.name = move value
         .TrashParent => t.parent = move value
-        .TrashWord => t.word = move value
         _ => {}
     }
 }

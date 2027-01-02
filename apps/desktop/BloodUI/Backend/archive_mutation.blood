@@ -90,20 +90,16 @@ priv fn apply_local_selection(mut b: Backend, request: ArchiveRequest, space: Wo
     }
 }
 
-// Validate the whole selection before any write. Only restores can commit
-// independently. Purge must keep mutually linked roots in one transaction.
+// Check every grant before preparing any write. A full purge can span organizations.
 priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jobs: Vec<ArchiveJob>)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let targets = checked_archive_targets(b.archive, request, b.api.user)?
+    if request.emptying && (b.offline || b.library.refresh_failed) { fail revision_conflict() }
     for target in targets {
         if !archive_access(b, target.record.org) { fail other_org_issue() }
-    }
-    let personal = targets[0].personal
-    if request.emptying && !personal && (b.offline || b.archive.missingWorkspaces || b.library.refresh_failed) {
-        fail Issue { message: "워크스페이스 목록을 다시 확인한 뒤 조직 자료를 비워 주세요." }
-    }
-    if !personal && !targets[0].active && managed_organization(b.profile, targets[0].record.org).is_none() {
-        fail Issue { message: "조직 관리자만 휴지통을 관리할 수 있습니다." }
+        if !target.personal && !target.active && managed_organization(b.profile, target.record.org).is_none() {
+            fail Issue { message: "조직 관리자만 휴지통을 관리할 수 있습니다." }
+        }
     }
     if archive_action(request.action)? != .Restore || targets.len() == 1 {
         prepare_archive_selection(mut b, request, targets, mut jobs)?
@@ -113,7 +109,7 @@ priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jo
     // Session keys preserve listing order (newest first locally, oldest first on the server).
     let keys = request.keys.clone()
     keys.sort()
-    if !b.api.local && !personal { keys.reverse() }
+    if !b.api.local && !targets[0].personal { keys.reverse() }
     for key in keys {
         let .Some(target) = b.archive.targets.lookup(key) else { fail revision_conflict() }
         let start = jobs.len()
@@ -134,64 +130,92 @@ priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jo
     b.archive.targets = Map.new<u64, ArchiveTarget>()
 }
 
+priv struct ArchiveGroups {
+    personal: Vec<ArchiveRecord> = []
+    shared: Vec<ArchiveRecord> = []
+}
+
 priv fn prepare_archive_selection(mut b: Backend, request: ArchiveRequest, targets: Vec<ArchiveTarget>,
                                  mut jobs: Vec<ArchiveJob>)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
-    let local = Map.new<u64, Vec<ArchiveRecord>>()
-    let personal = targets[0].personal
+    let local = Map.new<u64, ArchiveGroups>()
     for target in targets {
         if target.record.kind == "workspace" {
             jobs.push(archive_workspace_job(mut b, request, target)?)
             continue
         }
         let space = archive_entry_space(mut b, target)?
-        if personal || space.local_only {
-            let records = local.remove(space.key) ?? []
-            records.push(target.record.clone())
-            local.insert(space.key, move records)
+        if target.personal || space.local_only {
+            let groups = local.remove(space.key) ?? ArchiveGroups {}
+            if target.personal { groups.personal.push(target.record.clone()) }
+            else { groups.shared.push(target.record.clone()) }
+            local.insert(space.key, move groups)
         } else {
             jobs.push(archive_entry_job(mut b, request, target, space)?)
         }
     }
     if !jobs.is_empty() && b.offline { fail Issue { message: "온라인에서 다시 시도하세요." } }
+    if request.emptying {
+        for key in local.keys_view() {
+            let space = b.spaces[space_index(b, key)?].clone()
+            let .Some(groups) = local.get_view(key) else { fail invalid_entry() }
+            verify_local_group(space, true, groups.personal)?
+            verify_local_group(space, false, groups.shared)?
+        }
+    }
     for key in local.keys_view() {
         let space = b.spaces[space_index(b, key)?].clone()
-        let .Some(records) = local.get_view(key) else { fail invalid_entry() }
-        apply_local_selection(mut b, request, space, personal, records, mut jobs)?
+        let .Some(groups) = local.get_view(key) else { fail invalid_entry() }
+        // A private document may link to a file in the shared store.
+        if !groups.personal.is_empty() {
+            apply_local_selection(mut b, request, space, true, groups.personal, mut jobs)?
+        }
+        if !groups.shared.is_empty() {
+            apply_local_selection(mut b, request, space, false, groups.shared, mut jobs)?
+        }
     }
 }
 
-// A fresh private listing proves the server still has the reviewed copies.
-// Validate every workspace before allowing even the first local close.
-priv fn verify_private_trash(mut b: Backend, query: ArchiveRequest, remote: Vec<ArchiveRecord>)
+priv fn verify_local_group(space: Workspace, personal: bool, records: Vec<ArchiveRecord>)
     needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if records.is_empty() { return }
+    let tokens = Map.new<str, str>()
+    for row in local_archive(space, personal, LocalArchive { op: .List })? {
+        tokens.insert(row.id.clone(), row.token.clone())
+    }
+    for record in records {
+        if tokens.remove(record.id) != .Some(record.token.clone()) { fail revision_conflict() }
+    }
+}
+
+// Recheck only reviewed keys. Items archived after confirmation stay in the trash.
+priv fn verify_remote_trash(mut b: Backend, query: ArchiveRequest, reply: LibraryReply)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
     if !query.emptying || b.api.local || b.offline || b.auth.remote.changing ||
        b.archive.window != query.window || b.archive.organization != org_bound(b) ||
        b.archive.revision != b.access_revision { fail revision_conflict() }
     let targets = checked_archive_targets(b.archive, query, b.api.user)?
-    let saved = Map.new<str, u64>()
-    for i in 0..remote.len() {
-        let row: view ArchiveRecord = remote[i]
-        let key = "${row.workspace}:${row.id}"
-        if saved.contains(key) || row.kind != "document" || row.token.is_empty() { fail invalid_account() }
-        saved.insert(key, i)
+    let saved = Map.new<str, str>()
+    for row in reply.archive {
+        let key = "shared:${row.org}:${row.workspace}:${row.id}"
+        if saved.contains(key) || row.token.is_empty() { fail invalid_account() }
+        saved.insert(key, row.token.clone())
     }
-    let opened = Set.new<u64>()
-    let tokens = Map.new<str, str>()
+    for row in reply.personal {
+        let key = "private:${row.org}:${row.workspace}:${row.id}"
+        if saved.contains(key) || row.kind != "document" || row.token.is_empty() { fail invalid_account() }
+        saved.insert(key, row.token.clone())
+    }
     for target in targets {
         let record = target.record
-        if !target.personal || !archive_access(b, record.org) { fail revision_conflict() }
-        let key = "${record.workspace}:${record.id}"
-        let .Some(i) = saved.remove(key) else { fail revision_conflict() }
-        if remote[i].org != record.org { fail revision_conflict() }
-        if opened.insert(target.space) {
-            let space = archive_entry_space(mut b, target)?
-            for local in local_archive(space, true, LocalArchive { op: .List })? {
-                tokens.insert("${local.workspace}:${local.id}", local.token.clone())
-            }
+        if target.personal {
+            let key = "private:${record.org}:${record.workspace}:${record.id}"
+            let .Some(token) = saved.remove(key) else { fail revision_conflict() }
+            let db = archive_entry_space(mut b, target)?.personal_db
+            if archive_stamp(db, record.id)? != .Some(token) { fail revision_conflict() }
+        } else {
+            let key = "shared:${record.org}:${record.workspace}:${record.id}"
+            if saved.remove(key) != .Some(record.token.clone()) { fail revision_conflict() }
         }
-        let db = b.spaces[space_index(b, target.space)?].personal_db
-        if tokens.remove(key) != .Some(record.token.clone()) ||
-           archive_stamp(db, record.id)? != .Some(remote[i].token.clone()) { fail revision_conflict() }
     }
 }

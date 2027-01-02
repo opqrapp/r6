@@ -244,7 +244,7 @@ test "restore paints survivors before catalog refresh and ignores a partial loca
             if result.refreshAccess { expect_store(.Catalog, 0, .None, "") }
             expect_store(.RetainOpen, 0, .None, "[2,11]")
             assert archive_response(mut app, true, std.json.encode(result))
-            assert app.restore_refresh && app.shell.trash.restored
+            assert app.archive_refresh && app.shell.trash.success == "복원했습니다."
             if revision == 0 {
                 assert app.shell.trash.rows.len() == 5
                 assert app.shell.trash.items[1].key == 3 && app.shell.trash.focus == 3
@@ -265,7 +265,7 @@ test "restore paints survivors before catalog refresh and ignores a partial loca
             expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
             reply_store(std.json.encode(ArchiveResult { pending: true, items: [trash_sample(17, "일부")] }))
             assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
-            assert !app.restore_refresh && app.archive_job == .ArchiveList
+            assert !app.archive_refresh && app.archive_job == .ArchiveList
             if revision == 0 { assert app.shell.trash.rows.len() == 5 }
             else { assert app.shell.trash.items.is_empty() }
             expect_store(.PollArchive, app.window, .None, "")

@@ -1,6 +1,6 @@
 namespace outline
 
-// Listing is account-wide, but one request may touch only personal items or one organization.
+// Selection stays in one scope. Emptying uses the full account listing.
 priv fn trash_action_scope(t: TrashPanel) -> Option<u64> {
     let scope: Option<u64> = .None
     let found = 0u64
@@ -27,12 +27,15 @@ priv fn trash_scope_complete(t: TrashPanel) -> bool {
 }
 
 priv fn trash_can_empty(t: TrashPanel) -> bool {
-    if t.busy || t.incomplete || !t.filter.is_empty() || !trash_scope_complete(t) { return false }
-    let .Some(scope) = trash_action_scope(t) else { return false }
+    if t.busy || t.incomplete || t.items.is_empty() { return false }
+    let allowed = Set.new<u64>()
     for group in t.scopes {
-        if group.scope == scope { return group.canEmpty }
+        if !group.canEmpty || !allowed.insert(group.scope) { return false }
     }
-    false
+    for item in t.items {
+        if !item.canPurge || !allowed.contains(item.scope) { return false }
+    }
+    true
 }
 
 priv fn trash_all_checked(t: TrashPanel) -> bool {
@@ -56,7 +59,6 @@ priv fn trash_filter(mut t: TrashPanel) {
     trash_focus(mut t, 0)
     t.checked = Set.new<u64>()
     t.purge = Set.new<u64>()
-    t.word = ""
     t.offset = 0
     t.names = Map.new<str, u64>()
     t.rows.clear()

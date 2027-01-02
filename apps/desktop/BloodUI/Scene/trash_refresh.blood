@@ -17,7 +17,19 @@ priv fn show_trash_move(mut t: TrashPanel, anchor: Option<Box>, result: ArchiveR
 
 priv fn cancel_trash_popup(mut app: Editor) -> bool needs { Store } {
     let moving = app.shell.trash.popup == .Move
+    let purge = app.shell.trash.popup == .Purge
+    let trigger: CommandOp = if app.shell.trash.emptying { .TrashEmpty } else { .TrashPurge }
     close_trash_popup(mut app.shell)
+    if purge {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for p in frame.parts {
+            if p.enabled && p.op == trigger {
+                remember_stop(mut app.shell.controls, p)
+                app.shell.trash.list_focus = false
+                break
+            }
+        }
+    }
     app.archive_next = .None
     if !moving || !app.shell.trash.open { return true }
     app.shell.trash.preview = .None
@@ -47,16 +59,16 @@ priv fn reload_after_move(mut app: Editor, result: ArchiveResult) -> bool needs 
 }
 
 // Only a fresh, authorized identity may recover a selection or a draft.
-priv fn discard_restored_rows(mut t: TrashPanel) {
+priv fn discard_archive_rows(mut t: TrashPanel) {
     let old = std.mem.replace(mut t, TrashPanel {})
-    t = TrashPanel { open: true, busy: true, restoring_list: true, filter: move old.filter,
+    t = TrashPanel { open: true, busy: true, refreshing_list: true, filter: move old.filter,
         search: old.search, list_focus: old.list_focus, receipt: move old.receipt,
-        carry: move old.carry, restored: old.restored, restored_at: old.restored_at }
+        carry: move old.carry, success: move old.success, success_at: old.success_at }
 }
 
-priv fn refresh_restored_trash(mut app: Editor) needs { Store } {
-    assert app.archive_job == .ArchiveList && app.restore_refresh
-    app.restore_refresh = false
+priv fn refresh_committed_trash(mut app: Editor) needs { Store } {
+    assert app.archive_job == .ArchiveList && app.archive_refresh
+    app.archive_refresh = false
     app.archive_job = .Idle
     let refreshed = refresh_after_archive(mut app, ArchiveResult {})
     let .Some(owner) = app.archive_surface else { close_trash(mut app.shell); return }
@@ -67,7 +79,7 @@ priv fn refresh_restored_trash(mut app: Editor) needs { Store } {
     // Restoring a workspace changes the access revision. Discard the
     // previous display before requesting rows under the new grants.
     if owner.revision != app.shell.catalog.accessRevision {
-        discard_restored_rows(mut app.shell.trash)
+        discard_archive_rows(mut app.shell.trash)
         update_archive_surface(mut app)
     }
     if !refreshed { app.shell.trash.receipt.push(" 탐색기를 갱신하지 못했습니다.") }
@@ -82,7 +94,7 @@ priv fn receive_trash_list(mut app: Editor, move result: ArchiveResult) {
         close_trash(mut app.shell)
         return
     }
-    let restoring = app.shell.trash.restoring_list
+    let restoring = app.shell.trash.refreshing_list
     let moved = result.movedKey
     if result.pending {
         // A partial local snapshot would hide surviving organization rows.
@@ -124,7 +136,8 @@ priv fn archive_request_error(mut app: Editor, op: CommandOp, message: str) -> b
         let previous = std.mem.replace(mut app.shell.trash, TrashPanel {})
         let moved = previous.preview.is_some()
         let notice = if moved { "이동했지만 목록을 불러오지 못했습니다. $message" } else { message.clone() }
-        if previous.restored { notice = "복원했지만 목록을 갱신하지 못했습니다. $message" }
+        if !previous.success.is_empty() { notice = "${previous.success} 목록을 갱신하지 못했습니다. $message" }
+        else if !previous.receipt.is_empty() { notice = "${previous.receipt} $notice" }
         app.shell.trash = TrashPanel { notice, carry: move previous.carry, filter: move previous.filter,
             search: previous.search, offset: previous.offset, receipt: move previous.receipt }
     } else { close_trash(mut app.shell) }

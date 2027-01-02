@@ -40,21 +40,24 @@ priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
     let submitted = Set.new<u64>()
     let restored = Set.new<u64>()
     let failures = Set.new<u64>()
-    t.restoring_list = false
+    t.refreshing_list = false
     if t.pending is .Some(request) {
-        t.restoring_list = request.action == "restore"
-        if t.restoring_list && !result.locked {
+        let purge = request.action == "purge"
+        t.refreshing_list = request.action == "restore" || purge
+        if !purge && t.refreshing_list && !result.locked {
             for key in result.failed { let _ = failures.insert(key) }
         }
         for key in request.keys {
             let _ = submitted.insert(key)
-            if t.restoring_list && !result.locked && !failures.contains(key) { let _ = restored.insert(key) }
+            if t.refreshing_list && !result.locked && !failures.contains(key) && (!purge || result.message.is_empty()) {
+                let _ = restored.insert(key)
+            }
         }
     }
     t.carry = Map.new<str, TrashCarry>()
     let top = if t.offset < t.rows.len() { t.items[t.rows[t.offset]].key } else { 0u64 }
     let focus = t.focus
-    if t.restoring_list && !result.locked {
+    if t.refreshing_list && !result.locked {
         let (next_top, next_focus) = trash_restore_anchors(t, restored, failures)
         top = next_top
         focus = next_focus
@@ -80,7 +83,7 @@ priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
     // Keep the previous view disabled until the new list arrives.
     t.notice = ""
     if submitted.is_empty() { return }
-    if t.restoring_list {
+    if t.refreshing_list {
         let remaining = Vec.with_capacity<ArchiveItem>(t.items.len())
         let previous = std.mem.replace(mut t.items, [])
         for item in move previous {
@@ -111,7 +114,7 @@ priv fn trash_feedback(mut t: TrashPanel, message: str) {
     t.receipt = ""
     t.carry = Map.new<str, TrashCarry>()
     t.busy = false
-    t.restoring_list = false
+    t.refreshing_list = false
     t.pending = .None
     t.popup = .None
 }

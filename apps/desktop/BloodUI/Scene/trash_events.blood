@@ -7,7 +7,6 @@ priv fn trash_scroll(offset: u64, limit: u64, delta: f64) -> u64 {
 }
 
 priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    let input = app.shell.field == .TrashWord
     let marked = app.docs[app.active].input.mark.is_some()
     if e.op == .Focus && e.arg != .Focused && !marked {
         let _ = cancel_trash_popup(mut app)
@@ -24,7 +23,10 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
         return .Some(true)
     }
     if is_pointer_op(e.op) || e.op == .ContextMenu {
-        if input && ((e.op == .MouseDown && inside(app, e.x, e.y)) || app.dragging) { return .None }
+        if app.shell.trash.popup == .Purge && (e.op == .MouseDown || e.op == .MouseUp) && e.a > 1 {
+            app.shell.held = .None
+            return .Some(true)
+        }
         if e.op == .MouseDown || e.op == .ContextMenu {
             let rect = displayed_popover(app.shell, 85, app.shell.trash.layout.rect)
             if !view_contains(rect, e.x, e.y) && !marked {
@@ -41,10 +43,6 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
         return .Some(move_stop(mut app.shell.controls, frame.parts, command))
     }
     if e.op == .Newline {
-        if input {
-            if app.shell.trash.word != "영구 삭제" { return .Some(true) }
-            return .Some(invoke(mut app, .TrashAccept, .None, .None, ""))
-        }
         if app.shell.controls.active {
             let frame = shell_frame(app.shell, app.width, app.height)
             if focus_index(frame.parts, app.shell.controls.stop) is .Some(i) {
@@ -53,15 +51,13 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
         }
         return .Some(true)
     }
-    if !input {
-        if vertical_move(e) {
-            let t: view TrashPanel = app.shell.trash
-            let delta = if e.arg == .VisualDown { -1.0 } else { 1.0 }
-            app.shell.trash.popup_offset = trash_scroll(t.popup_offset, t.layout.limit, delta)
-            return .Some(true)
-        }
-        if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(true) }
+    if vertical_move(e) {
+        let t: view TrashPanel = app.shell.trash
+        let delta = if e.arg == .VisualDown { -1.0 } else { 1.0 }
+        app.shell.trash.popup_offset = trash_scroll(t.popup_offset, t.layout.limit, delta)
+        return .Some(true)
     }
+    if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(true) }
     if e.op == .KeyStroke { return .Some(false) }
     .None
 }
@@ -121,7 +117,7 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
     }
     // Native copy, cut and paste read the document selection after a successful Copy.
     let popup = app.shell.trash.popup != .None
-    let input = if popup { app.shell.field == .TrashWord } else { app.shell.field != .Idle }
+    let input = !popup && app.shell.field != .Idle
     if !input && is_clipboard_edit_op(e.op) && trash_owns_input(app.shell) {
         return .Some(false)
     }

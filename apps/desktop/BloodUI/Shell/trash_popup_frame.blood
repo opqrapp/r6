@@ -28,51 +28,44 @@ priv fn trash_body_frame(mut f: ShellFrame, t: TrashPanel) {
     let i = start
     while i < start + count {
         let first: view TrashLine = t.layout.lines[i]
-        let lead = if first.toggle.is_some() { 24.0 } else { 0.0 }
         let top = y
         let name = ""
         // One accessible action for the visible fragment of each item.
         while i < start + count {
             let line: view TrashLine = t.layout.lines[i]
-            if line.toggle != first.toggle || (first.toggle.is_none() && line.role != first.role) { break }
+            if line.role != first.role { break }
             let ink = match line.role {
                 .Failure => BROWSE_ERROR
                 .Note => BROWSE_NOTE
                 _ => BROWSE_INK
             }
             let bold = line.role == .Heading
-            let label = area(body.x + lead, y, body.w - lead, TRASH_LINE)
+            let label = area(body.x, y, body.w, TRASH_LINE)
             caption(mut f, label, line.text, if bold { 13.0 } else { 12.0 }, ink, bold, false)
             name.push(line.text)
             i += 1
             y += TRASH_LINE
         }
         let rect = area(body.x, top, body.w, y - top)
-        if first.toggle is .Some(index) {
-            if index >= t.items.len() { continue }
-            let item: view ArchiveItem = t.items[index]
-            let checked = t.purge.contains(item.key)
-            setting_check(mut f, area(rect.x, top, 16.0, TRASH_LINE), "", checked, false)
-            let hit = Hit { rect, op: .TrashPurgeToggle, a: value_arg(item.key) }
-            part(mut f, hit, trash_purge_label(t, item), SWITCH, checked, !t.busy && t.layout.valid)
-        } else {
-            part(mut f, Hit { rect, op: .Idle }, name, LIST_ITEM, false, false)
-        }
+        part(mut f, Hit { rect, op: .Idle }, name, LIST_ITEM, false, false)
     }
     side_scrollbar(mut f, area(r.x, body.y, r.w, body.h), t.layout.lines.len(), count, start, .TrashPopup)
 }
 
-priv fn trash_confirmation_field(mut f: ShellFrame, s: Shell, rect: Box) {
-    let label = "‘영구 삭제’ 입력"
-    caption(mut f, area(rect.x, rect.y, 100.0, rect.h), label, 12.0, BROWSE_INK, false, false)
-    let field = area(rect.x + 100.0, rect.y, rect.w - 100.0, rect.h)
-    if s.field == .TrashWord {
-        field_box(mut f, field)
-    } else {
-        input_surface(mut f, control_plate(f.style, field), false)
-        caption(mut f, inset_box(field, 8.0), s.trash.word, 12.0, BROWSE_INK, false, false)
+priv fn draw_trash_purge(mut f: ShellFrame, t: TrashPanel) {
+    let .Some(anchor) = t.anchor else { return }
+    let prompt = deskui.AlertPrompt {
+        title: if t.emptying { "휴지통을 비울까요?" } else { "선택한 항목을 영구 삭제할까요?" }
+        description: "이 작업은 되돌릴 수 없습니다."
+        cancel: "취소", confirm: if t.emptying { "전체 비우기" } else { "영구 삭제" }, destructive: true
     }
-    part(mut f, Hit { rect: field, op: .TrashWord }, label, BUTTON, false, !s.trash.busy)
+    let lines = ConfirmationLines { summary: prompt.description.clone(),
+        body: [ConfirmationLine { text: prompt.description.clone(), emphasis: false }] }
+    let cancel = Hit { rect: anchor, op: .TrashCancel }
+    let confirm = Hit { rect: anchor, op: .TrashAccept }
+    let window = t.layout.window
+    f.side = .Some(draw_confirmation_popover(mut f, anchor, window.w.to_f64(), window.h.to_f64(),
+                                             prompt, lines, cancel, confirm, anchor))
 }
 
 priv fn trash_footer(mut f: ShellFrame, s: Shell) {
@@ -81,7 +74,6 @@ priv fn trash_footer(mut f: ShellFrame, s: Shell) {
     let y = r.y + r.h - 40.0
     let right = r.x + r.w - 16.0
     let moving = t.popup == .Move && t.preview.is_some()
-    let purge = t.popup == .Purge
     let enabled = t.layout.valid && !t.busy
     if moving && t.recheck {
         let rect = area(r.x + 16.0, y - 32.0, r.w - 32.0, 24.0)
@@ -90,23 +82,15 @@ priv fn trash_footer(mut f: ShellFrame, s: Shell) {
         part(mut f, Hit { rect, op: .TrashReview }, label, SWITCH, t.reviewed, !t.busy)
         enabled = enabled && t.reviewed
     }
-    if purge {
-        enabled = enabled && !t.purge.is_empty()
-        if t.layout.word {
-            trash_confirmation_field(mut f, s, area(r.x + 16.0, y - 40.0, r.w - 32.0, 36.0))
-            let word = if s.field == .TrashWord { s.query.clone() } else { t.word.clone() }
-            enabled = enabled && word == "영구 삭제"
-        }
-    }
-    let close = !moving && !purge && t.popup != .Restore
-    let w = if purge { 180.0 } else { 64.0 }
+    let close = !moving && t.popup != .Restore
+    let w = 64.0
     let cancel = area(right - 64.0 - if close { 0.0 } else { w + 8.0 }, y, 64.0, 24.0)
     let title = if close { "닫기" } else if moving { "아니요" } else { "취소" }
     draw_action_button(mut f, cancel, .{ command: .{ op: .TrashCancel }, title, enabled: !t.busy })
     if close { return }
-    let label = if purge { "선택한 ${t.purge.len()}개 영구 삭제" } else if moving { "예" } else { "복원" }
+    let label = if moving { "예" } else { "복원" }
     let accept = area(right - w, y, w, 24.0)
-    draw_action_button(mut f, accept, .{ command: .{ op: .TrashAccept }, title: label, kind: if purge { .Danger } else { .Primary }, enabled })
+    draw_action_button(mut f, accept, .{ command: .{ op: .TrashAccept }, title: label, kind: .Primary, enabled })
 }
 
 priv fn draw_trash_popup(mut f: ShellFrame, s: Shell) {
@@ -123,12 +107,15 @@ priv fn draw_trash_popup(mut f: ShellFrame, s: Shell) {
     f.field = .None
     f.side = .Some(t.layout.rect)
     if t.layout.popup != t.popup || t.layout.rect.w <= 0.0 { return }
-    let menu = t.popup == .More
-    popover_surface(mut f, t.layout.rect, 12.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
-    if menu { trash_menu_frame(mut f, t) }
+    if t.popup == .Purge { draw_trash_purge(mut f, t) }
     else {
-        trash_body_frame(mut f, t)
-        trash_footer(mut f, s)
+        let menu = t.popup == .More
+        popover_surface(mut f, t.layout.rect, 12.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
+        if menu { trash_menu_frame(mut f, t) }
+        else {
+            trash_body_frame(mut f, t)
+            trash_footer(mut f, s)
+        }
     }
     show_focus(mut f, s.controls)
     for i in start..f.draws.len() { f.draws[i].floating = true }
