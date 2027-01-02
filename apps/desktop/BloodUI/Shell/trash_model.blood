@@ -13,6 +13,9 @@ priv enum TrashPopup { None, Move, Restore, Purge, More, Message }
 priv struct TrashPanel {
     open: bool = false
     busy: bool = false
+    restoring_list: bool = false
+    restored: bool = false
+    restored_at: u64 = 0
     list_focus: bool = false
     shifted: bool = false
     incomplete: bool = false

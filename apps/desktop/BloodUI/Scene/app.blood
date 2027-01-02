@@ -107,6 +107,7 @@ priv struct Editor {
     panel_document: u64 = 0
     panel_space_share: u64 = 0
     archive_job: CommandOp = .Idle
+    restore_refresh: bool = false
     archive_surface: Option<ArchiveSurface> = .None
     archive_origin: Option<ArchiveOrigin> = .None
     archive_next: Option<TreeTarget> = .None

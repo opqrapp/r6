@@ -65,7 +65,8 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     }
     let restore = ArchiveRequest { action: "restore", keys: [roots.items[0].key, roots.items[1].key] }
     let revision = b.access_revision
-    let _ = archive_test_request(mut b, restore)?
+    let restored = archive_test_request(mut b, restore)?
+    assert restored.refreshAccess
     assert b.access_revision != revision && b.archive.stopped.is_empty()
     assert backend_entry(b, current_space(b)?, other)?.name == "이전 문서"
     let _ = admin_request(mut b, .OpenWorkspace, active, "")?

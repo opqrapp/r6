@@ -228,3 +228,52 @@ test "trash shows local rows before the server responds and preserves the check 
         assert app.docs[1].input.base.text == "한" && StoreScript.finish() == 0
     }
 }
+
+test "restore paints survivors before catalog refresh and ignores a partial local list" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for revision in [0u64, 1u64] {
+            let app = trash_editor_fixture()
+            app.shell = tree_shell_fixture()
+            reflow(mut app)
+            trash_test_list(mut app)
+            trash_press(mut app, .TrashToggle, 2)
+            expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "restore", keys: [2] }))
+            trash_press(mut app, .TrashRestore)
+            let result = ArchiveResult { refreshAccess: revision != 0 }
+            if result.refreshAccess { expect_store(.Catalog, 0, .None, "") }
+            expect_store(.RetainOpen, 0, .None, "[2,11]")
+            assert archive_response(mut app, true, std.json.encode(result))
+            assert app.restore_refresh && app.shell.trash.restored
+            if revision == 0 {
+                assert app.shell.trash.rows.len() == 5
+                assert app.shell.trash.items[1].key == 3 && app.shell.trash.focus == 3
+            } else { assert app.shell.trash.items.is_empty() }
+            let frame = shell_frame(app.shell, app.width, app.height)
+            assert !frame_hits(frame, .TrashToggle) && !frame_hits(frame, .TrashRestore)
+            assert StoreScript.finish() == 0
+
+            expect_store(.Catalog, 0, .None, "")
+            let catalog = r#"{"workspace":"개인","selected":2,"entries":[{"id":2,"parent":0,"name":"오늘 할 일","kind":1}],"activeSpace":11,"spaces":[{"id":11,"organization":8,"group":"개인","personal":true,"canTransfer":true,"name":"기본"}]}"#
+            let assert .Ok(next_catalog) = try std.json.decode<Catalog>(catalog)
+            next_catalog.accessRevision = revision
+            reply_store(std.json.encode(next_catalog))
+            expect_store(.CancelSpacePreview, 0, .None, "")
+            expect_account_pins(2)
+            expect_store(.CancelSpacePreview, 0, .None, "")
+            expect_store(.LoadPreferences, 0, .None, "")
+            expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+            reply_store(std.json.encode(ArchiveResult { pending: true, items: [trash_sample(17, "일부")] }))
+            assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+            assert !app.restore_refresh && app.archive_job == .ArchiveList
+            if revision == 0 { assert app.shell.trash.rows.len() == 5 }
+            else { assert app.shell.trash.items.is_empty() }
+            expect_store(.PollArchive, app.window, .None, "")
+            let next = ArchiveItem { identity: "retained-3", ..trash_sample(73, "다음 문서") }
+            reply_store(std.json.encode(ArchiveResult { scopes: [ArchiveScope { scope: 0, group: "개인" }], items: [next] }))
+            assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+            assert app.archive_job == .Idle && !app.shell.trash.busy && app.shell.trash.focus == 73
+            assert app.shell.trash.checked.is_empty() && StoreScript.finish() == 0
+        }
+    }
+}

@@ -10,24 +10,62 @@ priv struct TrashCarry {
     draft: Option<TrashDraft>
 }
 
+// Anchor to surviving visible rows before the list is compacted.
+priv fn trash_restore_anchors(t: TrashPanel, restored: Set<u64>, failures: Set<u64>) -> (u64, u64) {
+    let top = 0u64
+    let focus = 0u64
+    let found_top = false
+    let reached_focus = false
+    let found_focus = false
+    for i in 0..t.rows.len() {
+        let item: view ArchiveItem = t.items[t.rows[i]]
+        if item.key == t.focus { reached_focus = true }
+        if restored.contains(item.key) { continue }
+        if !found_top {
+            top = item.key
+            found_top = i >= t.offset
+        }
+        if !item.canPurge { continue }
+        if !failures.is_empty() {
+            if failures.contains(item.key) && (focus == 0 || item.key == t.focus) { focus = item.key }
+        } else if !found_focus && t.focus != 0 {
+            focus = item.key
+            found_focus = reached_focus
+        }
+    }
+    (top, focus)
+}
+
 priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
     let submitted = Set.new<u64>()
+    let restored = Set.new<u64>()
     let failures = Set.new<u64>()
+    t.restoring_list = false
     if t.pending is .Some(request) {
-        for key in request.keys { let _ = submitted.insert(key) }
-        if request.action == "restore" && !result.locked {
+        t.restoring_list = request.action == "restore"
+        if t.restoring_list && !result.locked {
             for key in result.failed { let _ = failures.insert(key) }
+        }
+        for key in request.keys {
+            let _ = submitted.insert(key)
+            if t.restoring_list && !result.locked && !failures.contains(key) { let _ = restored.insert(key) }
         }
     }
     t.carry = Map.new<str, TrashCarry>()
     let top = if t.offset < t.rows.len() { t.items[t.rows[t.offset]].key } else { 0u64 }
+    let focus = t.focus
+    if t.restoring_list && !result.locked {
+        let (next_top, next_focus) = trash_restore_anchors(t, restored, failures)
+        top = next_top
+        focus = next_focus
+    }
     for item in t.items {
         if item.identity.is_empty() { continue }
         let sent = submitted.contains(item.key)
         if sent && !failures.contains(item.key) { continue }
         let checked = sent || t.checked.contains(item.key)
         let failed = sent || t.failed.contains(item.key)
-        let focused = t.focus == item.key
+        let focused = focus == item.key
         if !checked && !failed && !focused && top != item.key { continue }
         let editing = t.editing == item.key
         let draft: Option<TrashDraft> = if editing { .Some(TrashDraft { name: t.name.clone(), parent: t.parent.clone() }) }
@@ -42,6 +80,19 @@ priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
     // Keep the previous view disabled until the new list arrives.
     t.notice = ""
     if submitted.is_empty() { return }
+    if t.restoring_list {
+        let remaining = Vec.with_capacity<ArchiveItem>(t.items.len())
+        let previous = std.mem.replace(mut t.items, [])
+        for item in move previous {
+            if !restored.contains(item.key) { remaining.push(move item) }
+        }
+        // Reuse the pending snapshot path so the old keys stay display-only.
+        let scopes = std.mem.replace(mut t.scopes, [])
+        let snapshot = ArchiveResult { pending: true, items: move remaining, scopes, incomplete: t.incomplete }
+        trash_load(mut t, move snapshot)
+        if t.rows.is_empty() { t.notice = "목록 확인 중…" }
+        return
+    }
     t.items.clear()
     t.failed = Set.new<u64>()
     t.drafts = Map.new<u64, TrashDraft>()
@@ -60,6 +111,7 @@ priv fn trash_feedback(mut t: TrashPanel, message: str) {
     t.receipt = ""
     t.carry = Map.new<str, TrashCarry>()
     t.busy = false
+    t.restoring_list = false
     t.pending = .None
     t.popup = .None
 }

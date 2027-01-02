@@ -66,6 +66,10 @@ priv fn window_update(mut app: Editor, msg: WindowMsg, e: Event) -> WindowEffect
         }
         .Timer => {
             let repaint = tick_scrollbars(mut app, e)
+            if app.shell.trash.restored && slide_age(app.motion.now, app.shell.trash.restored_at) >= 2400.0 {
+                app.shell.trash.restored = false
+                repaint = true
+            }
             if expire_directory_notice(mut app) { repaint = true }
             if app.shell.file { .Finish(repaint) } else { .Refresh { repaint } }
         }

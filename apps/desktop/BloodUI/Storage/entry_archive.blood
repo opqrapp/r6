@@ -111,16 +111,17 @@ priv fn archive_selection_write(store: Workspace, selection: ArchiveSelection)
     let _ = db_entries(db)?
 }
 
+priv fn archived_entry(row: DbRow, personal: bool) -> WorkspaceEntry fails { Issue } {
+    WorkspaceEntry { id: row.string(0)?, parent: row.optional(1)?, name: row.string(2)?,
+                     kind: row.string(3)?, revision: row.number(4)?, asset: row.optional(5)?, personal }
+}
+
 priv fn archived_entries(store: Workspace, root: str) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
     let sql = r#"SELECT a.id,a.parent,a.name,e.kind,e.revision,e.asset_id FROM entry_archive a
         JOIN entries e ON a.id=e.id WHERE a.root=? ORDER BY a.id=a.root DESC,e.rowid"#
     let rows = db_query(store.db, sql, [.Some(root.clone())])?
     let entries = Vec.with_capacity<WorkspaceEntry>(rows.len())
-    for row in rows {
-        entries.push(WorkspaceEntry { id: row.string(0)?, parent: row.optional(1)?, name: row.string(2)?,
-                                       kind: row.string(3)?, revision: row.number(4)?, asset: row.optional(5)?,
-                                       personal: store.personal })
-    }
+    for row in rows { entries.push(archived_entry(row, store.personal)?) }
     if entries.is_empty() || entries[0].id != root { fail corrupt_data() }
     entries
 }
@@ -128,15 +129,39 @@ priv fn archived_entries(store: Workspace, root: str) -> Vec<WorkspaceEntry> nee
 priv fn archived_records(space: Workspace, store: Workspace, id: str)
     -> Vec<ArchiveRecord> needs { SQLite } fails { Issue } {
     if !db_table(store.db, "entry_archive")? { return [] }
-    let sql = "SELECT id,stamp,location,rowid FROM entry_archive WHERE id=root AND (?1='' OR id=?1) ORDER BY rowid DESC"
-    let roots = db_query(store.db, sql, [.Some(id.clone())])?
-    let records = Vec.with_capacity<ArchiveRecord>(roots.len())
+    // Stream one tree at a time in token order. A missing entries row must
+    // reach the decoder as NULL, never silently drop a root or a child.
+    let sql = r#"SELECT a.id,a.parent,a.name,e.kind,e.revision,e.asset_id,r.id,r.stamp,r.location,r.rowid
+        FROM entry_archive r CROSS JOIN entry_archive a ON a.root=r.id
+        LEFT JOIN entries e ON e.id=a.id
+        WHERE r.id=r.root AND (?1='' OR r.id=?1)
+        ORDER BY r.rowid DESC,a.id=a.root DESC,e.rowid"#
+    let stmt = db_statement(store.db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(store.db, stmt, [.Some(id.clone())])?
+    let step = sql_step(stmt)
+    if step == 0 { return [] }
+    if step != 1 { fail db_error(store.db) }
     let active = if store.personal { workspace_index(db_entries(space.db)?) } else { Map.new<str, WorkspaceEntry>() }
-    for row in roots {
-        let entries = archived_entries(store, row.string(0)?)?
-        let location = if store.personal { archive_location(active, entries[0].parent) } else { row.string(2)? }
-        let record = entry_archive_record(space, entries[0], entries, row.string(1)?, location)?
-        record.detail.push(" · 휴지통 번호 #${row.number(3)?}")
+    let records = Vec.new<ArchiveRecord>()
+    while step == 1 {
+        let root = db_text(stmt, 6)?
+        let stamp = db_text(stmt, 7)?
+        let number = 0i64
+        if !sql_number(stmt, 9, mut number) { fail corrupt_data() }
+        let entries = Vec.new<WorkspaceEntry>()
+        entries.push(archived_entry(db_record(stmt, 6)?, store.personal)?)
+        if entries[0].id != root { fail corrupt_data() }
+        let location = if store.personal { archive_location(active, entries[0].parent) } else { db_text(stmt, 8)? }
+        loop {
+            step = sql_step(stmt)
+            if step == 0 { break }
+            if step != 1 { fail db_error(store.db) }
+            if db_text(stmt, 6)? != root { break }
+            entries.push(archived_entry(db_record(stmt, 6)?, store.personal)?)
+        }
+        let record = entry_archive_record(space, entries[0], entries, stamp, location)?
+        record.detail.push(" · 휴지통 번호 #$number")
         if is_uuid(space.remote) { record.detail.push(" · 공간 ${space.remote[0..8]}") }
         records.push(move record)
     }

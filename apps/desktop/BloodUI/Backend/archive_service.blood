@@ -84,6 +84,7 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
         b.archive.targets = Map.new<u64, ArchiveTarget>()
     }
     if reply.refreshed { apply_library_refresh(mut b, reply)? }
+    if op == .Restore { b.archive.result.refreshAccess = b.archive.revision != b.access_revision }
     let batch = op == .Restore && request.keys.len() > 1
     if batch && b.archive.stagedPersonal {
         // A private push follows the local commit. Only local failures remain in the trash.
@@ -179,6 +180,7 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
         b.admin.document = document
         b.admin.query = .None
         let _ = admin_pending(mut b, task)?
+        Workers.notify_workspace(b.admin.worker, query.window, document)
         b.archive.pending = .Some(move query)
         return ""
     }
@@ -213,6 +215,7 @@ priv fn submit_archive(mut b: Backend, document: u64, move query: ArchiveRequest
     b.admin.document = document
     b.admin.query = .None
     let _ = admin_pending(mut b, task)?
+    Workers.notify_workspace(b.admin.worker, query.window, document)
     b.archive.pending = .Some(move query)
     initial
 }
