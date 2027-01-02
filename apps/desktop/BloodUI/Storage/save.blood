@@ -31,7 +31,12 @@ priv fn linked_title(parts: Vec<StoredPart>) -> str {
 }
 
 priv fn update_page_title(db: u64, mut edit: LocalEdit) needs { SQLite, Disk } fails { Issue } {
-    let linked = "SELECT EXISTS(SELECT 1 FROM row_links WHERE file_id=?)"
+    // An explicit empty name marks a reference to an independent document.
+    // Older page links may omit the name or carry the original title.
+    let linked = r#"SELECT EXISTS(
+        SELECT 1 FROM row_links l JOIN rows r ON r.id=l.row_id CROSS JOIN json_each(r.content) p
+        WHERE l.file_id=? AND p.value ->> '$.file_id'=l.file_id AND p.value ->> '$.name' IS NOT ''
+    )"#
     if db_one(db, linked, [.Some(edit.id.clone())])?.number(0)? == 0 { return }
     let query = "SELECT id,content FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank LIMIT 1"
     let root = db_one(db, query, [.Some(edit.id.clone())])?
@@ -72,7 +77,7 @@ priv fn insert_page(space: Workspace, page: WorkspaceEntry) -> LocalEdit
         if page.parent.is_some() || page.name.len() > 1024 { fail invalid_entry() }
         check_private_capacity(db)?
     }
-    db_insert(space, page, [workspace_text(page.name)])?
+    db_insert(space, page, [])?
 }
 
 priv fn record_link(space: Workspace, page: WorkspaceEntry, creation: LocalEdit, edit: LocalEdit)

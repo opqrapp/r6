@@ -1,9 +1,15 @@
 namespace outline
 
 @derive(std.Json)
-priv struct InsertRequest { start: u64, len: u64, value: str }
+priv struct InsertRequest {
+    start: u64
+    len: u64
+    value: str
+    mention: Option<str> = .None
+    target: Option<u64> = .None
+}
 @derive(std.Json)
-priv struct InsertResult { body: str, catalog: str, selected: u64 }
+priv struct InsertResult { body: str, catalog: str, selected: u64, trailing_space: bool }
 
 // A new revision or section can reuse both Input.version and row IDs.
 // Retire the old positions and command targets in every window sharing it.
@@ -98,23 +104,42 @@ priv fn open_token(mut app: Editor, scalar: u64) -> bool needs { Store } {
 // from the receipt so the live document and its token table stay together.
 priv fn insert_reference(mut app: Editor, page: bool, value: str) -> bool needs { Store } {
     let .Some(i) = selected_index(app) else { return false }
-    if app.docs[i].input.base.filtered_empty || !save_all(mut app) { return false }
-    let source = app.docs[i].id
     let span = app.docs[i].input.saved.selection.span
+    store_reference(mut app, page, value, span, .None, .None).is_some()
+}
+
+// Body mentions keep the source active until the link has a caret and a
+// navigation stop. Opening the target is a separate, retryable action.
+priv fn store_reference(mut app: Editor, page: bool, value: str, span: Span, mention: Option<str>,
+                        target: Option<u64>) -> Option<u64> needs { Store } {
+    let body_link = mention.is_some()
+    let .Some(i) = selected_index(app) else { return .None }
+    if app.docs[i].input.base.filtered_empty || !save_all(mut app) { return .None }
+    let source = app.docs[i].id
     let line = line_at(app.docs[i].input.base, span.start)
-    if line_at(app.docs[i].input.base, span.start + span.len) != line { return false }
+    if line_at(app.docs[i].input.base, span.start + span.len) != line { return .None }
     let row = app.docs[i].input.base.lines[line]
     let start = span.start - row.start
-    let query = std.json.encode(InsertRequest { start, len: span.len, value: value.clone() })
+    let query = std.json.encode(InsertRequest { start, len: span.len, value: value.clone(), mention: mention.clone(), target })
     let (ok, data) = request(if page { .NewPage } else { .InsertLink }, source, .Value(row.id), query)
-    if !ok { app.shell.message = move data; return false }
-    let .Ok(result) = try std.json.decode<InsertResult>(data) else { return false }
-    let .Some(next) = document_input(result.body) else { return false }
-    let place = Span { start: span.start + 1, len: 0 }
-    if valid_page_span(next.base, place) { next.saved.selection = Selection { span: place } }
-    record_snapshot(mut app.docs[i].input, move next.saved, move next.base)
-    acknowledge_token_edit(mut app, i, source, row.index)
-    apply_catalog(mut app, result.catalog, false, page)
+    if !ok { app.shell.message = move data; return .None }
+    let .Ok(result) = try std.json.decode<InsertResult>(data) else { return .None }
+    let (tree, runs) = stored_document(result.body)?
+    // The receipt contains every row, while the original offsets belong to this pane.
+    let saved: view Snapshot = app.docs[i].input.saved
+    let base = project_waiting(tree, saved.folded, saved.focus, saved.hide_completed, saved.waiting_rows)
+    let visible = drop_line(base, row.id)?
+    let edited = base.lines[visible]
+    let place = caret_at(edited.start + start + 1 + flag(result.trailing_space))
+    if !valid_page_span(base, place) || line_at(base, place.start) != visible { return .None }
+    let next = Snapshot {
+        tree, runs, selection: Selection { span: place }, focus: saved.focus, folded: saved.folded.clone(),
+        hide_completed: saved.hide_completed, waiting_rows: saved.waiting_rows.clone()
+    }
+    record_snapshot(mut app.docs[i].input, move next, move base)
+    acknowledge_token_edit(mut app, i, source, edited.index)
+    if !apply_catalog(mut app, result.catalog, false, page && !body_link) { return .None }
+    .Some(result.selected)
 }
 
 priv fn transfer_branch(mut app: Editor, target: u64, copy: bool) -> bool needs { Store } {

@@ -23,7 +23,8 @@ test "pin refresh follows a committed reference even when opening the new page f
                 r#"{"workspace":"w","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"x"}]}"#
             }
             let body = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"x"}]}"#
-            reply_store(std.json.encode(InsertResult { body: body.clone(), catalog, selected }))
+            let source = document_data(ready_input(if page { "\u{e000} " } else { "\u{e000}" }))
+            reply_store(std.json.encode(InsertResult { body: source, catalog, selected, trailing_space: page }))
             expect_store(.AttachmentLabels, 2, .None, "")
             expect_store(.ListPins, 2, .None, "")
             reply_store(r#"[{"title":"링크","op":601,"a":2,"b":42,"branch":1}]"#)

@@ -3,7 +3,7 @@ namespace outline
 priv fn add_private_link(store: Workspace, source: WorkspaceEntry, page: WorkspaceEntry)
     needs { Disk, SQLite, RankEntropy } fails { Issue } {
     let row = db_rows(store.db, source.id)?[0].clone()
-    row.content = [StoredPart { kind: "link", file_id: .Some(page.id.clone()), name: .Some(page.name.clone()) }]
+    row.content = [StoredPart { kind: "link", file_id: .Some(page.id.clone()), name: .Some("") }]
     let request = SaveRequest { id: source.id.clone(), revision: source.revision,
                                 partial: true, rows: [row], page: .Some(page.clone()) }
     let _ = db_save(store, request)?
@@ -30,7 +30,8 @@ priv fn check_private_link() needs { Disk, SQLite, RankEntropy } fails { Issue }
     assert added.personal && added.parent == .Some(folder.id.clone())
     assert db_entries(space.db)? == before
     assert db_rows(store.db, source.id)?[0].content[0].file_id == .Some(page.id.clone())
-    assert db_rows(store.db, added.id)?[0].content[0].text == .Some(page.name.clone())
+    let body = db_rows(store.db, added.id)?
+    assert added.name == page.name && body.len() == 1 && body[0].content[0].text == .Some("")
 }
 
 test "workspace draft page and link commit together under the same private collection" {

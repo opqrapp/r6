@@ -259,11 +259,11 @@ static void linkedDocuments(uint64_t collection) {
     INPUT("새로 연결한 문서");
     KEY(HGNewline,HGNoArgument);
     uint64_t linked = GET(HGDocument);
-    CHECK(linked != source && [readKey(HGTextDocumentName) isEqualToString:@"새로 연결한 문서"]);
+    CHECK(linked != source && GET(HGLength) == 0 && [readKey(HGTextDocumentName) isEqualToString:@"새로 연결한 문서"]);
     KEY(HGOpenDocument,source);
-    CHECK(GET(HGLength) == 1);
+    CHECK(GET(HGLength) == 2);
     KEY(HGSelectAll,HGNoArgument);
-    CHECK([readKey(HGTextSelection) containsString:@"새로 연결한 문서"]);
+    CHECK([readKey(HGTextSelection) isEqualToString:@"새로 연결한 문서 "]);
     CHECK(hg_render(app,1));
     KEY(HGMove,HGMoveDocumentEnd);
     KEY(HGNewline,HGNoArgument);
