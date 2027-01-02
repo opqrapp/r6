@@ -1,0 +1,34 @@
+namespace outline
+
+// A retained tab in another workspace has no parent in this explorer.
+// Only the store knows its original package, membership and document grant.
+priv fn feedback_photo_access(b: Backend, revision: u64, value: str) -> str
+    needs { Disk, SQLite, Defaults } fails { Issue } {
+    if b.phase != "ready" || b.auth.stage == "logout" || revision != b.access_revision || role_pending(b) {
+        fail invalid_entry()
+    }
+    let .Ok(handles) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
+    if handles.len() > 128 { fail invalid_entry() }
+    for handle in handles {
+        if !b.documents.contains(handle) { fail invalid_entry() }
+        let key = space_for(b, handle)
+        let space = b.spaces[space_index(b, key)?].clone()
+        if space.db == 0 { fail invalid_entry() }
+        let _ = pin_access(b, space)?
+        let item = backend_entry(b, space, handle)?
+        if item.kind != "document" || (!space.grant.is_empty() && (item.personal || item.id != space.grant)) {
+            fail invalid_entry()
+        }
+    }
+    "allowed"
+}
+
+// Run at capture and immediately before sending, never in the polling loop.
+priv fn feedback_photo_allowed(catalog: Catalog, documents: Vec<u64>) -> bool needs { Store } {
+    if catalog.heldDocuments.is_some() { return false }
+    for document in documents {
+        if entry_index(catalog, document).is_none() { return false }
+    }
+    let (ok, reply) = request(.FeedbackPhotoAccess, catalog.accessRevision, .None, std.json.encode(documents))
+    ok && reply == "allowed"
+}

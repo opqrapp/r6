@@ -1,0 +1,207 @@
+namespace outline
+
+priv fn feedback_begin(mut app: Editor, id: str, info: Map<str, str>, note: FeedbackNote) needs { GlyphMeasure } {
+    let state = std.mem.replace(mut app.shell.feedback, FeedbackState {})
+    if state.account != app.shell.catalog.badge.key { state = FeedbackState {} }
+    if !feedback_locked(state) {
+        state.id = id.clone()
+        state.metrics = feedback_metrics(info, note)
+        state.performance = info.lookup("performance") ?? ""
+        feedback_resume_consent(mut state)
+        state.tab = current_tab(app.shell)
+        state.document = app.shell.catalog.selected
+        state.writable = app.writable
+        state.organization = app.shell.catalog.activeOrganization
+        state.space = scope_space(app.shell.catalog)
+        state.account = app.shell.catalog.badge.key.clone()
+        if state.id.is_empty() { state.error = "로그인한 뒤 피드백을 보낼 수 있습니다." }
+    }
+    state.open = true
+    state.focus = std.mem.replace(mut app.shell.controls, FocusScope {})
+    app.shell.field = .Feedback
+    app.docs[0].input = wizard_field_input(state.draft)
+    if state.selection is .Some(saved) && valid_page_span(app.docs[0].input.base, saved.span) {
+        app.docs[0].input.saved.selection = saved
+    }
+    app.shell.query = state.draft.clone()
+    app.docs[0].offset = 0.0
+    app.shell.feedback = move state
+    app.blink = true
+    reflow(mut app)
+}
+
+priv fn feedback_open(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    if app.switching || !app.ready || app.locked || app.shell.file || modal_surface(app.shell) ||
+       app.shell.field != .Idle || app.docs[app.active].input.mark.is_some() { return false }
+    if feedback_locked(app.shell.feedback) && app.shell.feedback.account == app.shell.catalog.badge.key {
+        feedback_begin(mut app, "", Map.new<str, str>(), FeedbackNote { editor: "", sync: "", note: "" })
+    } else {
+        let note = feedback_note(app)
+        let info = feedback_native()
+        let id = feedback_id(app.window)
+        feedback_begin(mut app, id, info, note)
+    }
+    true
+}
+
+priv fn feedback_clear_photo(mut state: FeedbackState) needs { Store } {
+    if state.photo != 0 { feedback_release(state.photo) }
+    state.photo = 0
+    state.photo_documents = []
+    state.preview = .None
+}
+
+priv fn feedback_clear_files(mut state: FeedbackState) needs { Store } {
+    feedback_clear_photo(mut state)
+    state.text = ""
+    state.performance = ""
+    for item in mut state.metrics {
+        if item.key != "history" { continue }
+        item.selected = false
+        item.value = ""
+        item.lines = ["${item.label} · 미측정"]
+    }
+}
+
+// Keep request IDs for receipt lookup after the same account signs back in.
+priv fn feedback_lock_session(mut app: Editor) needs { Store } {
+    if app.shell.feedback.open {
+        feedback_close_field(mut app.shell, mut app.docs[0], .Lock)
+        release_pointer(mut app)
+    } else { feedback_clear_files(mut app.shell.feedback) }
+    for w in mut app.windows {
+        if w.shell.feedback.open {
+            let field = std.mem.replace(mut w.field, Buffer { id: 0, input: field_input("") })
+            feedback_close_field(mut w.shell, mut field, .Lock)
+            w.field = move field
+            w.shell.held = .None
+            w.dragging = false
+        } else { feedback_clear_files(mut w.shell.feedback) }
+    }
+    for stash in mut app.stashes { feedback_clear_files(mut stash.shell.feedback) }
+}
+
+@derive(Copy, Eq)
+priv enum FeedbackClose { Hide, Lock, Discard }
+
+priv fn feedback_close_field(mut s: Shell, mut field: Buffer, reason: FeedbackClose) needs { Store } {
+    let state = std.mem.replace(mut s.feedback, FeedbackState {})
+    if state.open && s.field == .Feedback {
+        state.draft = field.input.base.text.clone()
+        state.selection = .Some(field.input.saved.selection)
+        s.controls = std.mem.replace(mut state.focus, FocusScope {})
+        s.field = .Idle
+        s.query = ""
+        field.input = field_input("")
+    }
+    state.open = false
+    state.preview = .None
+    if reason != .Hide || !feedback_locked(state) { feedback_clear_files(mut state) }
+    if reason != .Discard {
+        if reason == .Lock || !state.draft.is_empty() { feedback_remember_consent(mut state) }
+        if feedback_locked(state) { s.feedback = move state }
+        else {
+            s.feedback = FeedbackState { account: state.account.clone(), draft: state.draft.clone(),
+                selection: state.selection, kind: state.kind, status: state.status, error: state.error.clone(),
+                allowed: std.mem.replace(mut state.allowed, .None) }
+        }
+    }
+}
+
+priv fn feedback_hide(mut app: Editor, discard: bool) needs { Store, GlyphMeasure } {
+    let active = app.shell.feedback.open && app.shell.field == .Feedback
+    feedback_close_field(mut app.shell, mut app.docs[0], if discard { .Discard } else { .Hide })
+    if active { release_pointer(mut app) }
+    reflow(mut app)
+}
+
+priv fn feedback_target(app: Editor) -> bool {
+    let state: view FeedbackState = app.shell.feedback
+    for document in state.photo_documents {
+        if entry_index(app.shell.catalog, document).is_none() { return false }
+    }
+    app.ready && !app.locked && !app.switching && !app.unbound && tab_access_ready(app.shell) &&
+        state.account == app.shell.catalog.badge.key && state.organization == app.shell.catalog.activeOrganization &&
+        state.space == scope_space(app.shell.catalog) && (!state.writable || app.writable) &&
+        state.tab == current_tab(app.shell) && state.document == app.shell.catalog.selected
+}
+
+priv fn feedback_reconcile(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    let state: view FeedbackState = app.shell.feedback
+    if app.locked || !state.open || feedback_locked(state) { return false }
+    if app.shell.field == .Feedback && feedback_target(app) { return false }
+    let discard = state.account != app.shell.catalog.badge.key
+    feedback_hide(mut app, discard)
+    if !discard { show_directory_notice(mut app, "문서 또는 권한이 바뀌어 피드백 첨부를 해제했습니다.", true) }
+    true
+}
+
+priv fn feedback_result(mut app: Editor, reply: FeedbackReply) needs { Store, GlyphMeasure } {
+    let state: view FeedbackState = app.shell.feedback
+    let visible = state.open
+    if reply.state == .Accepted {
+        feedback_hide(mut app, true)
+        let note = if reply.receipt.starts_with("LOCAL-") { "이 Mac에만 접수했습니다." }
+                   else { "피드백이 접수되었습니다." }
+        show_directory_notice(mut app, "$note  ${reply.receipt}")
+        return
+    }
+    app.shell.feedback.status = .Some(reply.state)
+    app.shell.feedback.error = reply.error.clone()
+    // The popover may have been closed and reopened while the worker still
+    // needed its photo. A failed request can now be edited again.
+    if reply.state == .Failed && app.shell.feedback.allowed.is_some() {
+        feedback_clear_files(mut app.shell.feedback)
+        if visible { feedback_resume_consent(mut app.shell.feedback) }
+    }
+    if !visible {
+        if !feedback_busy(app.shell.feedback) { show_directory_notice(mut app, "피드백 보내기를 열어 접수 상태를 확인하세요.", true) }
+        return
+    }
+    app.shell.controls.active = false
+    reflow(mut app)
+    if reply.state == .Failed || reply.state == .Unknown {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for p in frame.parts {
+            if p.enabled && p.a == .Feedback(.Send) { remember_stop(mut app.shell.controls, p); break }
+        }
+    }
+}
+
+priv fn poll_feedback(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    if !app.ready || app.locked || app.switching { return false }
+    let state: view FeedbackState = app.shell.feedback
+    if state.account != app.shell.catalog.badge.key && (state.open || !state.draft.is_empty()) {
+        feedback_hide(mut app, true)
+        return true
+    }
+    if !feedback_busy(state) { return false }
+    let reply = feedback_poll(app.window, state.id)
+    if state.status == .Some(reply.state) { return false }
+    feedback_result(mut app, reply)
+    true
+}
+
+priv fn feedback_submit(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    let state: view FeedbackState = app.shell.feedback
+    if feedback_busy(state) || state.id.is_empty() || state.preview != .None { return false }
+    if state.status == .Some(.Unknown) {
+        let reply = feedback_check(app.window, state.id)
+        feedback_result(mut app, reply)
+        return true
+    }
+    if !feedback_target(app) { return feedback_reconcile(mut app) }
+    if !feedback_valid(app.docs[0].input.base.text) { return false }
+    if state.photo != 0 && !feedback_photo_allowed(app.shell.catalog, state.photo_documents) {
+        forget_feedback_photo(mut app.shell)
+        return true
+    }
+    let (_, category) = feedback_type(state.kind)
+    let diagnostics = feedback_diagnostics(state)
+    let performance = if diagnostics.contains("history") { state.performance.clone() } else { "" }
+    let task = FeedbackRequest { id: state.id.clone(), message: app.docs[0].input.base.text.clone(),
+        category, diagnostics, photo: state.photo, performance, text: state.text.clone() }
+    let reply = feedback_send(app.window, task)
+    feedback_result(mut app, reply)
+    true
+}

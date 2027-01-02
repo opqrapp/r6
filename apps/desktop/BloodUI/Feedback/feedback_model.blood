@@ -1,0 +1,161 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum FeedbackType { Unspecified, Bug, Performance, Idea, Other }
+
+@derive(Copy, Eq)
+priv enum FeedbackAction {
+    Open, Close, Dismiss, Category, Choose(FeedbackType), Diagnostics, Details, Metric(u64),
+    Photo, Text, Enlarge, Back, Send, Up, Down
+}
+
+priv fn feedback_action_code(action: FeedbackAction) -> u64 {
+    match action {
+        .Open => 1
+        .Close => 2
+        .Category => 3
+        .Choose(.Unspecified) => 4
+        .Choose(.Bug) => 5
+        .Choose(.Performance) => 6
+        .Choose(.Idea) => 7
+        .Choose(.Other) => 8
+        .Diagnostics => 9
+        .Details => 10
+        .Photo => 11
+        .Text => 12
+        .Enlarge => 13
+        .Back => 15
+        .Send => 16
+        .Up => 17
+        .Down => 18
+        .Dismiss => 19
+        .Metric(index) => 20 + index
+    }
+}
+
+priv fn feedback_type(kind: FeedbackType) -> (str, str) {
+    match kind {
+        .Unspecified => ("선택 안 함", "")
+        .Bug => ("오류", "bug")
+        .Performance => ("속도", "performance")
+        .Idea => ("기능 제안", "idea")
+        .Other => ("기타", "other")
+    }
+}
+
+priv struct FeedbackMetric {
+    key: str
+    label: str
+    lines: Vec<str>
+    value: str
+    selected: bool
+}
+
+priv fn feedback_metrics(info: Map<str, str>, note: FeedbackNote) -> Vec<FeedbackMetric> needs { GlyphMeasure } {
+    let items = Vec.new<FeedbackMetric>()
+    for (key, label) in [("app", "앱"), ("device", "기기"), ("display", "화면"),
+                         ("system", "Mac 전체 현재"), ("process", "닷빔 현재"), ("editor", "편집 환경"),
+                         ("sync", "동기화"), ("note", "활성 노트"), ("history", "직전 30초 상세 성능 CSV 첨부 (CPU·통신량 추정, 메모리 실측)")] {
+        let value = match key {
+            "history" => if (info.lookup("performance") ?? "").is_empty() { "" } else { info.lookup(key) ?? "" }
+            "editor" => note.editor.clone()
+            "sync" => if info.lookup("sync") is .Some(status) { "${note.sync} · $status" } else { note.sync.clone() }
+            "note" => note.note.clone()
+            _ => info.lookup(key) ?? ""
+        }
+        let selected = key != "history" && !value.is_empty()
+        let description = if value.is_empty() { "$label · 미측정" }
+            else if key == "history" { "$label\n$value" }
+            else { "$label · $value" }
+        let lines = panel_wrap(description, 346.0, 12.0, caption_weight(.Figma, false), 512)
+        items.push(FeedbackMetric { key: key.clone(), label: label.clone(), lines, value, selected })
+    }
+    items
+}
+
+@derive(Copy, Eq)
+priv enum FeedbackPreview { None, Photo }
+
+@derive(Copy, Eq)
+priv enum FeedbackChoices { None, Category, Details }
+
+priv const FEEDBACK_MIN_MESSAGE: f64 = 68.0
+
+priv struct FeedbackState {
+    open: bool = false
+    message_height: f64 = FEEDBACK_MIN_MESSAGE
+    id: str = ""
+    account: str = ""
+    tab: u64 = 0
+    document: u64 = 0
+    writable: bool = false
+    organization: u64 = 0
+    space: u64 = 0
+    photo_documents: Vec<u64> = []
+    draft: str = ""
+    selection: Option<Selection> = .None
+    kind: FeedbackType = .Unspecified
+    choices: FeedbackChoices = .None
+    choice_offset: u64 = 0
+    metrics: Vec<FeedbackMetric> = []
+    performance: str = ""
+    // A closed draft remembers consent keys, never old diagnostic values.
+    allowed: Option<Vec<str>> = .None
+    preview: FeedbackPreview = .None
+    photo: u64 = 0
+    aspect: f64 = 1.0
+    text: str = ""
+    offset: u64 = 0
+    status: Option<FeedbackStatus> = .None
+    error: str = ""
+    focus: FocusScope = FocusScope {}
+}
+
+priv fn feedback_busy(state: FeedbackState) -> bool {
+    state.status == .Some(.Sending) || state.status == .Some(.Checking)
+}
+
+priv fn feedback_locked(state: FeedbackState) -> bool {
+    feedback_busy(state) || state.status == .Some(.Unknown)
+}
+
+priv fn feedback_field_hidden(s: Shell) -> bool {
+    s.field == .Feedback && (!s.feedback.open || s.feedback.preview != .None)
+}
+
+priv fn feedback_selected(state: FeedbackState) -> bool {
+    for item in state.metrics { if item.key != "history" && item.selected { return true } }
+    false
+}
+
+priv fn feedback_toggle_all(mut state: FeedbackState) {
+    let select = !feedback_selected(state)
+    for item in mut state.metrics {
+        if item.key != "history" { item.selected = select && !item.value.is_empty() }
+    }
+}
+
+priv fn feedback_remember_consent(mut state: FeedbackState) {
+    let keys = Vec.new<str>()
+    for item in state.metrics {
+        if item.selected && item.key != "history" { keys.push(item.key.clone()) }
+    }
+    state.allowed = .Some(move keys)
+}
+
+priv fn feedback_resume_consent(mut state: FeedbackState) {
+    let .Some(keys) = std.mem.replace(mut state.allowed, .None) else { return }
+    for item in mut state.metrics {
+        item.selected = item.selected && keys.contains(item.key)
+    }
+}
+
+priv fn feedback_diagnostics(state: FeedbackState) -> Map<str, str> {
+    let values = Map.new<str, str>()
+    for item in state.metrics { if item.selected { values.insert(item.key.clone(), item.value.clone()) } }
+    values
+}
+
+priv fn feedback_valid(message: str) -> bool {
+    message.len() <= 8192 && !message.trim().is_empty()
+}

@@ -15,7 +15,7 @@ priv fn unsaved_layout(app: Editor, s: Shell) -> bool {
 // A kept layout of an organization the account no longer offers can never
 // return. Drop it with its clean tabs unless it still holds unsaved text.
 // Local windows have no choices and keep no layouts.
-priv fn forget_lost_organizations(mut app: Editor) -> bool {
+priv fn forget_lost_organizations(mut app: Editor) -> bool needs { Store } {
     if app.shell.catalog.organizationChoices.is_empty() { return false }
     let forgot = false
     let i = app.stashes.len()
@@ -25,7 +25,9 @@ priv fn forget_lost_organizations(mut app: Editor) -> bool {
         let offered = for choice in app.shell.catalog.organizationChoices {
             if choice.id == organization { break true }
         } else { false }
-        if offered || unsaved_layout(app, app.stashes[i].shell) { continue }
+        if offered { continue }
+        forget_feedback_photo(mut app.stashes[i].shell)
+        if unsaved_layout(app, app.stashes[i].shell) { continue }
         let _ = app.stashes.try_remove(i)
         forgot = true
     }
@@ -96,6 +98,14 @@ priv fn forget_lost_reads(mut s: Shell, window: u64, own: bool, next: Catalog) n
     assert !own || (s.inbox.is_empty() && s.pins.is_empty())
 }
 
+// A window photo can show sibling workspace names, search results and
+// other tabs even when its active note is still accessible.
+priv fn forget_feedback_photo(mut s: Shell) needs { Store } {
+    if s.feedback.photo == 0 { return }
+    feedback_clear_photo(mut s.feedback)
+    s.feedback.error = "권한이 바뀌어 창 사진을 해제했습니다. 필요한 경우 다시 선택하세요."
+}
+
 // An account revision invalidates even completed searches in other windows.
 // Only windows sharing the affected scope lose document-specific reads.
 priv fn forget_lost_access(mut app: Editor, next: Catalog) needs { Store } {
@@ -103,9 +113,16 @@ priv fn forget_lost_access(mut app: Editor, next: Catalog) needs { Store } {
     let revised = app.shell.catalog.accessRevision != next.accessRevision
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
+    for stash in mut app.stashes {
+        if revised || stash.organization == organization { forget_feedback_photo(mut stash.shell) }
+    }
+    forget_feedback_photo(mut app.shell)
     forget_lost_reads(mut app.shell, app.window, own, next)
     for w in mut app.windows {
         let id = w.id
+        if w.shell.catalog.activeOrganization == organization || (revised && w.shell.catalog.accessRevision != next.accessRevision) {
+            forget_feedback_photo(mut w.shell)
+        }
         if in_scope(w.shell.catalog, organization, space) {
             forget_lost_reads(mut w.shell, id, own, next)
         } else if revised && !w.shell.file && w.shell.catalog.accessRevision != next.accessRevision {
