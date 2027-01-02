@@ -10,6 +10,11 @@ priv fn can_organize_space(s: Shell, space: u64) -> bool {
     false
 }
 
+priv fn can_add_to_space(s: Shell, space: u64) -> bool {
+    if space == s.catalog.activeSpace { return can_write_tree(s) }
+    !s.file && s.catalog.heldDocuments.is_none() && !organization_unchosen(s) && can_organize_space(s, space)
+}
+
 priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     let root = h.op == .SpaceHeader || h.op == .OpenSpace
     let id = if root { 0u64 } else { arg_value(h.a) }
@@ -17,10 +22,8 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     let items = Vec.new<SidebarItem>()
     if space == 0 || space == s.catalog.activeSpace { return items }
     let organize = can_organize_space(s, space)
+    if can_add_to_space(s, space) && (root || h.op == .PreviewCollection) { items = creation_items(s, id, space, true) }
     if root {
-        if organize {
-            items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .SpaceNewCollection, b: value_arg(space) })
-        }
         append_space_share(mut items, s, space)
         if organize { append_archive_item(mut items, s, space, 0) }
         return items
@@ -30,10 +33,7 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
         if h.op == .PreviewDocument { items.push(document_favorite_item(s, id)) }
     } else if h.op != .PreviewCollection { return items }
     if !organize { return items }
-    if h.op == .PreviewCollection {
-        items.push(SidebarItem { title: "새 문서", symbol: new_document_symbol(s.theme.style), op: .SpaceNewDocument, a: value_arg(id), b: value_arg(space) })
-        items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .SpaceImport, a: value_arg(id), b: value_arg(space) })
-    } else if h.op == .PreviewFile {
+    if h.op == .PreviewFile {
         items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: .SpaceReplace, a: value_arg(id), b: value_arg(space) })
     }
     items.push(SidebarItem {})
@@ -72,9 +72,11 @@ priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
 }
 
 priv fn valid_space_action(op: CommandOp, id: u64, kind: u64) -> bool {
-    if id == 0 { return op == .SpaceNewCollection }
+    if id == 0 {
+        return op == .SpaceNewCollection || op == .SpaceNewDocument || op == .NewDocument || op == .SpaceImport
+    }
     match op {
-        .SpaceNewDocument | .SpaceImport => kind == 2
+        .SpaceNewCollection | .SpaceNewDocument | .NewDocument | .SpaceImport => kind == 2
         .SpaceReplace => kind == 3
         .SpaceRename => kind >= 1 && kind <= 3
         .SpaceMove => kind == 2 || kind == 3
@@ -82,19 +84,20 @@ priv fn valid_space_action(op: CommandOp, id: u64, kind: u64) -> bool {
     }
 }
 
+priv fn valid_preview_action(s: Shell, op: CommandOp, id: u64, space: u64) -> bool {
+    if space == s.catalog.activeSpace || !can_add_to_space(s, space) { return false }
+    if id == 0 { return valid_space_action(op, id, 0) }
+    if !visible_preview_item(s, space, id) { return false }
+    let .Some(page) = s.spaceTree.previews.get_view(space) else { return false }
+    for item in page.entries {
+        if item.id == id { return valid_space_action(op, id, item.kind) }
+    }
+    false
+}
+
 priv fn request_space_action(mut app: Editor, op: CommandOp, id: u64, space: u64) -> bool needs { Store } {
     if op == .ShareSpace { return id == 0 && open_space_share(mut app, space) }
-    if app.panel_pending || app.switching || space == app.shell.catalog.activeSpace ||
-       !can_organize_space(app.shell, space) { return false }
-    let kind = 0u64
-    if id != 0 {
-        if !visible_preview_item(app.shell, space, id) { return false }
-        let .Some(page) = app.shell.spaceTree.previews.get_view(space) else { return false }
-        for item in page.entries {
-            if item.id == id { kind = item.kind; break }
-        }
-    }
-    if !valid_space_action(op, id, kind) { return false }
+    if app.panel_pending || app.switching || !valid_preview_action(app.shell, op, id, space) { return false }
     app.space_intent = op
     let ok = space_panel(mut app, .ActivateSpace, space, std.text.show(id))
     if !ok { app.space_intent = .Idle }
@@ -103,7 +106,7 @@ priv fn request_space_action(mut app: Editor, op: CommandOp, id: u64, space: u64
 
 priv fn resume_space_action(mut app: Editor, id: u64) -> bool needs { Store } {
     let op = std.mem.replace(mut app.space_intent, .Idle)
-    if !can_organize_space(app.shell, app.shell.catalog.activeSpace) { return false }
+    if !can_organize_space(app.shell, app.shell.catalog.activeSpace) || !can_write_tree(app.shell) { return false }
     let kind = 0u64
     if id != 0 {
         let .Some(i) = entry_index(app.shell.catalog, id) else { return false }
@@ -123,7 +126,12 @@ priv fn resume_space_action(mut app: Editor, id: u64) -> bool needs { Store } {
     if op == .SpaceMove {
         start_prompt(mut app.shell, .MoveDocument, id, prompt_title(.MoveDocument), "")
     } else {
-        let action: CommandOp = if op == .SpaceNewCollection { .NewCollection } else { .Rename }
+        let action: CommandOp = match op {
+            .SpaceNewCollection => .NewCollection
+            .NewDocument => .NewDocument
+            .SpaceRename => .Rename
+            _ => { return false }
+        }
         if !shell_action(mut app, action, value_arg(id), .ExplicitTarget) { return false }
     }
     app.docs[0].input = field_input(app.shell.query)

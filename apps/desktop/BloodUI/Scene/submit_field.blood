@@ -70,11 +70,11 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         let folder = 0u64
         for row in app.shell.catalog.entries {
             if row.kind == 2 && row.name == text {
-                if folder != 0 { app.shell.message = "같은 이름의 컬렉션이 있습니다."; return false }
+                if folder != 0 { app.shell.message = "같은 이름의 폴더가 있습니다."; return false }
                 folder = row.id
             }
         }
-        if !text.is_empty() && folder == 0 { app.shell.message = "컬렉션을 찾지 못했습니다."; return false }
+        if !text.is_empty() && folder == 0 { app.shell.message = "폴더를 찾지 못했습니다."; return false }
         ok = catalog_change(mut app, .MoveEntry, target, folder, "")
     } else if !text.is_empty() || op == .InviteMessage {
         ok = panel_action(mut app, op, target, text)

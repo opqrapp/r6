@@ -7,7 +7,7 @@ priv fn is_shell_op(op: CommandOp) -> bool {
         .Dismiss | .NewDocument | .NewCollection | .Rename | .Setting | .TabList |
         .PreviousChoice | .NextChoice | .ScrollList | .ResizeSplit | .ResizeSidebar | .SelectTab |
         .MoveTab | .Submit | .ResetFont | .Shortcuts | .RecordShortcut | .CancelShortcut |
-        .ShortcutCondition | .ClearBinding | .ResetBindings | .ExplorerMenu | .MoveEntry |
+        .ShortcutCondition | .ClearBinding | .ResetBindings | .ExplorerMenu | .CreateEntryMenu | .MoveEntry |
         .BindingsChanged => true
         _ => false
     }

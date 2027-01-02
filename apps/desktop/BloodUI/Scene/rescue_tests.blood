@@ -2,11 +2,11 @@ namespace outline
 
 test "a rescued document replaces all split views without replacing the tab identities" {
     let s = shell_fixture()
-    assert import_folder(s) == 1
+    assert creation_target(s) == .Some(EntryTarget { space: 0, id: 1 })
     explorer_select(mut s, 3, 0)
-    assert import_folder(s) == 0
+    assert creation_target(s) == .Some(EntryTarget { space: 0, id: 0 })
     explorer_select(mut s, 1, 0)
-    assert import_folder(s) == 1
+    assert creation_target(s) == .Some(EntryTarget { space: 0, id: 1 })
     assert shell_command(mut s, .SplitPane, .Right, .None)
     let first = s.panes[0].tab
     let second = s.panes[1].tab

@@ -25,7 +25,17 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     let dismissing = op == .Dismiss && publishing(app.shell)
     let old = app.shell.catalog.selected
     if op == .Palette { app.shell.palette = palette_context(app) }
-    let id = if is_entry_name_op(op) { value_arg(name_target(app.shell, op, arg_value(a), b != .None)) } else { a }
+    let id = a
+    let private_source = 0u64
+    if is_entry_name_op(op) {
+        let .Some(target) = name_target(app.shell, op, arg_value(a), b != .None) else { return false }
+        if target.space != app.shell.catalog.activeSpace {
+            let action: CommandOp = if op == .NewCollection { .SpaceNewCollection } else { .NewDocument }
+            return request_space_action(mut app, action, target.id, target.space)
+        }
+        id = value_arg(target.id)
+        if op == .NewDocument { private_source = target.private_source }
+    }
     if op == .OpenDocument {
         let .Some(i) = entry_index(app.shell.catalog, arg_value(a)) else { return false }
         if app.shell.catalog.entries[i].kind == 3 {
@@ -42,7 +52,7 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     }
     if op == .CloseTab || op == .ClosePane {
         if !close_workspace_tab(mut app, op, arg_value(id)) { return false }
-    } else if !shell_command(mut app.shell, op, id, b) { return false }
+    } else if !shell_command(mut app.shell, op, id, b, private_source) { return false }
     if op == .Sidebar && a == .Settings && app.shell.sidebar == 6 && b != .HideTool && !has_prompt_bar(app.shell) {
         focus_settings(mut app.shell)
     }
@@ -105,6 +115,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         return collection_command(mut app, op, arg_value(a), arg_value(b))
     }
     if op == .NewDocument && b == .NumberedDocument { return create_numbered_document(mut app, arg_value(a)) }
+    if op == .CreateEntryMenu { return open_create_entry_menu(mut app, arg_value(a), arg_value(b)) }
     if op == .ExplorerMenu { return open_explorer_menu(mut app, arg_value(a)) }
     if space_menu_button(op) {
         let row = space_row_hit(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op, a, b })
@@ -316,7 +327,14 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
             true
         }
         .ImportOutline => {
-            let folder = if text.is_empty() && a == .None { import_folder(app.shell) } else { arg_value(a) }
+            let folder = arg_value(a)
+            if text.is_empty() && a == .None && b == .None {
+                let .Some(target) = creation_target(app.shell) else { return false }
+                if target.space != app.shell.catalog.activeSpace {
+                    return request_space_action(mut app, .SpaceImport, target.id, target.space)
+                }
+                folder = target.id
+            }
             if !can_create_entry(app.shell, .NewDocument, folder) { return false }
             if text.is_empty() { return set_effect(mut app, command_effect(op), std.text.show(folder)) }
             let added = catalog_change(mut app, .ImportOutline, 0, folder, text)

@@ -46,7 +46,7 @@ priv fn inspect_command(hit: Hit) -> Option<UITerm> {
         .NewDocument | .SpaceNewDocument => .Some(.NewDocument)
         .NewCollection | .SpaceNewCollection => .Some(.NewCollection)
         .DiscloseCollection | .DisclosePreview | .ToggleSpace => .Some(.TreeDisclosure)
-        .ExplorerMenu => .Some(.TreeMenu)
+        .ExplorerMenu | .CreateEntryMenu => .Some(.TreeMenu)
         .PaneItem => .Some(.MenuItem)
         .FocusDocumentFind => .Some(.InputField)
         .DockDivider => .Some(.ToolDivider)

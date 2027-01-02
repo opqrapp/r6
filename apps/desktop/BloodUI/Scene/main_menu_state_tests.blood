@@ -55,3 +55,66 @@ test "tab visits alone do not enable document navigation in the menu or palette"
     assert !palette.navigate_back && !palette.navigate_forward
     assert !file_command(.NavigateBack) && !file_command(.NavigateForward)
 }
+
+test "root creation and import use the explicit menu target even with a nested tab" {
+    provide { Store, GlyphMeasure } {
+        let app = window_editor()
+        assert main_menu_state(app) & 384 == 384
+        let option = command_option(.ImportOutline, arg_code(.ExplicitTarget))
+        assert option == .ExplicitTarget && command_option(.ImportOutline, 2) is .Invalid(_)
+        assert run_command(mut app, .ImportOutline, .None, option, "") && app.payload == "0"
+        assert run_command(mut app, .ImportOutline, .None, .None, "") && app.payload == "1"
+        assert shell_action(mut app, .NewCollection, .None, .ExplicitTarget) && app.shell.target == 0
+        dismiss_field(mut app.shell)
+        assert shell_action(mut app, .NewCollection, .None, .None) && app.shell.target == 1
+        dismiss_field(mut app.shell)
+        explorer_select(mut app.shell, 3, 0)
+        assert shell_action(mut app, .NewDocument, .None, .None) && app.shell.target == 0
+        dismiss_field(mut app.shell)
+        explorer_select(mut app.shell, 1, 4)
+        assert main_menu_state(app) & 384 == 0
+        assert !shell_action(mut app, .NewCollection, .None, .None)
+        assert !shell_action(mut app, .NewDocument, .None, .None)
+    }
+}
+
+test "a private sibling and a public folder have independent name drafts in the same parent" {
+    provide { Store, GlyphMeasure } {
+        let app = window_editor()
+        app.shell.catalog.entries[0].personal = true
+        assert shell_action(mut app, .NewDocument, .None, .None)
+        assert app.shell.private_source == 2 && app.shell.target == 1
+        app.shell.query = "개인 메모"
+        let assert .Change { op, target, parent } = entry_name_update(mut app.shell, .Submit, "개인 메모")
+        assert op == .CreateDocument && target == 2 && parent == 1
+        blur_field(mut app.shell)
+        explorer_select(mut app.shell, 1, 0)
+        assert shell_action(mut app, .NewDocument, .None, .None)
+        assert app.shell.private_source == 0 && app.shell.query.is_empty()
+        dismiss_field(mut app.shell)
+        release_file_focus(mut app.shell)
+        assert shell_action(mut app, .NewDocument, .None, .None)
+        assert app.shell.private_source == 2 && app.shell.query == "개인 메모"
+    }
+}
+
+test "saving a nested folder reveals its workspace and selects it without replacing the open tab" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = window_editor()
+        let tab = current_tab(app.shell)
+        assert toggle_space(mut app.shell, 0) && !space_open(app.shell, 0)
+        assert shell_action(mut app, .NewCollection, .Value(1), .ExplicitTarget)
+        assert space_open(app.shell, 0)
+        dismiss_field(mut app.shell)
+        assert !space_open(app.shell, 0)
+        assert shell_action(mut app, .NewCollection, .Value(1), .ExplicitTarget)
+        let next = app.shell.catalog.clone()
+        next.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "연구" })
+        expect_store(.CreateCollection, 1, .Value(1), "연구")
+        reply_store(std.json.encode(next))
+        assert submit_entry_name(mut app, "연구") && app.shell.field == .Idle
+        assert space_open(app.shell, 0) && app.shell.files.items == [5]
+        assert current_tab(app.shell) == tab && app.shell.catalog.selected == 2 && StoreScript.finish() == 0
+    }
+}

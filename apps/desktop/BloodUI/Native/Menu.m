@@ -61,7 +61,7 @@ static void fileMenu(NSMenu *file, BOOL sync) {
         [file addItem:NSMenuItem.separatorItem];
     }
     command(file, @"새 문서", @"n", HGNewDocument, HGNoArgument);
-    modified(file, @"새 컬렉션…", @"n", HGNewCollection, HGNoArgument, NSEventModifierFlagOption | NSEventModifierFlagCommand);
+    modified(file, @"새 폴더…", @"n", HGNewCollection, HGNoArgument, NSEventModifierFlagOption | NSEventModifierFlagCommand);
     command(file, @"문서 가져오기…", @"", HGImportOutline, HGNoArgument);
     command(file, @"파일 첨부…", @"", HGAttachFile, HGNoArgument);
     [file addItem:NSMenuItem.separatorItem];
@@ -159,7 +159,7 @@ static void viewMenu(NSMenu *view) {
         [view addItemWithTitle:@"검색 예시 열기" action:@selector(openFindExample:) keyEquivalent:@""];
 #endif
     modified(view, @"사이드바 가리기", @"s", HGToggleNavigation, HGNoArgument, NSEventModifierFlagControl | NSEventModifierFlagCommand);
-    command(view, @"컬렉션에서 보기", @"", HGRevealDocument, HGNoArgument);
+    command(view, @"공간에서 보기", @"", HGRevealDocument, HGNoArgument);
     command(view, @"문서 토의 보기", @"", HGSidebar, HGToolDiscussion);
     command(view, @"인박스 보기", @"", HGSidebar, HGToolInbox);
 }

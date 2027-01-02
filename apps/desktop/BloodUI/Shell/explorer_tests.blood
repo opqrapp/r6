@@ -56,12 +56,14 @@ test "canceling a root collection in one workspace leaves the other workspace dr
 test "workspace and collection menus have scoped creation and import actions" {
     let s = shell_fixture()
     let root = explorer_menu(s, 0)
-    assert root.len() == 3 && root[0].op == .NewCollection && root[0].a == .None && root[0].b == .ExplicitTarget
-    assert root[2].op == .Paste
-    let collection = explorer_menu(s, 1)
-    assert collection[0].op == .NewDocument && collection[0].a == .Value(1) && collection[0].b == .NumberedDocument
-    assert collection[1].op == .ImportOutline && collection[1].a == .Value(1)
-    for item in collection { assert item.op != .NewCollection && item.op != .AddFile }
+    assert root.len() == 5 && root[4].op == .Paste
+    for id in [0u64, 1] {
+        let menu = explorer_menu(s, id)
+        assert menu[0].op == .NewDocument && menu[0].a == value_arg(id) && menu[0].b == .NumberedDocument
+        assert menu[1].op == .NewCollection && menu[1].a == value_arg(id) && menu[1].b == .ExplicitTarget
+        assert menu[2].op == .ImportOutline && menu[2].a == value_arg(id) && menu[2].b == .ExplicitTarget
+        for item in menu { assert item.op != .AddFile }
+    }
     let file = explorer_menu(s, 4)
     assert file[0].op == .OpenFile && file[1].op == .ReplaceFile
 }

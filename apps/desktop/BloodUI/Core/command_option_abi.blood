@@ -71,7 +71,7 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
             1 => .NumberedDocument
             _ => .Invalid(raw)
         }
-        .NewCollection | .Rename => match raw {
+        .NewCollection | .Rename | .ImportOutline => match raw {
             0 => .None
             1 => .ExplicitTarget
             _ => .Invalid(raw)

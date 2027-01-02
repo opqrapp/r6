@@ -4,6 +4,7 @@ namespace outline
 // Keep this bit order in sync with HGMenuState in CommandQueries.h.
 priv fn main_menu_state(app: Editor) -> u64 {
     let s: view Shell = app.shell
+    let create = creation_target(s).is_some()
     let sidebar = stack_mode(s, false) != 0 || stack_mode(s, true) != 0
     let account = !s.catalog.account.is_empty() && !s.catalog.badge.key.is_empty()
     let tabs = false
@@ -20,7 +21,7 @@ priv fn main_menu_state(app: Editor) -> u64 {
     }
     flag(sidebar) | (flag(tool_visible(s, 5)) << 1) | (flag(s.sidebar == 7) << 2) | (flag(account) << 3) |
         (flag(s.panes.len() > 1) << 4) | (flag(tabs) << 5) | (flag(pinned) << 6) |
-        (flag(can_create_entry(s, .NewDocument, import_folder(s))) << 7) | (flag(can_create_entry(s, .NewCollection, 0)) << 8) |
+        (flag(create) << 7) | (flag(create) << 8) |
         (flag(navigation_enabled(app, true)) << 9) | (flag(navigation_enabled(app, false)) << 10)
 }
 

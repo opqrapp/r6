@@ -17,6 +17,13 @@ priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: 
     part(mut f, hit, label, LIST_ITEM, false, retry)
 }
 
+priv fn create_menu_row(s: Shell, hit: Hit) -> Hit {
+    assert hit.op == .CreateEntryMenu
+    if hit.a == .None { return Hit { rect: hit.rect, op: .SpaceHeader, a: hit.b } }
+    if arg_value(hit.b) == s.catalog.activeSpace { return Hit { rect: hit.rect, op: .ToggleCollection, a: hit.a } }
+    Hit { op: .PreviewCollection, ..hit }
+}
+
 // Ellipsis buttons preserve both IDs of their row. Keyboard activation,
 // secondary clicks and drag targets resolve to the same workspace and item.
 priv fn space_menu_button(op: CommandOp) -> bool { is_space_menu_op(op) }
@@ -24,8 +31,6 @@ priv fn space_menu_button(op: CommandOp) -> bool { is_space_menu_op(op) }
 priv fn space_row_hit(hit: Hit) -> Hit {
     if space_menu_button(hit.op) { return Hit { op: space_row_command(hit.op), ..hit } }
     match hit.op {
-        .SpaceNewDocument => Hit { op: .PreviewCollection, ..hit }
-        .SpaceNewCollection => Hit { rect: hit.rect, op: .SpaceHeader, a: hit.b }
         .ToggleSpace => Hit { op: .SpaceHeader, ..hit }
         .DiscloseCollection => Hit { op: .ToggleCollection, ..hit }
         .DisclosePreview => Hit { op: .PreviewCollection, ..hit }
@@ -68,31 +73,20 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
     part(mut f, hit, label, BUTTON, false, true, .IconOnly)
 }
 
-priv fn new_document_symbol(style: deskui.ThemeStyle) -> str {
-    if style == .Figma { "plus" } else { "square.and.pencil" }
-}
-
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
-priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str, style: deskui.ThemeStyle,
+priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str,
                      menu: bool) -> Vec<deskui.PanelButton<PanelCommand>> {
     let buttons = Vec.new<deskui.PanelButton<PanelCommand>>()
     let root = h.op == .SpaceHeader
     let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
-    if (root || collection) && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
-        let active = space == s.catalog.activeSpace
-        if root {
-            let command = PanelCommand { op: if active { .NewCollection } else { .SpaceNewCollection },
-                                         b: if active { .ExplicitTarget } else { value_arg(space) } }
-            buttons.push(.{ command, icon: "rectangle.stack.badge.plus", label: "${name}에 새 컬렉션 만들기" })
-        } else {
-            let command = PanelCommand { op: if active { .NewDocument } else { .SpaceNewDocument },
-                                         a: h.a, b: if active { .NumberedDocument } else { value_arg(space) } }
-            let parent = for workspace in s.catalog.spaces {
-                if workspace.id == space { break "${workspace.name} › $name" }
-            } else { name.clone() }
-            buttons.push(.{ command, icon: new_document_symbol(style), label: "${parent}에 새 문서 만들기" })
-        }
+    if (root || collection) && can_add_to_space(s, space) {
+        let id: CommandArg = if root { .None } else { h.a }
+        let command = PanelCommand { op: .CreateEntryMenu, a: id, b: value_arg(space) }
+        let parent = for workspace in s.catalog.spaces {
+            if !root && workspace.id == space { break "${workspace.name} › $name" }
+        } else { name.clone() }
+        buttons.push(.{ command, icon: "plus", label: "${parent}에 문서 또는 폴더 만들기" })
     }
     if menu && space_has_menu(s, h) {
         let local = h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile
@@ -106,7 +100,7 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
     let right = h.rect.x + h.rect.w - PANEL_INSET
     let y = h.rect.y + (h.rect.h - 24.0) * 0.5
     let menu = over_control(f, h.rect) || (focused && !current)
-    for button in tree_buttons(s, h, space, name, f.style, menu) {
+    for button in tree_buttons(s, h, space, name, menu) {
         right -= 24.0
         let hit = panel_hit(area(right, y, 24.0, 24.0), button.command)
         let tint = if current && !space_menu_button(hit.op) && hit.op != .ExplorerMenu { BROWSE_TINT } else { BROWSE_META }
@@ -167,7 +161,7 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
     let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else if location { BROWSE_TINT }
               else if root || s.theme.contrast { BROWSE_INK } else { BROWSE_NOTE }
     let collection = hit.op == .ToggleCollection || hit.op == .PreviewCollection
-    let private_kind = if collection { "컬렉션" } else { "문서" }
+    let private_kind = if collection { "폴더" } else { "문서" }
     let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
     part(mut f, hit, label, LIST_ITEM, current || focused, true)
     if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
@@ -191,7 +185,7 @@ priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
     let list = list_bounds(f, 1)?
     if !within(list, x, y) { return .None }
     let hit = space_row_hit(raw_hit_at(f.hits, x, y)?)
-    if hit.op == .NewCollection && arg_value(hit.a) == 0 { hit = Hit { rect: hit.rect, op: .SpaceHeader, a: value_arg(s.catalog.activeSpace) } }
+    if hit.op == .CreateEntryMenu { hit = create_menu_row(s, hit) }
     if !is_space_item_op(hit.op) { return .None }
     if arg_value(hit.a) == 0 && (hit.op != .SpaceHeader || !s.catalog.spaces.is_empty()) { return .None }
     let space = arg_value(hit.a)

@@ -122,10 +122,11 @@ test "explorer creation hints identify the destination on hover and keyboard foc
             if p.group != 11 { continue }
             let expected = match p.op {
                 .NewWorkspace => "새 워크스페이스"
-                .NewCollection => "기본에 새 컬렉션 만들기"
-                .NewDocument => "기본 › 기록에 새 문서 만들기"
-                .SpaceNewCollection => "기록에 새 컬렉션 만들기"
-                .SpaceNewDocument => "기록 › 기록에 새 문서 만들기"
+                .CreateEntryMenu => {
+                    let space = if p.b == .Value(11) { "기본" } else { "기록" }
+                    let parent = if p.a == .None { space } else { "$space › 기록" }
+                    "${parent}에 문서 또는 폴더 만들기"
+                }
                 _ => ""
             }
             if expected.is_empty() { continue }

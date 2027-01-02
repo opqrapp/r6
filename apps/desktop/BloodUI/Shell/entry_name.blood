@@ -4,29 +4,66 @@ priv fn editing_name(s: Shell) -> bool {
     is_entry_name_op(s.field)
 }
 
-// Menu, shortcuts and palette follow the selection. The empty area of the
-// explorer has an explicit root menu, even while a nested document is open.
-priv fn name_target(s: Shell, op: CommandOp, id: u64, explicit: bool) -> u64 {
-    if id != 0 || explicit { return id }
-    if op == .NewDocument { return import_folder(s) }
-    if op == .Rename {
-        if s.files.focused && s.files.lead != 0 { return s.files.lead }
-        return s.catalog.selected
+// The same local handle can occur in two workspace previews. Never interpret
+// a missing selection or an inaccessible parent as the current workspace root.
+@derive(Copy, Eq)
+priv struct EntryTarget { space: u64, id: u64, private_source: u64 = 0 }
+
+priv fn creation_target(s: Shell) -> Option<EntryTarget> {
+    let tree: view SpaceTree = s.spaceTree
+    let active = s.catalog.activeSpace
+    if s.file || organization_unchosen(s) || s.catalog.heldDocuments.is_some() { return .None }
+    if tree.headerOp != .Idle {
+        if tree.headerOp != .SpaceHeader { return .None }
+        let space = tree.headerID
+        if space == active {
+            if !can_write_tree(s) { return .None }
+        } else if !can_organize_space(s, space) { return .None }
+        return .Some(EntryTarget { space, id: 0 })
     }
-    id
+    if tree.selectedSpace != 0 {
+        let space = tree.selectedSpace
+        if tree.selectedItems.len() != 1 || !can_organize_space(s, space) { return .None }
+        let page = tree.previews.get_view(space)?
+        if page.pending || !page.error.is_empty() { return .None }
+        let item = tree.selectedItems[0]
+        // A preview document handle must not be sent to the live private store.
+        for entry in page.entries {
+            if entry.id == item && entry.personal { return .None }
+        }
+        let id = preview_parent(page.entries, item)?
+        return .Some(EntryTarget { space, id })
+    }
+    if !can_write_tree(s) || (s.files.focused && s.files.items.len() > 1) { return .None }
+    let item = if s.files.focused { s.files.lead } else { s.catalog.selected }
+    if item == 0 { return .Some(EntryTarget { space: active, id: 0 }) }
+    let i = entry_index(s.catalog, item)?
+    let entry: view Entry = s.catalog.entries[i]
+    if entry.parent == u64.MAX { return .None }
+    let parent = if entry.kind == 2 { entry.id } else { entry.parent }
+    if !can_create_entry(s, .NewDocument, parent) { return .None }
+    let source = if entry.kind == 1 && entry.personal { item } else { 0u64 }
+    .Some(EntryTarget { space: active, id: parent, private_source: source })
 }
 
-// Only a workspace this window may organize takes new or renamed entries.
-// Without an organization, or in an empty one, nothing is writable.
+priv fn name_target(s: Shell, op: CommandOp, id: u64, explicit: bool) -> Option<EntryTarget> {
+    let current = EntryTarget { space: s.catalog.activeSpace, id }
+    if id != 0 || explicit { return .Some(current) }
+    if op == .NewDocument || op == .NewCollection { return creation_target(s) }
+    if op == .Rename {
+        current.id = if s.files.focused && s.files.lead != 0 { s.files.lead } else { s.catalog.selected }
+    }
+    .Some(current)
+}
+
 priv fn can_write_tree(s: Shell) -> bool {
-    if organization_unchosen(s) { return false }
+    if s.file || s.catalog.readOnly || s.catalog.heldDocuments.is_some() || organization_unchosen(s) { return false }
     local_root(s) || can_organize_space(s, s.catalog.activeSpace)
 }
 
 priv fn can_create_entry(s: Shell, op: CommandOp, parent: u64) -> bool {
-    if !can_write_tree(s) { return false }
-    if op == .NewCollection { return parent == 0 }
-    if op != .NewDocument || parent == 0 { return false }
+    if (op != .NewCollection && op != .NewDocument) || !can_write_tree(s) { return false }
+    if parent == 0 { return true }
     let .Some(i) = entry_index(s.catalog, parent) else { return false }
     let entry: view Entry = s.catalog.entries[i]
     entry.kind == 2 && entry.parent != u64.MAX
@@ -47,24 +84,21 @@ priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
     let folder = s.field == .NewCollection
     let rename = s.field == .Rename
-    let hint = if rename { "이름 변경" } else if folder { "컬렉션 이름" } else { "문서 이름" }
-    let icon = if rename { "pencil" } else if folder { "rectangle.stack" } else { "doc.text" }
+    let hint = if rename { "이름 변경" } else if folder { "폴더 이름" } else { "문서 이름" }
+    let icon = if rename { "pencil" } else if folder { "folder" } else if s.private_source != 0 { "lock" } else { "doc.text" }
     let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
     if left == 45.0 {
         let icon_x = if folder { x + 24.0 } else { x + 26.0 }
         symbol(mut f, area(icon_x, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY)
     }
-    let trailing = if folder { PANEL_INSET } else { 51.0 }
-    let rect = area(x + left, y + 2.0, width - left - trailing, 24.0)
+    let rect = area(x + left, y + 2.0, width - left - 51.0, 24.0)
     input_surface(mut f, if f.style == .Figma { rect } else { inset_box(rect, -1.5) }, true)
     if s.query.is_empty() {
         caption(mut f, inset_box(rect, 4.0), hint, navigation_size(f.style), MUTED, false, false)
     }
     f.field = .Some(rect)
-    if !folder {
-        name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
-        name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
-    }
+    name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
+    name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
     if !s.name_error.is_empty() {
         let red = BROWSE_ERROR
         caption(mut f, area(x + 25.0, y + 28.0, width - 31.0, 20.0), s.name_error, 11.0, red, false, false)

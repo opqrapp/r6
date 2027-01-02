@@ -121,6 +121,8 @@ priv struct Shell {
     space_share: Option<SpaceSharePopover> = .None
     message: str = ""
     name_error: str = ""
+    name_space: u64 = 0
+    private_source: u64 = 0
     rename: Option<DocumentRename> = .None
     night: bool = false
     theme: Theme = Theme {}
@@ -195,7 +197,7 @@ priv fn toggle_id(mut ids: Vec<u64>, id: u64) {
 
 // Menu, palette and pointer actions share one command stream. Creation and
 // rename only request an inline field. The owner validates and commits it.
-priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: CommandArg) -> bool {
+priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: CommandArg, private_source: u64 = 0) -> bool {
     cancel_chord(mut shell)
     if op == .ShortcutCondition && b == .ChangeCondition { return change_condition(mut shell, arg_value(a)) }
     if is_binding_op(op) {
@@ -242,7 +244,7 @@ priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: Command
             if op == .ToggleCollection && kind == 2 { toggle_id(mut shell.collapsed, id); return true }
             false
         }
-        .Search | .Palette | .NewDocument | .NewCollection | .Rename => show_field(mut shell, op, arg_value(a))
+        .Search | .Palette | .NewDocument | .NewCollection | .Rename => show_field(mut shell, op, arg_value(a), private_source)
         .Dismiss => {
             if overlay_mode(shell) && (b == .CloseOverlay || shell.field == .Idle) { leave_modal(mut shell) }
             else if shell.field == .Search { return end_search_tool(mut shell) }

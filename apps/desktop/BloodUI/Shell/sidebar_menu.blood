@@ -11,7 +11,7 @@ priv struct SidebarItem {
 }
 
 priv fn present_sidebar_menu(mut app: Editor, rows: Vec<SidebarItem>,
-                             trigger: CommandOp = .Idle, arg: CommandArg = .None) -> bool {
+                             trigger: CommandOp = .Idle, arg: CommandArg = .None, option: CommandArg = .None) -> bool {
     if rows.is_empty() { return false }
     if app.shell.theme.style != .Figma { return set_effect(mut app, .SidebarMenu, std.json.encode(rows)) }
     let items = Vec.new<PaneItem>()
@@ -24,7 +24,7 @@ priv fn present_sidebar_menu(mut app: Editor, rows: Vec<SidebarItem>,
         })
         divider = false
     }
-    let anchor = command_menu_anchor(app, trigger, arg)
+    let anchor = command_menu_anchor(app, trigger, arg, option)
     present_command_menu(mut app, move items, anchor)
 }
 

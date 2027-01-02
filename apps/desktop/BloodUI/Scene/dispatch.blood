@@ -149,7 +149,8 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     }
     if explorer_key(mut app, e, text) is .Some(done) { return done }
     if e.op == .Cancel && !overlay_mode(app.shell) && explorer_scope(app) > 0 { return invoke(mut app, .CancelFiles, .None, .None, "") }
-    if app.shell.sidebar != 23 && app.shell.field != .CreateWorkspace && app.shell.rename.is_none() && ((is_text_input_op(e.op) && e.op != .Finish) || e.op == .VisualMove || e.op == .Tab) {
+    if app.shell.sidebar != 23 && app.shell.field != .CreateWorkspace && app.shell.field != .Palette &&
+       !editing_name(app.shell) && ((is_text_input_op(e.op) && e.op != .Finish) || e.op == .VisualMove || e.op == .Tab) {
         app.shell.files.focused = false
     }
     let returning_click = e.op == .MouseDown && shortcut_has_focus(app.shell)

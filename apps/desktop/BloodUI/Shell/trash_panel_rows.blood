@@ -6,7 +6,7 @@ priv const TRASH_EDIT_HEIGHT: f64 = 92.0
 priv fn trash_kind(item: ArchiveItem) -> str {
     match item.kind {
         "workspace" => "워크스페이스"
-        "folder" => "컬렉션"
+        "folder" => "폴더"
         _ => "문서"
     }
 }
@@ -96,7 +96,7 @@ priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
     part(mut f, Hit { rect: target, op: .TrashToggle, a: value_arg(item.key) }, name, SWITCH, selected, enabled)
     if editing {
         trash_draft_input(mut f, s, Box { y: r.y, h: 36.0, ..text }, .TrashName, t.name, "새 이름")
-        trash_draft_input(mut f, s, Box { y: r.y + 52.0, h: 36.0, ..text }, .TrashParent, t.parent, "상위 컬렉션 · 루트 /")
+        trash_draft_input(mut f, s, Box { y: r.y + 52.0, h: 36.0, ..text }, .TrashParent, t.parent, "상위 폴더 · 루트 /")
     } else {
         let size = navigation_size(f.style)
         let tone = if !enabled { MUTED } else if selected { BROWSE_SELECTED } else { BROWSE_INK }

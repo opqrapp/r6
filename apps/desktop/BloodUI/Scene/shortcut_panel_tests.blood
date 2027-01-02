@@ -55,8 +55,8 @@ test "narrow windows reveal the requested explorer or search input instead of fo
             focus_tool(mut app.shell, SHORTCUT_TOOL)
             reflow(mut app)
             assert tool_rect(shell_frame(app.shell, app.width, app.height), 1).is_none()
-            let target = name_target(app.shell, op, 0, false)
-            assert show_field(mut app.shell, op, target)
+            let assert .Some(target) = name_target(app.shell, op, 0, false)
+            assert show_field(mut app.shell, op, target.id)
             reflow(mut app)
             assert shortcut_panel_rect(app.shell, app.width, app.height).w == 0.0
             assert app.active == 0 && app.shell.field == op

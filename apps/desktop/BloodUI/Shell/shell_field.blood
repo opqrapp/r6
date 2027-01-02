@@ -30,6 +30,8 @@ priv fn dismiss_field(mut shell: Shell) {
     }
     if !is_prompt_field(shell.field) && shell.field != .Search { shell.sidebar = shell.previous }
     shell.name_error = ""
+    shell.name_space = 0
+    shell.private_source = 0
     shell.attachment_form = .None
     shell.format.link = .None
     let creating = shell.field == .CreateWorkspace
@@ -48,7 +50,7 @@ priv fn dismiss_field(mut shell: Shell) {
     shell.offset = 0
 }
 
-priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
+priv fn show_field(mut shell: Shell, op: CommandOp, id: u64, private_source: u64 = 0) -> bool {
     if op == .Search && shell.field == .Search { return true }
     let name = ""
     let document = false
@@ -65,6 +67,8 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
     blur_field(mut shell)
     if op != .Search || shell.sidebar != 3 { shell.previous = shell.sidebar }
     if is_entry_name_op(op) {
+        shell.name_space = bound_space(shell.catalog)
+        if op == .NewDocument { shell.private_source = private_source }
         if document {
             shell.rename = .Some(DocumentRename { space: shell.catalog.activeSpace, original: name.clone() })
         } else { reveal_parent(mut shell, id) }

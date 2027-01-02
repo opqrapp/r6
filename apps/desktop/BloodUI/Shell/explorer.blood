@@ -84,7 +84,7 @@ priv fn displayed_document(s: Shell) -> u64 {
 
 priv fn entry_symbol(entry: Entry, current: bool) -> str {
     if entry.personal { return "lock" }
-    if entry.kind == 2 { return "rectangle.stack" }
+    if entry.kind == 2 { return "folder" }
     if entry.kind == 1 { return if current { "doc.text.fill" } else { "doc.text" } }
     let name = entry.name
     if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") || name.ends_with(".heic") { return "photo" }

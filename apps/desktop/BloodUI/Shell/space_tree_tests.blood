@@ -85,7 +85,9 @@ test "the disclosure button and row have distinct commands and the same drop tar
     assert tree_row(f, .PreviewDocument, 3).y == folder.y + folder.h
     for p in f.parts {
         assert p.op != .SpaceGroup && p.op != .PreviewFile
-        if p.op == .NewDocument || p.op == .NewCollection || p.op == .SpaceNewDocument || p.op == .SpaceNewCollection { assert p.a != .Value(2) && p.a != .Value(3) && p.a != .Value(4) }
+        if p.op == .CreateEntryMenu {
+            assert p.a == .None || p.a == .Value(1) || (p.a == .Value(5) && p.b == .Value(11))
+        }
         if p.op == .DiscloseCollection || p.op == .DisclosePreview { assert p.a == .Value(1) && p.role == BUTTON }
     }
     assert space_drop(s, f, x, row_hit(f, 1).y + 4.0).is_none()
@@ -238,21 +240,34 @@ test "section spacing never becomes a keyboard target or hides the last row afte
     assert dock_offset(s, 1) == 1
 }
 
-test "the workspace add button starts a collection name editor rather than a row drag" {
-    provide { GlyphMeasure } {
+priv fn creation_button(f: ShellFrame, id: u64, space: u64) -> Box {
+    for hit in f.hits {
+        if hit.op == .CreateEntryMenu && hit.a == value_arg(id) && hit.b == value_arg(space) { return hit.rect }
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+test "the workspace add button opens a menu then an inline folder field without dragging" {
+    provide { Store, GlyphMeasure } {
         let app = space_drag_fixture()
-        let f = shell_frame(app.shell, 1100.0, 740.0)
-        let add = tree_row(f, .NewCollection, 0)
+        app.width = 1100.0
+        app.height = 740.0
+        let f = shell_frame(app.shell, app.width, app.height)
+        let add = creation_button(f, 0, 11)
         let e = Event { x: add.x + 6.0, y: add.y + 6.0, ..list_event(.MouseDown, add) }
         assert !explorer_press(mut app, f, e) && explorer_drag_status(app) == 0
         let .Some(h) = shell_hit(f, e.x, e.y) else { assert false; return }
-        assert shell_command(mut app.shell, h.op, h.a, h.b)
+        assert h.op == .CreateEntryMenu && h.a == .None && h.b == .Value(11)
+        assert dock_pointer(mut app, e) == .Some(true)
+        assert app.shell.menu.main.rows.len() == 2 && app.shell.field == .Idle
+        assert pane_menu_activate(mut app, 1, false, true)
         assert app.shell.field == .NewCollection && app.shell.target == 0
         let inline = shell_frame(app.shell, 1100.0, 740.0)
         let root = tree_row(inline, .SpaceHeader, 11)
         let .Some(box) = inline.field else { assert false; return }
         assert box.x == root.x + 65.0 && box.y == root.y + root.h + 4.0
-        assert box.x + box.w == root.x + root.w - PANEL_INSET
+        assert box.x + box.w == root.x + root.w - 51.0
         let collection = row_hit(f, 1)
         assert box.h + 8.0 == collection.h
         assert row_hit(inline, 1).y == collection.y + collection.h
@@ -270,14 +285,14 @@ test "workspace and collection buttons target their own rows and respect workspa
     let f = shell_frame(s, 1100.0, 740.0)
     let preview_folder = tree_row(f, .PreviewCollection, 1)
     let actions = [
-        Hit { op: .NewCollection, a: .None, b: .ExplicitTarget, rect: tree_row(f, .SpaceHeader, 11) },
-        Hit { op: .NewDocument, a: .Value(1), b: .NumberedDocument, rect: row_hit(f, 1) },
-        Hit { op: .SpaceNewCollection, a: .None, b: .Value(12), rect: tree_row(f, .SpaceHeader, 12) },
-        Hit { op: .SpaceNewDocument, a: .Value(1), b: .Value(12), rect: preview_folder }
+        Hit { op: .CreateEntryMenu, a: .None, b: .Value(11), rect: tree_row(f, .SpaceHeader, 11) },
+        Hit { op: .CreateEntryMenu, a: .Value(1), b: .Value(11), rect: row_hit(f, 1) },
+        Hit { op: .CreateEntryMenu, a: .None, b: .Value(12), rect: tree_row(f, .SpaceHeader, 12) },
+        Hit { op: .CreateEntryMenu, a: .Value(1), b: .Value(12), rect: preview_folder }
     ]
     for action in actions {
         let row = action.rect
-        let button = tree_row(f, action.op, arg_code(action.a))
+        let button = creation_button(f, arg_value(action.a), arg_value(action.b))
         assert button.w == 24.0 && button.x + button.w == row.x + row.w - 8.0
         assert button.h == 24.0 && button.y == row.y + (row.h - button.h) * 0.5
         let .Some(hit) = shell_hit(f, button.x + 5.0, button.y + 5.0) else { assert false; return }
@@ -289,10 +304,9 @@ test "workspace and collection buttons target their own rows and respect workspa
     s.pointer = ControlPointer { x: preview_folder.x + 60.0, y: preview_folder.y + 6.0 }
     let hover = shell_frame(s, 1100.0, 740.0)
     for p in hover.parts {
-        if p.op == .NewDocument { assert p.a == .Value(1) && p.b == .NumberedDocument && p.role == BUTTON }
-        if p.op == .NewCollection { assert p.a == .None && p.b == .ExplicitTarget && p.role == BUTTON }
-        if p.op == .SpaceNewDocument { assert p.a == .Value(1) && p.b == .Value(12) && p.role == BUTTON }
-        if p.op == .SpaceNewCollection { assert p.a == .None && p.b == .Value(12) && p.role == BUTTON }
+        if p.op != .CreateEntryMenu { continue }
+        assert p.role == BUTTON && (p.a == .None || p.a == .Value(1))
+        assert p.b == .Value(11) || p.b == .Value(12)
     }
 }
 

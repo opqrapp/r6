@@ -19,7 +19,8 @@ priv fn entry_name_update(mut s: Shell, msg: EntryNameMsg, text: str) -> EntryNa
     let op = s.field
     if !editing_name(s) { return .Finish(false) }
     if text.is_empty() { s.name_error = "이름을 입력하세요."; return .Finish(false) }
-    if (op == .NewDocument || op == .NewCollection) && !can_create_entry(s, op, target) {
+    if (op == .NewDocument || op == .NewCollection) &&
+       (s.name_space != bound_space(s.catalog) || !can_create_entry(s, op, target)) {
         s.name_error = "생성 위치와 권한을 확인하세요."
         return .Finish(false)
     }
@@ -32,15 +33,32 @@ priv fn entry_name_update(mut s: Shell, msg: EntryNameMsg, text: str) -> EntryNa
         .NewCollection => .CreateCollection
         _ => .RenameEntry
     }
-    .Change { op: action, target, parent: if op == .Rename { 0 } else { target } }
+    let source = if op == .NewDocument && s.private_source != 0 { s.private_source } else { target }
+    .Change { op: action, target: source, parent: if op == .Rename { 0 } else { target } }
 }
 
 priv fn submit_entry_name(mut app: Editor, text: str) -> bool needs { Store } {
     if app.docs[0].input.mark.is_some() { return false }
-    deskui.dispatch_panel(mut app, EntryNameMsg.Submit,
+    let op = app.shell.field
+    let parent = app.shell.target
+    let saved = deskui.dispatch_panel(mut app, EntryNameMsg.Submit,
         |mut host, move msg| entry_name_update(mut host.shell, msg, text),
         |mut host, move effect| match effect {
             .Finish(ok) => .Finish(ok)
             .Change { op, target, parent } => .Next(.Saved(catalog_change(mut host, op, target, parent, text)))
         })
+    if saved && op == .NewDocument {
+        release_file_focus(mut app.shell)
+        reveal_tree_item(mut app, app.shell.catalog.selected)
+    }
+    if saved && op == .NewCollection {
+        let folder = for entry in app.shell.catalog.entries {
+            if entry.kind == 2 && entry.parent == parent && entry.name == text { break entry.id }
+        } else { 0u64 }
+        if folder != 0 {
+            explorer_select(mut app.shell, folder, 0)
+            reveal_tree_item(mut app, folder)
+        }
+    }
+    saved
 }

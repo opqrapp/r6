@@ -98,6 +98,7 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGResetBindings = 135,
     HGExplorerMenu = 136,
     HGMoveEntry = 137,
+    HGCreateEntryMenu = 138,
     HGBindingsChanged = 139,
     HGSave = 140,
     HGSaveAs = 141,

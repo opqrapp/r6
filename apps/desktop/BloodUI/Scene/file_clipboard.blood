@@ -10,7 +10,7 @@ priv fn capture_files(mut app: Editor, cut: bool, marker: str) -> bool needs { S
     if !ok { app.shell.message = move result; return false }
     app.shell.files.cut = if cut { app.shell.files.items.clone() } else { [] }
     let verb = if cut { "오려둠" } else { "복사함" }
-    app.shell.message = "${capture.items.len()}개 항목 $verb · 대상 컬렉션에서 ⌘V"
+    app.shell.message = "${capture.items.len()}개 항목 $verb · 대상 공간이나 폴더에서 ⌘V"
     true
 }
 

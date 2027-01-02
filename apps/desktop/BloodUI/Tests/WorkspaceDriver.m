@@ -239,7 +239,7 @@ static void workspace(uint64_t collection) {
     SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
     KEY(HGSidebar,HGToolSpaces);
     KEY(HGPalette,HGNoArgument);
-    INPUT("새 컬렉션");
+    INPUT("새 폴더");
     KEY(HGNewline,HGNoArgument);
     CHECK(GET(HGField) == HGNewCollection);
     INPUT("초안 자료");

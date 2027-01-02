@@ -1,22 +1,23 @@
 namespace outline
 
-test "collection buttons and menus use the same new document icon in both workspaces" {
+test "folder buttons open with a plus and distinguish document and folder actions across themes" {
     let s = tree_shell_fixture()
     let rect = area(20.0, 80.0, 200.0, 24.0)
     let preview = Hit { op: .PreviewCollection, a: .Value(1), b: .Value(12), rect }
     for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
         s.theme.style = style
-        let expected = if style == .Figma { "plus" } else { "square.and.pencil" }
         let active = explorer_menu(s, 1)
         let other = space_item_menu(s, preview)
-        assert active[0].op == .NewDocument && active[0].symbol == expected
-        assert other[0].op == .SpaceNewDocument && other[0].symbol == expected
-        assert other[3].op == .SpaceRename && other[3].symbol == "pencil"
+        assert active[0].op == .NewDocument && active[0].symbol == "doc.text"
+        assert other[0].op == .SpaceNewDocument && other[0].symbol == "doc.text"
+        assert active[1].op == .NewCollection && active[1].symbol == "folder"
+        assert other[1].op == .SpaceNewCollection && other[1].symbol == "folder"
+        assert other[4].op == .SpaceRename && other[4].symbol == "pencil"
         for row in [Hit { op: .ToggleCollection, a: .Value(1), rect }, preview.clone()] {
             let frame = control_frame(s)
             let space = if row.op == .ToggleCollection { 11u64 } else { 12u64 }
             let _ = tree_actions(mut frame, s, row, space, "기록", false, false)
-            assert frame.draws[0].symbol == expected
+            assert frame.draws[0].symbol == "plus"
             assert frame.draws[0].rect.w == 12.0 && frame.draws[0].rect.h == 12.0
             assert frame.hits[0].rect.w == 24.0 && frame.hits[0].rect.h == 24.0
         }
@@ -31,21 +32,24 @@ test "the preview menu shows only actions valid in the owning workspace" {
     assert doc.len() == 6 && doc[3].op == .SpaceRename
     assert doc[1].op == .ToggleFavorite && doc[1].a == .Value(2)
     let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), b: .None, ..hit })
-    assert root.len() == 3 && root[0].op == .SpaceNewCollection
+    assert root.len() == 5 && root[0].op == .SpaceNewDocument
+    assert root[1].op == .SpaceNewCollection && root[1].a == .None && root[1].b == .Value(12)
+    assert root[2].op == .SpaceImport && root[2].a == .None && root[2].b == .Value(12)
     assert root[0].a == .None && root[0].b == .Value(12)
     let collection = space_item_menu(s, Hit { op: .PreviewCollection, a: .Value(1), ..hit })
-    assert collection.len() == 7 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
+    assert collection.len() == 8 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceNewCollection
     assert collection[0].a == .Value(1) && collection[0].b == .Value(12) && collection[1].a == .Value(1) && collection[1].b == .Value(12)
-    assert collection[3].op == .SpaceRename && collection[4].op == .SpaceMove
+    assert collection[2].op == .SpaceImport && collection[2].a == .Value(1) && collection[2].b == .Value(12)
+    assert collection[4].op == .SpaceRename && collection[5].op == .SpaceMove
     let file = space_item_menu(s, Hit { op: .PreviewFile, a: .Value(4), ..hit })
     assert file[0].op == .PreviewFile && file[1].op == .SpaceReplace && file[4].op == .SpaceMove
     let readonly = space_item_menu(s, Hit { b: .Value(13), ..hit })
     assert readonly.len() == 2 && readonly[0].op == .PreviewDocument && readonly[1].op == .ToggleFavorite
     assert space_item_menu(s, Hit { op: .PreviewCollection, b: .Value(13), ..hit }).is_empty()
     assert space_item_menu(s, Hit { op: .RetrySpace, ..hit }).is_empty()
-    assert valid_space_action(.SpaceNewCollection, 0, 0) && !valid_space_action(.SpaceNewCollection, 1, 2)
-    for op in [CommandOp.SpaceNewDocument, .SpaceImport] {
-        assert valid_space_action(op, 1, 2) && !valid_space_action(op, 0, 0) && !valid_space_action(op, 3, 1)
+    for op in [CommandOp.SpaceNewDocument, .SpaceNewCollection, .NewDocument, .SpaceImport] {
+        assert valid_space_action(op, 1, 2) && valid_space_action(op, 0, 0)
+        assert !valid_space_action(op, 3, 1) && !valid_space_action(op, 4, 3)
     }
     assert !valid_space_action(.SpaceAddFile, 0, 0) && !valid_space_action(.SpaceAddFile, 1, 2)
     assert !valid_space_action(.SpaceReplace, 2, 2)
@@ -166,5 +170,44 @@ test "a changed access revision restarts only outdated disclosed previews in eac
         reply_store(page)
         assert poll_space_previews(mut app) && !poll_space_previews(mut app)
         assert StoreScript.finish() == 0
+    }
+}
+
+test "keyboard activation anchors the add menu to the correct workspace even for equal folder IDs" {
+    provide { Store, GlyphMeasure } {
+        let app = space_drag_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let button = creation_button(frame, 1, 12)
+        let assert .Some(part) = button_at(frame, button.x + 4.0, button.y + 4.0)
+        remember_stop(mut app.shell.controls, part)
+        assert control_key(mut app, pane_menu_key(.ControlKey, .ControlActivate), "")
+        let assert .Some(anchor) = app.shell.menu.context
+        assert anchor.x == button.x && anchor.y == button.y
+        let rows = app.shell.menu.main.rows.clone()
+        assert rows.len() == 2 && rows[0].op == .SpaceNewDocument && rows[1].op == .SpaceNewCollection
+        for row in rows { assert row.a == .Value(1) && row.b == .Value(12) }
+        app.shell.catalog.spaces[1].canOrganize = false
+        assert !pane_menu_activate(mut app, 1, false, true)
+        assert app.space_intent == .Idle && app.shell.field == .Idle && app.shell.catalog.activeSpace == 11
+        assert !open_create_entry_menu(mut app, 0, 12)
+        assert !open_create_entry_menu(mut app, 2, 11)
+    }
+}
+
+test "a preview inline creation resumes under the activated folder or root and rejects replaced parents" {
+    provide { Store } {
+        for op in [CommandOp.NewDocument, .SpaceNewCollection] {
+            let app = space_drag_fixture()
+            app.shell.catalog.activeSpace = 12
+            for id in [0u64, 1] {
+                app.space_intent = op
+                assert resume_space_action(mut app, id)
+                assert app.shell.target == id && app.space_intent == .Idle
+                assert app.shell.field == (if op == .NewDocument { CommandOp.NewDocument } else { .NewCollection })
+                dismiss_field(mut app.shell)
+            }
+            app.space_intent = op
+            assert !resume_space_action(mut app, 2) && app.shell.field == .Idle
+        }
     }
 }

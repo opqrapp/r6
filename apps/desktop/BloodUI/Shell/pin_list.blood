@@ -15,7 +15,7 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
     let rows = Vec.new<SidebarItem>()
     if pin.a != .None {
         rows.push(SidebarItem { title: "열기", op: pin.op, a: pin.a, b: value_arg(key) })
-        rows.push(SidebarItem { title: "컬렉션에서 보기", op: .RevealDocument, a: pin.a, b: value_arg(key) })
+        rows.push(SidebarItem { title: "공간에서 보기", op: .RevealDocument, a: pin.a, b: value_arg(key) })
         rows.push(SidebarItem {})
     }
     rows.push(SidebarItem { title: "위로 이동", op: .PinUp, a: value_arg(key), enabled: i > 0 })

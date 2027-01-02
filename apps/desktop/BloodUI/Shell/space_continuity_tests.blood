@@ -15,7 +15,7 @@ test "a workspace switch transfers nested disclosures both ways with independent
     let first = s.catalog.clone()
     let second = s.catalog.clone()
     second.activeSpace = 12
-    second.entries.push(Entry { id: 7, parent: 0, name: "새 컬렉션", kind: 2 })
+    second.entries.push(Entry { id: 7, parent: 0, name: "새 폴더", kind: 2 })
     assert toggle_space_folder(mut s, 12, 1)
     handoff_space_tree(mut s, second)
     s.catalog = move second

@@ -42,11 +42,12 @@ priv fn present_command_menu(mut app: Editor, move rows: Vec<PaneItem>, anchor: 
     true
 }
 
-priv fn command_menu_anchor(app: Editor, trigger: CommandOp, arg: CommandArg) -> Box {
+priv fn command_menu_anchor(app: Editor, trigger: CommandOp, arg: CommandArg, option: CommandArg = .None) -> Box {
     let s: view Shell = app.shell
     let frame = shell_frame(s, app.width, app.height)
     for p in frame.parts {
-        if trigger != .Idle && p.op == trigger && p.a == arg { return part_rect(p) }
+        if trigger != .Idle && p.op == trigger && p.a == arg &&
+           (trigger != .CreateEntryMenu || p.b == option) { return part_rect(p) }
         if trigger == .Idle && p.focused { return part_rect(p) }
     }
     if s.files.focused || s.spaceTree.selectedSpace != 0 || s.spaceTree.headerOp != .Idle {

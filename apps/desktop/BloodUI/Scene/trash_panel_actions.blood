@@ -142,7 +142,7 @@ priv fn run_trash_effect(mut app: Editor, effect: TrashEffect) -> deskui.PanelSt
         .Edit { key, parent } => {
             let value = if parent { app.shell.trash.parent.clone() } else { app.shell.trash.name.clone() }
             start_prompt(mut app.shell, if parent { .TrashParent } else { .TrashName }, key,
-                         if parent { "상위 컬렉션" } else { "새 이름" }, value)
+                         if parent { "상위 폴더" } else { "새 이름" }, value)
             app.docs[0].input = field_input(value)
             app.docs[0].offset = 0.0
             reveal_trash_focus(mut app)

@@ -180,9 +180,9 @@ static void shortcutDockChecks(uint64_t app) {
     clickControl(app,icon);
     assert(!findPart(app,HGFilterShortcuts,0));
 
-    // A new collection temporarily covers Settings with the explorer. Both the
+    // A new folder temporarily covers Settings with the explorer. Both the
     // menu and the drag must split the visible panel before dismissing the draft.
-    const char *draft = "새 컬렉션 초안";
+    const char *draft = "새 폴더 초안";
     clickPart(app,HGDockTool,HGToolSettings);
     assert(hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
     assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)draft,strlen(draft)));
@@ -238,14 +238,16 @@ static void shortcutDockChecks(uint64_t app) {
 
 static void shortcutRailMoveChecks(uint64_t app) {
     clickPart(app,HGDockTool,HGToolShortcuts);
-    clickPart(app,HGNewCollection,0);
+    clickPart(app,HGCreateEntryMenu,0);
+    clickMenuItem(app,@"새 폴더…");
     const char *name = "새 이름 초안";
     assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
     assert(hg_query(app,HGField) == HGNewCollection && hg_action(app,HGMoveDock,HGToolShortcuts,HGDockMain,0,0,0,0,NULL,0));
     assert(!hg_query(app,HGField) && !findPart(app,HGSidebar,HGToolSpaces) && findPart(app,HGFilterShortcuts,0));
     assert(hg_action(app,HGMoveDock,HGToolShortcuts,HGDockOther,0,0,0,0,NULL,0));
     clickPart(app,HGDockTool,HGToolSpaces);
-    clickPart(app,HGNewCollection,0);
+    clickPart(app,HGCreateEntryMenu,0);
+    clickMenuItem(app,@"새 폴더…");
     uint8_t restored[64];
     assert(hg_text(app,HGTextBody,restored,sizeof(restored)) == strlen(name) && !memcmp(restored,name,strlen(name)));
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
@@ -429,14 +431,16 @@ static void entryActions(uint64_t app) {
     assert(hg_query(app,HGEffect) == HGEffectChooseFile);
     assert(hg_action(app,HGClearEffect,0,0,0,0,0,0,NULL,0));
     assert(hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
-    assert(!findPart(app,HGSubmit,0) && !findPart(app,HGDismiss,0));
+    assert(findPart(app,HGSubmit,0) && ![findPart(app,HGSubmit,0)[@"enabled"] boolValue]);
+    assert([findPart(app,HGDismiss,0)[@"enabled"] boolValue]);
     assert(!hg_action(app,HGNewline,0,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGNewCollection);
     assert(hg_action(app,HGMark,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"테",3));
     assert(!hg_action(app,HGSubmit,0,0,0,0,0,0,NULL,0));
     assert(hg_query(app,HGField) == HGNewCollection);
     assert(hg_action(app,HGNewline,0,0,0,0,0,0,NULL,0));
     assert(hg_query(app,HGField) == HGNewCollection && !hg_query(app,HGMarkedLength));
-    assert(!findPart(app,HGSubmit,0) && !findPart(app,HGDismiss,0));
+    assert([findPart(app,HGSubmit,0)[@"enabled"] boolValue]);
+    assert([findPart(app,HGDismiss,0)[@"enabled"] boolValue]);
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
     assert(!hg_query(app,HGField) && !findPart(app,HGToggleCollection,-1));
     assert(hg_query(app,HGDocument) == doc && hg_query(app,HGCurrentTab) == tab);
@@ -460,8 +464,14 @@ static void blankSearchChecks(uint64_t app, const char *body) {
 static uint64_t spaceTreeChecks(uint64_t app) {
     uint64_t document = hg_query(app, HGDocument), tab = hg_query(app, HGCurrentTab);
     assert(document && findPart(app,HGOpenDocument,document));
-    assert(!hg_action(app,HGNewDocument,0,0,0,0,0,0,NULL,0));
-    assert(!hg_action(app,HGNewDocument,0,HGCreateNumbered,0,0,0,0,NULL,0));
+    assert(hg_action(app,HGNewDocument,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGField) == HGNewDocument);
+    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
+    clickPart(app,HGCreateEntryMenu,0);
+    clickMenuItem(app,@"새 문서");
+    uint64_t direct = hg_query(app,HGDocument);
+    assert(direct && direct != document && findPart(app,HGOpenDocument,direct));
+    assert(hg_action(app,HGCloseTab,0,0,0,0,0,0,NULL,0));
     assert(!hg_query(app,HGField) && hg_query(app,HGDocument) == document && hg_query(app,HGCurrentTab) == tab);
     // Retired explorer toolbar codes must stay absent from the wire snapshot.
     for (NSInteger op = 713; op <= 716; ++op) assert(!findPart(app,op,-1));
@@ -469,7 +479,8 @@ static uint64_t spaceTreeChecks(uint64_t app) {
     assert(!findPart(app,HGOpenDocument,document) && hg_query(app,HGCurrentTab) == tab);
     clickPart(app,HGSpaceHeader,0);
     assert(findPart(app,HGOpenDocument,document) && !findPart(app,HGNewWorkspace,0));
-    clickPart(app,HGNewCollection,0);
+    clickPart(app,HGCreateEntryMenu,0);
+    clickMenuItem(app,@"새 폴더…");
     assert(hg_query(app,HGField) == HGNewCollection && hg_query(app,HGDocument) == document);
     const char *name = "독서";
     assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
@@ -477,10 +488,24 @@ static uint64_t spaceTreeChecks(uint64_t app) {
     NSInteger folder = [findPart(app,HGToggleCollection,-1)[@"a"] integerValue];
     assert(folder > 0);
     assert(!findPart(app,HGRevealDocument,0));
-    assert(!hg_action(app,HGNewCollection,(uint64_t)folder,1,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    clickPart(app,HGCreateEntryMenu,folder);
+    clickMenuItem(app,@"새 폴더…");
+    assert(hg_query(app,HGField) == HGNewCollection);
+    const char *child = "소설";
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)child,strlen(child)));
+    assert(hg_action(app,HGNewline,0,0,0,0,0,0,NULL,0));
+    assert(!hg_query(app,HGField) && hg_query(app,HGDocument) == document);
+    NSInteger nested = 0;
+    for (NSDictionary *row in parts(app)) {
+        if ([row[@"op"] integerValue] == HGToggleCollection && [row[@"label"] isEqualToString:@"소설"]) {
+            nested = [row[@"a"] integerValue];
+        }
+    }
+    assert(nested && nested != folder && findPart(app,HGCreateEntryMenu,nested));
     clickPart(app,HGOpenDocument,document);
     assert(![findPart(app,HGToggleCollection,folder)[@"selected"] boolValue]);
-    clickPart(app,HGNewDocument,folder);
+    clickPart(app,HGCreateEntryMenu,folder);
+    clickMenuItem(app,@"새 문서");
     uint64_t created = hg_query(app,HGDocument);
     assert(created && created != document && !hg_query(app,HGField) && findPart(app,HGOpenDocument,created));
     assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0));
@@ -491,7 +516,9 @@ static uint64_t spaceTreeChecks(uint64_t app) {
     assert(!hg_query(app,HGExplorerScope) && !hg_query(app,HGField));
     clickPart(app,HGSidebar,HGToolShortcuts);
     assert(!findPart(app,HGOpenDocument,created) && findPart(app,HGOpenDocument,document));
+    assert(findPart(app,HGOpenDocument,direct) && !findPart(app,HGToggleCollection,nested));
     clickPart(app,HGToggleCollection,folder);
+    assert(findPart(app,HGToggleCollection,nested));
     clickPart(app,HGOpenDocument,document);
     assert(hg_query(app,HGCurrentTab) == tab && hg_query(app,HGDocument) == document && !hg_query(app,HGExplorerScope));
     clickPart(app,HGOpenDocument,created);

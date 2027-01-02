@@ -34,7 +34,7 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "설정…", op: .Sidebar, a: .Settings, b: .ToggleTool },
         PanelRow { title: "키보드 단축키 보기…", op: .Shortcuts },
         PanelRow { title: "열기…", op: .ChooseFile },
-        PanelRow { title: "새 컬렉션…", op: .NewCollection },
+        PanelRow { title: "새 폴더…", op: .NewCollection },
         PanelRow { title: "문서 가져오기…", op: .ImportOutline },
         PanelRow { title: "파일 첨부…", op: .AttachFile },
         PanelRow { title: "이미지로 붙여넣기", op: .PasteImage },
@@ -76,7 +76,7 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "현재 문서에서 바꾸기…", op: .ReplaceInDocument },
         PanelRow { title: "완료된 항목 숨기기", op: .ToggleCompleted },
         PanelRow { title: "사이드바 가리기", op: .ToggleNavigation },
-        PanelRow { title: "컬렉션에서 보기", op: .RevealDocument },
+        PanelRow { title: "공간에서 보기", op: .RevealDocument },
         PanelRow { title: "문서 토의 보기", op: .Sidebar, a: .Comments, b: .ToggleTool },
         PanelRow { title: "인박스 보기", op: .Sidebar, a: .Inbox, b: .ToggleTool },
         PanelRow { title: "새 탭…", op: .NewTab },
@@ -105,7 +105,7 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "이름 변경", op: .Rename },
         PanelRow { title: "저장…", op: .Save },
         PanelRow { title: "다른 이름으로 저장…", op: .SaveAs },
-        PanelRow { title: "다른 컬렉션으로 이동…", op: .MoveDocument },
+        PanelRow { title: "다른 폴더로 이동…", op: .MoveDocument },
         PanelRow { title: "내보내기", op: .ExportOutline },
         PanelRow { title: ui_term_name(.InspectUI), op: .InspectUI },
         PanelRow { title: ui_term_name(.InspectPoint), op: .InspectPoint },
@@ -184,9 +184,10 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
     let actions = palette_actions()
     let .Some(first) = actions.try_remove(0) else { return prefix }
     if (try actions.insert(3, move first)) is .Err(_) { return prefix }
+    let create = creation_target(s).is_some()
     for row in move actions {
-        if (row.op == .NewDocument || row.op == .ImportOutline) && !s.file && !can_create_entry(s, .NewDocument, import_folder(s)) { continue }
-        if row.op == .NewCollection && !can_create_entry(s, .NewCollection, 0) { continue }
+        if (row.op == .NewDocument || row.op == .ImportOutline) && !s.file && !create { continue }
+        if row.op == .NewCollection && !create { continue }
         if row.op == .Palette || (row.op == .ImageSettings && !s.palette.image) || (row.op == .EditLink && !s.palette.link) { continue }
         if row.op == .PasteImage && (!s.palette.attach || !s.palette.paste) { continue }
         if row.op == .AttachFile && !s.palette.attach { continue }

@@ -47,8 +47,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let focus: view FocusScope = app.shell.controls
     if !focus.active { return }
     let op = focus.stop.op
-    let create = focus.stop.group == 11 && (op == .NewWorkspace || op == .NewDocument || op == .NewCollection ||
-                 op == .SpaceNewDocument || op == .SpaceNewCollection)
+    let create = focus.stop.group == 11 && (op == .NewWorkspace || op == .CreateEntryMenu)
     if !create && !is_navigation_button(op) && !is_pin_open(op) { return }
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]

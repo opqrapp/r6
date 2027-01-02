@@ -14,7 +14,13 @@ test "the command palette filters image and link actions using the originating e
     app.shell.palette.paste = true
     assert palette_matches(app.shell)[7].op == .PasteImage
     explorer_select(mut app.shell, 3, 0)
-    for row in palette_matches(app.shell) { assert row.op != .NewDocument && row.op != .ImportOutline && row.op != .AddFile }
+    let root = palette_matches(app.shell)
+    assert root[3].op == .NewDocument && root[4].op == .NewCollection && root[5].op == .ImportOutline
+    for row in root { assert row.op != .AddFile }
+    explorer_select(mut app.shell, 1, 4)
+    for row in palette_matches(app.shell) {
+        assert row.op != .NewDocument && row.op != .ImportOutline && row.op != .NewCollection
+    }
     app.shell.query = "분할"
     let matches = palette_matches(app.shell)
     assert matches.len() == 4

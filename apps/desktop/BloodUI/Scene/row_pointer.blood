@@ -52,7 +52,7 @@ priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
     // Only an enabled IconOnly part supplies pointer help, including inside overlays.
     if !app.shell.pointer.help.is_empty() { return 1 }
     if overlay_mode(app.shell) { return 0 }
-    if space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
+    if hit.op == .CreateEntryMenu || space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
     match hit.op {
         .OpenDocument | .ToggleCollection | .NewCollection | .OpenFile | .FindResult | .RecallSearch | .OpenBranchPin | .OpenPin | .SpaceGroup | .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace | .SpaceNewDocument | .SpaceNewCollection => 1
         .NewDocument => if hit.b == .NumberedDocument { 1 } else { 0 }

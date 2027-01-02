@@ -233,7 +233,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     // These act on the tree selection. The window organization menu (750) keeps
     // it too, so a canceled menu returns to the focused tree or preview rows.
     if target is .Some(hit) {
-        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace ||
+        if hit.op == .CreateEntryMenu || hit.op == .NewWorkspace ||
            hit.op == .OrganizationMenu || hit.op == .ExplorerMenu || space_menu_button(hit.op) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }

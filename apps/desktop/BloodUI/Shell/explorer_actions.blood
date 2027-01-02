@@ -1,21 +1,13 @@
 namespace outline
 
-// Every workspace uses parent zero when creating a root collection.
-priv struct NameDraft { space: u64, op: CommandOp, id: u64, name: str }
-
-priv fn import_folder(s: Shell) -> u64 {
-    if s.spaceTree.headerOp == .SpaceHeader || s.spaceTree.selectedSpace != 0 { return 0 }
-    let target = if s.files.focused { s.files.lead } else { s.catalog.selected }
-    let .Some(i) = entry_index(s.catalog, target) else { return 0 }
-    let entry: view Entry = s.catalog.entries[i]
-    if entry.kind == 2 { entry.id } else { entry.parent }
-}
+// Empty roots share ID zero. A private sibling must not resume in a public editor.
+priv struct NameDraft { space: u64, op: CommandOp, id: u64, name: str, private_source: u64 = 0 }
 
 priv fn draft_index(s: Shell, op: CommandOp, id: u64) -> Option<u64> {
-    let space = bound_space(s.catalog)
     for i in 0..s.drafts.len() {
         let draft: view NameDraft = s.drafts[i]
-        if draft.space == space && draft.op == op && draft.id == id { return .Some(i) }
+        if draft.space == s.name_space && draft.op == op && draft.id == id &&
+           draft.private_source == s.private_source { return .Some(i) }
     }
     .None
 }
@@ -27,7 +19,8 @@ priv fn blur_field(mut s: Shell) {
     suspend_attachment(mut s)
     if is_entry_name_op(s.field) && !s.query.trim().is_empty() {
         if s.field != .Rename || s.query != document_name(s, s.target) {
-            let draft = NameDraft { space: bound_space(s.catalog), op: s.field, id: s.target, name: s.query.clone() }
+            let draft = NameDraft { space: s.name_space, op: s.field, id: s.target,
+                                    private_source: s.private_source, name: s.query.clone() }
             if draft_index(s, s.field, s.target) is .Some(i) { s.drafts[i] = move draft }
             else { s.drafts.push(move draft) }
         }

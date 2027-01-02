@@ -2,9 +2,11 @@ namespace outline
 
 test "name commands use the selection or an explicit root without changing the catalog" {
     let s = shell_fixture()
-    assert name_target(s, .NewDocument, 0, false) == 1 && name_target(s, .NewCollection, 0, false) == 0
-    assert name_target(s, .NewDocument, 0, true) == 0 && name_target(s, .NewCollection, 0, true) == 0
-    assert name_target(s, .Rename, 0, false) == 2
+    for op in [CommandOp.NewDocument, .NewCollection] {
+        assert name_target(s, op, 0, false) == .Some(EntryTarget { space: 0, id: 1 })
+        assert name_target(s, op, 0, true) == .Some(EntryTarget { space: 0, id: 0 })
+    }
+    assert name_target(s, .Rename, 0, false) == .Some(EntryTarget { space: 0, id: 2 })
     s.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
     assert show_field(mut s, .NewDocument, 1)
     let f = shell_frame(s, 1120.0, 744.0)
@@ -51,8 +53,8 @@ test "save control is scoped to the selected document and disables read-only inp
 
 test "the compact tree scrolls the entire inline error into view with its parent" {
     let s = shell_fixture()
-    assert !show_field(mut s, .NewCollection, 1)
-    assert !show_field(mut s, .NewDocument, 0)
+    assert show_field(mut s, .NewCollection, 1)
+    assert show_field(mut s, .NewDocument, 0)
     assert show_field(mut s, .NewDocument, 1)
     s.name_error = "이미 사용 중인 이름입니다."
     let r = area(0.0, 32.0, 180.0, 80.0)
@@ -112,4 +114,53 @@ test "a document rename follows its row and rejects changed permissions or a rep
     dismiss_field(mut s)
     assert !show_field(mut s, .Rename, 3) && s.drafts.is_empty()
     assert s.catalog.selected == 2
+}
+
+test "a creation target includes the selected workspace and never redirects unavailable selections" {
+    let s = tree_shell_fixture()
+    for space in [11u64, 12] {
+        select_space_header(mut s, .SpaceHeader, space)
+        assert creation_target(s) == .Some(EntryTarget { space, id: 0 })
+    }
+    select_space_header(mut s, .SpaceHeader, 13)
+    assert creation_target(s).is_none()
+    assert toggle_space(mut s, 12)
+    s.spaceTree.previews.insert(12, SpacePreview { entries: s.catalog.entries.clone() })
+    preview_select(mut s, 12, 1, 0)
+    assert creation_target(s) == .Some(EntryTarget { space: 12, id: 1 })
+    preview_select(mut s, 12, 3, 4)
+    assert creation_target(s).is_none()
+    explorer_select(mut s, 3, 0)
+    assert creation_target(s) == .Some(EntryTarget { space: 11, id: 0 })
+    explorer_select(mut s, 1, 4)
+    assert creation_target(s).is_none()
+    explorer_select(mut s, 99, 0)
+    assert creation_target(s).is_none()
+    release_file_focus(mut s)
+    s.catalog.entries[0].parent = u64.MAX
+    assert creation_target(s).is_none()
+    s.catalog.readOnly = true
+    assert !show_field(mut s, .NewDocument, 0) && !show_field(mut s, .NewCollection, 1)
+}
+
+test "a nested folder draft stays in the chosen workspace after a permission or catalog change" {
+    let s = tree_shell_fixture()
+    s.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "팀" })
+    explorer_select(mut s, 5, 0)
+    assert name_target(s, .NewCollection, 0, false) == .Some(EntryTarget { space: 11, id: 5 })
+    assert show_field(mut s, .NewCollection, 5)
+    s.query = "연구"
+    let assert .Change { op, target, parent } = entry_name_update(mut s, .Submit, "연구")
+    assert op == .CreateCollection && target == 5 && parent == 5
+    s.catalog.spaces[0].canOrganize = false
+    assert entry_name_update(mut s, .Submit, "연구") is .Finish(false)
+    s.catalog.spaces[0].canOrganize = true
+    s.catalog.activeSpace = 12
+    assert entry_name_update(mut s, .Submit, "연구") is .Finish(false)
+    assert s.query == "연구" && !s.name_error.is_empty()
+    blur_field(mut s)
+    assert show_field(mut s, .NewCollection, 5) && s.query.is_empty()
+    dismiss_field(mut s)
+    s.catalog.activeSpace = 11
+    assert show_field(mut s, .NewCollection, 5) && s.query == "연구"
 }

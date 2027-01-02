@@ -37,7 +37,7 @@ priv fn prompt_title(op: CommandOp) -> str {
         .ShareRead => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
         .InviteEmail => "조직에 초대할 계정의 이메일"
         .NewPage => "새 페이지 제목"
-        .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"
+        .MoveDocument => "이동할 폴더 이름 · 빈칸이면 최상위"
         .ApplyProposal => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
         .RejectProposal => "이 제안을 거절하려면 ‘거절’을 입력하세요"
         .ShareWrite => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"

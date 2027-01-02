@@ -6,6 +6,40 @@ priv fn document_favorite_item(s: Shell, id: u64) -> SidebarItem {
                   symbol: if pin { "star.slash" } else { "star" }, op: .ToggleFavorite, a: value_arg(id) }
 }
 
+// Keep the workspace in preview commands until the backend resolves the parent.
+priv fn creation_items(s: Shell, id: u64, space: u64, importing: bool) -> Vec<SidebarItem> {
+    let active = space == s.catalog.activeSpace
+    let a = value_arg(id)
+    let owner = value_arg(space)
+    let rows = [
+        SidebarItem { title: "새 문서", symbol: "doc.text", a, op: if active { .NewDocument } else { .SpaceNewDocument },
+                      b: if active { .NumberedDocument } else { owner } },
+        SidebarItem { title: "새 폴더…", symbol: "folder", a, op: if active { .NewCollection } else { .SpaceNewCollection },
+                      b: if active { .ExplicitTarget } else { owner } }
+    ]
+    if importing {
+        rows.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", a,
+                                op: if active { .ImportOutline } else { .SpaceImport },
+                                b: if active { .ExplicitTarget } else { owner } })
+    }
+    rows
+}
+
+priv fn open_create_entry_menu(mut app: Editor, id: u64, space: u64) -> bool {
+    if app.switching || app.panel_pending { return false }
+    if space == app.shell.catalog.activeSpace {
+        if !can_create_entry(app.shell, .NewDocument, id) { return false }
+    } else if !valid_preview_action(app.shell, .SpaceNewDocument, id, space) { return false }
+    let rows = creation_items(app.shell, id, space, false)
+    present_sidebar_menu(mut app, rows, .CreateEntryMenu, value_arg(id), value_arg(space))
+}
+
+priv fn create_menu_context(mut app: Editor, hit: Hit) -> bool {
+    let row = create_menu_row(app.shell, hit)
+    if row.op == .ToggleCollection { return open_explorer_menu(mut app, arg_value(row.a)) }
+    space_menu_at(mut app, row)
+}
+
 priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
     let items = Vec.new<SidebarItem>()
     // The root menu only creates or pastes, so a window without a writable workspace has none.
@@ -15,11 +49,8 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         let .Some(i) = entry_index(s.catalog, id) else { return [] }
         kind = s.catalog.entries[i].kind
     }
-    if kind == 0 {
-        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .NewCollection, b: .ExplicitTarget })
-    } else if kind == 2 {
-        items.push(SidebarItem { title: "새 문서", symbol: new_document_symbol(s.theme.style), op: .NewDocument, a: value_arg(id), b: .NumberedDocument })
-        items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .ImportOutline, a: value_arg(id) })
+    if kind == 0 || kind == 2 {
+        if can_create_entry(s, .NewDocument, id) { items = creation_items(s, id, s.catalog.activeSpace, true) }
     } else if kind == 3 {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: .OpenFile, a: value_arg(id) })
         items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: .ReplaceFile, a: value_arg(id) })
