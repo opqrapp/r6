@@ -1,0 +1,90 @@
+namespace outline
+
+test "UI3 focus geometry follows the gallery surface, including label rows and trailing indicators" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    let rect = area(30.0, 14.0, 160.0, 30.0)
+    let widgets: Vec<ViewWidget> = [
+        .Check { selected: true, placement: .Trailing },
+        .Switch { selected: true, placement: .Trailing },
+        .Radio { selected: true },
+        .Select { enabled: true, placeholder: false }
+    ]
+    let f = control_frame(s)
+    paint_button(mut f, rect, "설정", .Primary, false, true)
+    f.draws[0].focus_ring = .Some(.Open)
+    for widget in widgets {
+        f.draws.push(Draw { rect, widget, text: "설정", color: INK, focus_ring: .Some(.Open) })
+    }
+    let content = prepare_content(s, move f.draws, [])
+    let scene = ui.Scene.open<u64>(64, 400.0, 220.0)
+    step_desktop(mut scene, mut content, s.pointer, 400.0, 220.0, 0, .Instant)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    let shown: view ui.engine.Shown = scene.slab.shown
+    for j in 0..layers.len() {
+        let cmd: view Draw = content.commands[j]
+        let assert .Widget { root } = layers[j]
+        let end = scene.slab.v.decl.end[root].to_u64()
+        let assert .Some(i) = focus_surface(shown, root + 1, end, cmd)
+        let at = shown.presented[i]
+        if cmd.widget is .Check {
+            assert at.w == 16.0 && at.h == 16.0 && at.x == 174.0
+        } else if cmd.widget is .Switch {
+            assert at.w == 32.0 && at.h == 16.0 && at.x == 158.0
+        } else {
+            assert at.w == 160.0 && at.h == 24.0 && at.y == 17.0
+        }
+        let bounds = area(at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64())
+        let assert .Some((clip, q)) = focus_quad(bounds, shown.style[i], cmd, content.colors, 1.0, -2.0)
+        assert clip.w == bounds.w + 7.0 && clip.y == bounds.y - 5.5
+        assert std.simd.f32x4.to_array(q.rect)[1] == clip.y.to_f32()
+        assert std.simd.f16x4.to_array(q.fill)[3].to_f32() == 0.0
+        assert std.simd.f16x4.to_array(q.border)[0].to_f32() == 1.5
+        let radius = if cmd.widget is .Switch { 11.5f32 } else { 8.5f32 }
+        assert std.simd.f16x4.to_array(q.radii)[0].to_f32() == radius
+    }
+}
+
+test "UI3 focus geometry preserves manual paint order and clips only the outline" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    let rect = area(10.0, 20.0, 25.0, 22.0)
+    let fill = Draw { rect, radius: 5.0, color: ACCENT }
+    let ring = Draw { rect, radius: 5.0, color: FOCUS, focus_ring: .Some(.Rail), floating: true }
+    let content = prepare_content(s, [fill.clone(), ring.clone(), fill.clone()], [])
+    let scene = ui.Scene.open<u64>(16, 80.0, 60.0)
+    step_desktop(mut scene, mut content, s.pointer, 80.0, 60.0, 0, .Instant)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    assert layers[0] is .Fill { mark: 0 } && layers[1] is .FocusRing && layers[2] is .Fill { mark: 1 }
+    let face = ui.Style { radius: 5.0 }
+    ring.clip = .Some(area(9.0, 10.0, 70.0, 30.0))
+    let assert .Some((clip, q)) = focus_quad(rect, face, ring, content.colors, 1.0, 1.5)
+    assert clip == area(9.0, 18.5, 29.0, 23.0)
+    assert std.simd.f32x4.to_array(q.rect)[0] == 7.0
+    assert std.simd.f16x4.to_array(q.radii)[0].to_f32() == 8.0
+    ring.clip = .Some(area(0.0, 0.0, 1.0, 1.0))
+    assert focus_quad(rect, face, ring, content.colors, 1.0, 1.5).is_none()
+}
+
+test "UI3 focus geometry keeps a dense primary outline distinct and leaves other themes alone" {
+    let s = shell_fixture()
+    let r = area(10.0, 4.0, 76.0, 24.0)
+    let style = ui.Style { radius: 5.0 }
+    let widget = ViewWidget.Button { kind: .Primary, state: .Idle, selected: false }
+    let cmd = Draw { rect: r, color: INK, widget, focus_ring: .Some(.Dense) }
+    for theme in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+        s.theme.style = theme
+        for dark in [false, true] {
+            s.night = dark
+            let colors = frame_colors(s)
+            let result = focus_quad(r, style, cmd, colors, 1.0, 0.0)
+            if theme != .Figma { assert result.is_none(); continue }
+            let assert .Some((clip, q)) = result
+            assert clip == r
+            let contrast = ui.Color.from_rgb(frame_rgb(colors, ON_ACCENT).to_u32(), 1.0)
+            let expected = ui.engine.quad(ui.Rect.new(10.0, 4.0, 76.0, 24.0), ui.Rect.zero(), ui.engine.QUAD_RECT,
+                                          0u32, 5.0, 1.5, ui.Color.clear(), contrast, 0.0, 0.0, 0.0, 1.0)
+            compare_surface_lanes(q.second_ink, expected.second_ink)
+        }
+    }
+}

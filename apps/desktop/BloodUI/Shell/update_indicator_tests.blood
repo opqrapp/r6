@@ -11,6 +11,45 @@ priv fn update_test_button(f: ShellFrame, op: CommandOp) -> Part {
     f.parts[0].clone()
 }
 
+test "UI3 focus follows the visible update button from the status bar into the popover and back" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.theme.style = .Figma
+        s.update = UpdateIndicator { phase: .Available, title: "다운로드", action: .InstallUpdate }
+        prepare_update_metrics(mut s)
+        s.update_open = true
+        focus_update_close(mut s)
+        for op in [CommandOp.Dismiss, .InstallUpdate] {
+            let f = shell_frame(s, 1100.0, 600.0)
+            let focused = update_test_button(f, op)
+            assert focused.focused && focused.h == 30.0
+            let rings = 0u64
+            for d in f.draws {
+                assert !d.floating || d.color != FOCUS
+                if d.focus_ring.is_none() { continue }
+                assert d.floating && d.widget is .Button && d.focus_ring == .Some(.Open)
+                let assert .Some((stop, _)) = d.control
+                assert matches_part(focused, stop)
+                rings += 1
+            }
+            assert rings == 1
+            if op == .Dismiss { assert move_stop(mut s.controls, f.parts, .ControlNext) }
+        }
+        close_update_popover(mut s)
+        let f = shell_frame(s, 1100.0, 600.0)
+        let trigger = update_test_button(f, .Updates)
+        assert trigger.focused && trigger.h == 22.0
+        let rings = 0u64
+        for d in f.draws {
+            if d.focus_ring.is_none() { continue }
+            assert d.focus_ring == .Some(.Rail) && d.color == FOCUS
+            assert d.rect == part_rect(trigger) && d.radius == 5.0 && !d.floating
+            rings += 1
+        }
+        assert rings == 1
+    }
+}
+
 test "update notice stays left of save and clear of dock tools at minimum size" {
     provide { GlyphMeasure } {
         let s = shell_fixture()

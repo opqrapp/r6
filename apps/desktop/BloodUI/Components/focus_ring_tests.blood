@@ -1,0 +1,69 @@
+namespace outline
+
+test "UI3 focus associates a widget with its own part even if a modal reuses its stop" {
+    let f = ShellFrame { style: .Figma, group: 41 }
+    let button = ActionButton { title: "닫기", command: .{ op: .Dismiss, b: .CloseOverlay } }
+    draw_action_button(mut f, area(0.0, 0.0, 52.0, 28.0), button)
+    f.parts.clear()
+    f.hits.clear()
+    f.lift = -4.0
+    let rect = area(20.0, 70.0, 54.0, 30.0)
+    draw_action_button(mut f, rect, button)
+    let focus = FocusScope { active: true, stop: stop_for(f.parts[0]) }
+    show_focus(mut f, focus)
+    assert f.parts.len() == 1 && f.parts[0].focused && f.parts[0].label == button.title
+    assert f.parts[0].y == 66.0 && f.draws[1].rect == rect
+    assert f.draws.len() == 2 && f.draws[0].focus_ring.is_none() && f.draws[1].focus_ring == .Some(.Open)
+}
+
+test "UI3 focus preserves panel clips and keeps offscreen settings out of keyboard navigation" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    focus_tool(mut s, 6)
+    focus_settings(mut s)
+    let panel = area(10.0, 43.0, 170.0, s.theme.spacing.row_height(.Setting) * 2.0)
+    for offset in [0u64, 1, 2] {
+        s.dock_offsets[6] = offset
+        let f = control_frame(s)
+        f.group = 16
+        settings_list(mut f, s, panel)
+        show_focus(mut f, s.controls)
+        let count = 0u64
+        for d in f.draws {
+            if d.focus_ring.is_none() { continue }
+            assert d.widget is .Switch && d.clip == .Some(panel)
+            assert d.rect.y >= panel.y && d.rect.y + d.rect.h <= panel.y + panel.h
+            count += 1
+        }
+        assert count == if offset == 2 { 0 } else { 1 }
+    }
+}
+
+test "UI3 focus uses the visible checkbox and icon plate without shrinking their hit regions" {
+    let r = area(20.0, 30.0, 120.0, 32.0)
+    let f = ShellFrame { style: .Figma }
+    setting_check(mut f, r, "확인", true, true, .Trailing)
+    part(mut f, Hit { rect: r, op: .TrashReview }, "확인", SWITCH, true, true)
+    show_focus(mut f, FocusScope { active: true, stop: stop_for(f.parts[0]) })
+    assert f.draws.len() == 1 && f.draws[0].widget is .Check && f.draws[0].focus_ring == .Some(.Open)
+    assert part_rect(f.parts[0]) == r && f.parts[0].focused
+    let g = ShellFrame { style: .Figma, lift: -3.0 }
+    let hit = Hit { rect: area(80.0, 100.0, 24.0, 24.0), op: .Dismiss }
+    panel_button(mut g, hit, "xmark", "닫기", 14.0)
+    show_focus(mut g, FocusScope { active: true, stop: stop_for(g.parts[0]) })
+    let ring = g.draws[g.draws.len() - 1]
+    assert ring.focus_ring == .Some(.Dense) && ring.rect == inset_box(hit.rect, 2.0) && ring.radius == 5.0
+    assert g.parts[0].y == 97.0 && g.parts[0].w == hit.rect.w
+}
+
+test "UI3 focus on a compact update in the rail keeps its full name and one rounded outline" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    s.update = UpdateIndicator { phase: .Downloading, percent: .Some(42) }
+    let f = ShellFrame { style: .Figma, group: 2 }
+    let _ = update_button(mut f, s, area(0.0, 10.0, 40.0, 28.0))
+    show_focus(mut f, FocusScope { active: true, stop: stop_for(f.parts[0]) })
+    let ring = f.draws[f.draws.len() - 1]
+    assert ring.rect == area(15.0, 13.0, 25.0, 22.0) && ring.focus_ring == .Some(.Rail)
+    assert f.parts[0].label == "다운로드 42%" && f.parts[0].focused && ring.radius == 5.0
+}
