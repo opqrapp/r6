@@ -1,0 +1,193 @@
+namespace outline
+
+priv fn zoom_return_editor() -> Editor needs { GlyphMeasure } {
+    let rows = Vec.new<Row>()
+    for id in 1..81 {
+        let depth = if id <= 11 { 0u64 } else if id <= 19 { 1u64 } else { 2u64 }
+        let text = if id == 11 { "여행 준비" } else if id == 19 { "현지 일정" } else { "시장 둘러보기" }
+        rows.push(Row { id, depth, text })
+    }
+    let app = undo_editor([""], 0)
+    let doc = sample("", "", move rows, caret_at(0), [])
+    app.docs[1].input = move doc.input
+    app.shell.font = 18.0
+    reflow(mut app)
+    set_scroll(mut app, 198.0)
+    app
+}
+
+priv fn zoom_test_center(app: Editor, id: u64) -> f64 {
+    for line in app.layout.lines {
+        if line.first && line.row.id == id { return line.y + line.h * 0.5 - app.scroll }
+    }
+    assert false
+    -1.0
+}
+
+test "bullet click returns to the original height and typing cannot overwrite a distant child selection" {
+    provide { Store, GlyphMeasure } {
+        for same_row in [false, true] {
+            let app = zoom_return_editor()
+            let title = app.docs[1].input.base.lines[10].start
+            let before = if same_row { title + 2 } else { app.docs[1].input.base.lines[8].start }
+            assert move_input(mut app.docs[1].input, before, .MoveCaret)
+            assert zoom_test_center(app, 11) == 120.0
+            let x = app.bounds.x + app.layout.lines[10].gutter.left - 18.0
+            let y = app.bounds.y + 123.0
+            for op in [CommandOp.MouseDown, .MouseUp] {
+                assert dispatch(mut app, marker_event(op, 0, x, y), "")
+            }
+            assert app.docs[1].input.saved.focus == 11
+            let child = app.docs[1].input.base.lines[69].start
+            assert select_input(mut app.docs[1].input, Span { start: child, len: 2 })
+            reveal(mut app)
+            assert zoom_test_center(app, 11) < 0.0
+            assert navigate_command(mut app, .FocusOut)
+            assert app.docs[1].input.saved.focus == 0 && zoom_test_center(app, 11) == 120.0
+            assert app.docs[1].input.saved.selection.span == caret_at(if same_row { before } else { title })
+            key(mut app, 100, "!")
+            let expected = if same_row { "여행! 준비" } else { "!여행 준비" }
+            assert app.docs[1].input.saved.tree.rows[10].text == expected
+            assert app.docs[1].input.saved.tree.rows[79].text == "시장 둘러보기"
+        }
+    }
+}
+
+test "nested zoom shortcuts restore each bullet after a preceding row is inserted and the inner title changes" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let title = app.docs[1].input.base.lines[10].start
+        assert move_input(mut app.docs[1].input, title + 2, .MoveCaret)
+        assert dispatch(mut app, body_event(.KeyStroke, 5, 0, 0), "\u{f703}")
+        assert app.docs[1].input.saved.focus == 11
+        let child = app.docs[1].input.base.lines[8].start
+        assert move_input(mut app.docs[1].input, child + 2, .MoveCaret)
+        set_scroll(mut app, 78.0)
+        assert zoom_test_center(app, 19) == 180.0
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert app.docs[1].input.saved.focus == 19
+        key(mut app, 100, "!")
+        assert dispatch(mut app, body_event(.KeyStroke, 5, 0, 0), "\u{f702}")
+        assert app.docs[1].input.saved.focus == 11 && zoom_test_center(app, 19) == 180.0
+        assert app.docs[1].input.saved.selection.span == caret_at(child)
+
+        let prior = Row { id: 81, depth: 0, text: "견적 검토" }
+        assert (try app.docs[1].input.saved.tree.rows.insert(0, move prior)).is_ok()
+        app.docs[1].input.saved.tree.next_id += 1
+        refresh_folds(mut app.docs[1].input, 0)
+        reflow(mut app)
+        assert navigate_command(mut app, .FocusOut)
+        assert app.docs[1].input.saved.focus == 0 && zoom_test_center(app, 11) == 120.0
+        assert app.scroll == 228.0
+        let shifted = app.docs[1].input.base.lines[11].start
+        assert app.docs[1].input.saved.selection.span == caret_at(shifted + 2)
+    }
+}
+
+test "split tabs on the same document remember different heights for the same bullet" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let left = app.shell.active
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        let right = app.shell.active
+        assert left != right
+        for pane in [right, left] {
+            if pane == left {
+                assert focus_pane(mut app.shell, left)
+                reflow(mut app)
+            }
+            let title = app.docs[1].input.base.lines[10].start
+            assert move_input(mut app.docs[1].input, title, .MoveCaret)
+            set_scroll(mut app, if pane == right { 78.0 } else { 198.0 })
+            assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        }
+        assert navigate_command(mut app, .FocusOut)
+        assert zoom_test_center(app, 11) == 120.0
+        assert focus_pane(mut app.shell, right)
+        reflow(mut app)
+        assert app.docs[1].input.saved.focus == 11
+        assert navigate_command(mut app, .FocusOut)
+        assert zoom_test_center(app, 11) == 240.0
+    }
+}
+
+test "palette zoom keeps its return point through back and forward navigation" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let caret = app.docs[1].input.base.lines[10].start + 2
+        assert move_input(mut app.docs[1].input, caret, .MoveCaret)
+        assert navigate_command(mut app, .Palette)
+        app.shell.query = "이 가지에 집중"
+        app.docs[0].input = field_input(app.shell.query)
+        assert navigate_command(mut app, .Submit)
+        assert app.shell.field == .Idle && app.docs[1].input.saved.focus == 11
+        assert navigate_command(mut app, .NavigateBack)
+        assert app.docs[1].input.saved.focus == 0
+        assert navigate_command(mut app, .NavigateForward)
+        assert app.docs[1].input.saved.focus == 11
+        set_scroll(mut app, 600.0)
+        assert navigate_command(mut app, .Palette)
+        app.shell.query = "줌아웃"
+        app.docs[0].input = field_input(app.shell.query)
+        assert navigate_command(mut app, .Submit)
+        assert app.shell.field == .Idle && app.docs[1].input.saved.focus == 0
+        assert zoom_test_center(app, 11) == 120.0
+        assert app.docs[1].input.saved.selection.span == caret_at(caret)
+    }
+}
+
+test "a shorter window keeps the bullet in place when a wrapped title caret no longer fits" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        app.docs[1].input.saved.tree.rows[10].text = std.text.repeat("여행 준비 ", 200)
+        refresh_folds(mut app.docs[1].input, 0)
+        reflow(mut app)
+        let title = app.docs[1].input.base.lines[10].start
+        let caret = app.layout.lines[20].range.start
+        assert app.layout.lines[20].row.id == 11 && zoom_test_center(app, 11) == 120.0
+        assert move_input(mut app.docs[1].input, caret, .MoveCaret)
+        let before = caret_box(app.layout, caret)
+        assert before.y + before.h - app.scroll < app.bounds.h
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        app.height = 300.0
+        reflow(mut app)
+        assert navigate_command(mut app, .FocusOut)
+        assert zoom_test_center(app, 11) == 120.0
+        assert caret_box(app.layout, caret).y - app.scroll > app.bounds.h
+        assert app.docs[1].input.saved.selection.span == caret_at(title)
+    }
+}
+
+test "zoom out without a return point collapses either selection direction only on success" {
+    provide { Store, GlyphMeasure } {
+        for reversed in [false, true] {
+            let app = zoom_return_editor()
+            let title = app.docs[1].input.base.lines[18].start
+            assert move_input(mut app.docs[1].input, title, .MoveCaret)
+            assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+            assert app.docs[1].input.saved.focus == 19
+            assert navigate_command(mut app, .FocusBranch, .FocusParent)
+            assert app.docs[1].input.saved.focus == 11
+
+            let child = app.docs[1].input.base.lines[9].start
+            let anchor = if reversed { child + 2 } else { child }
+            let end = if reversed { child } else { child + 2 }
+            assert move_input(mut app.docs[1].input, anchor, .MoveCaret)
+            assert move_input(mut app.docs[1].input, end, .ExtendSelection)
+            assert app.docs[1].input.saved.selection.span == Span { start: child, len: 2 }
+            assert navigate_command(mut app, .FocusOut)
+            assert app.docs[1].input.saved.focus == 0
+            let start = app.docs[1].input.base.lines[19].start
+            assert app.docs[1].input.saved.selection.span == caret_at(if reversed { start } else { start + 2 })
+            key(mut app, 100, "!")
+            let expected = if reversed { "!시장 둘러보기" } else { "시장! 둘러보기" }
+            assert app.docs[1].input.saved.tree.rows[19].text == expected
+
+            assert select_input(mut app.docs[1].input, Span { start, len: 2 })
+            let selection = app.docs[1].input.saved.selection
+            assert !navigate_command(mut app, .FocusOut)
+            assert app.docs[1].input.saved.selection == selection
+        }
+    }
+}
