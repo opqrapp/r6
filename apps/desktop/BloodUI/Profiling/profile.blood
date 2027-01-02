@@ -147,7 +147,7 @@ priv fn profile_select(mut app: Editor, p: Part) -> bool {
 }
 
 priv fn profile_plot(width: f64, height: f64) -> Box {
-    area(144.0, 132.0, std.f64.max(1.0, width - 452.0), std.f64.max(7.0, height - 200.0))
+    area(144.0, 132.0, std.f64.max(1.0, width - 452.0), std.f64.max(10.0, height - 200.0))
 }
 
 priv fn profile_pointer(mut app: Editor, e: Event) -> bool {

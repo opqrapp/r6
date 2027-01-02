@@ -8,8 +8,9 @@ static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *dat
     if (n == 0 || n > HGProfilerMaxBuckets)
         return hg_profile_failed(handle);
     const HGProfilerBucket *buckets = data.bytes;
-    // One count, then mean and peak per gauge and totals for both counters.
-    double values[HGProfilerMaxBuckets][13];
+    // Process gauges and transfer totals, then an independent count, mean and peak per frame metric.
+    enum { fields = 22 };
+    double values[HGProfilerMaxBuckets][fields];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     formatter.dateFormat = @"MM/dd HH:mm:ss";
@@ -21,12 +22,14 @@ static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *dat
         if (i == n) break;
         HGProfilerBucket b = buckets[i];
         double row[] = {b.count, b.cpu, b.cpuMax, b.footprint, b.footprintMax, b.resident, b.residentMax,
-                        b.heap, b.heapMax, b.editor, b.editorMax, b.sent, b.received};
+                        b.heap, b.heapMax, b.editor, b.editorMax, b.sent, b.received,
+                        b.fpsCount, b.fps, b.fpsMax, b.renderCount, b.render, b.renderMax,
+                        b.gpuCount, b.gpu, b.gpuMax};
         static_assert(sizeof(row) == sizeof(values[i]));
         memcpy(values[i], row, sizeof(row));
     }
     NSData *text = [[labels componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
-    return hg_profile_data(handle, end, NSDate.date.timeIntervalSince1970, &values[0][0], n * 13,
+    return hg_profile_data(handle, end, NSDate.date.timeIntervalSince1970, &values[0][0], n * fields,
                            text.bytes, text.length);
 }
 

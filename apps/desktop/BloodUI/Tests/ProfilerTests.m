@@ -144,6 +144,32 @@ static void testFeedbackJitter(void) {
     assert(!feedbackRows(frame, info));
 }
 
+static void testFrameHistory(sqlite3 *db, double now) {
+    assert(!HGWriteFrameSample(db, NAN, 60, 1, 2, 3));
+    assert(!HGWriteFrameSample(db, now, 60, 1, 2, INFINITY));
+    assert(HGWriteFrameSample(db, now, -1, -1, -1, -1));
+    assert(HGWriteFrameSample(db, now - 5, 90, -1, -1, -1));
+    assert(HGWriteFrameSample(db, now - 2, 0, -1, -1, 0));
+    assert(HGWriteFrameSample(db, now - 1, -1, 2, 11, 4));
+    assert(HGWriteFrameSample(db, now, 60, 6, 7, -1));
+
+    NSData *fine = HGReadHistory(db, HGProfilerFiveMinutes, 1, now, now);
+    const HGProfilerBucket *bars = fine.bytes;
+    assert(bars && !bars[297].count && bars[297].fpsCount == 1 && bars[297].fps == 0);
+    assert(!bars[297].renderCount && bars[297].gpuCount == 1 && bars[297].gpu == 0);
+    assert(!bars[298].fpsCount && bars[298].renderCount == 1 && bars[298].renderMax == 11);
+    assert(bars[299].count == 1 && !bars[299].gpuCount);
+
+    NSData *recent = HGReadHistory(db, HGProfilerFiveMinutes, 5, now, now);
+    const HGProfilerBucket *buckets = recent.bytes;
+    assert(buckets && buckets[58].fpsCount == 1 && buckets[58].fps == 90);
+    HGProfilerBucket b = buckets[59];
+    assert(b.count == 1 && b.cpu == 20 && b.sent == 2);
+    assert(b.fpsCount == 2 && b.fps == 30 && b.fpsMax == 60);
+    assert(b.renderCount == 2 && b.render == 4 && b.renderMax == 11);
+    assert(b.gpuCount == 2 && b.gpu == 2 && b.gpuMax == 4);
+}
+
 void testProfiler(void) {
     testFeedbackLoad();
     testFeedbackWindow();
@@ -175,10 +201,13 @@ void testProfiler(void) {
     assert(!HGWriteInterval(db, first, first));
     assert(HGWriteInterval(db, first, second));
     assert(HGWriteInterval(db, second, last));
+    // Simulate a database from before frame history was introduced.
+    assert(sqlite3_exec(db, "DROP TABLE frame_samples", NULL, NULL, NULL) == SQLITE_OK);
     assert(sqlite3_close(db) == SQLITE_OK);
 
     db = HGOpenHistory(file, now);
     assert(db && rowCount(db) == 2);
+    testFrameHistory(db, now);
     NSData *recent = HGReadHistory(db, HGProfilerFiveMinutes, 5, now, now);
     assert(recent.length == 60 * sizeof(HGProfilerBucket));
     const HGProfilerBucket *buckets = recent.bytes;
@@ -204,6 +233,7 @@ void testProfiler(void) {
     assert(combined.resident == 250 && combined.residentMax == 300);
     assert(combined.heap == 70 && combined.heapMax == 90 && combined.editor == 7 && combined.editorMax == 10);
     assert(combined.sent == 12 && combined.received == 17);
+    assert(combined.fpsCount == 3 && combined.fps == 50 && combined.fpsMax == 90);
     NSData *past = HGReadHistory(db, HGProfilerOneDay, 5, now - 5, now);
     assert(past && ((const HGProfilerBucket *)past.bytes)[HGProfilerBucketCount - 1].count == 1);
     NSData *expired = HGReadHistory(db, HGProfilerThreeDays, 5, now, now + lifetime);
@@ -223,11 +253,17 @@ void testProfiler(void) {
     HGProfilerReading restart = {.uptime = 45, .cpuSeconds = 19, .time = now + lifetime - 5};
     assert(HGWriteInterval(db, next, restart));
     assert(rowCount(db) == 3);
+    // Rewind the query clock to check deletion independently of the read cutoff.
+    NSData *retained = HGReadHistory(db, HGProfilerFiveMinutes, 5, now, now);
+    const HGProfilerBucket *remaining = retained.bytes;
+    assert(remaining && !remaining[58].fpsCount && remaining[59].fpsCount == 2);
     NSData *reset = HGReadHistory(db, HGProfilerFiveMinutes, 5, restart.time, restart.time);
     assert(reset && ((const HGProfilerBucket *)reset.bytes)[59].sent == 0);
     assert(sqlite3_close(db) == SQLITE_OK);
     db = HGOpenHistory(file, restart.time + lifetime);
     assert(db && !rowCount(db));
+    NSData *cleared = HGReadHistory(db, HGProfilerFiveMinutes, 5, now, now);
+    assert(cleared && !((const HGProfilerBucket *)cleared.bytes)[59].fpsCount);
     assert(sqlite3_close(db) == SQLITE_OK);
     assert([manager removeItemAtURL:directory error:nil]);
 }

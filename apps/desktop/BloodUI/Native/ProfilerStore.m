@@ -11,13 +11,18 @@ NSTimeInterval HGProfilerDuration(HGProfilerRange range) {
 }
 
 // Also expire at open so a long absence doesn't leave stale history on disk.
-static BOOL expire(sqlite3 *db, double now) {
+static BOOL expireRows(sqlite3 *db, const char *sql, double now) {
     sqlite3_stmt *statement = NULL;
-    BOOL ok = sqlite3_prepare_v2(db, "DELETE FROM samples WHERE time <= ?", -1, &statement, NULL) == SQLITE_OK &&
+    BOOL ok = sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK &&
               sqlite3_bind_double(statement, 1, now - HGProfilerDuration(HGProfilerThreeDays)) == SQLITE_OK &&
               sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     return ok;
+}
+
+static BOOL expire(sqlite3 *db, double now) {
+    return expireRows(db, "DELETE FROM samples WHERE time <= ?", now) &&
+           expireRows(db, "DELETE FROM frame_samples WHERE time <= ?", now);
 }
 
 sqlite3 *HGOpenHistory(NSURL *file, double now) {
@@ -27,7 +32,9 @@ sqlite3 *HGOpenHistory(NSURL *file, double now) {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"
         "CREATE TABLE IF NOT EXISTS samples("
         "time REAL PRIMARY KEY, elapsed REAL, cpu REAL, footprint INTEGER, resident INTEGER,"
-        "heap INTEGER, editor INTEGER, sent INTEGER, received INTEGER) WITHOUT ROWID";
+        "heap INTEGER, editor INTEGER, sent INTEGER, received INTEGER) WITHOUT ROWID;"
+        "CREATE TABLE IF NOT EXISTS frame_samples("
+        "time REAL PRIMARY KEY, fps REAL, render REAL, peak REAL, gpu REAL) WITHOUT ROWID";
     int flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW;
     if (sqlite3_open_v2(file.fileSystemRepresentation, &db, flags, NULL) != SQLITE_OK ||
         sqlite3_exec(db, schema, NULL, NULL, NULL) != SQLITE_OK || !expire(db, now)) {
@@ -67,21 +74,28 @@ BOOL HGWriteInterval(sqlite3 *db, HGProfilerReading before, HGProfilerReading af
     return ok;
 }
 
-NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, uint64_t seconds, double end, double now) {
-    double duration = HGProfilerDuration(range);
-    if (!db || !duration || !isfinite(end) || !isfinite(now)) return nil;
-    NSUInteger count = HGProfilerBucketCount;
-    if (range == HGProfilerFiveMinutes) {
-        if (seconds != 1 && seconds != 2 && seconds != 3 && seconds != 5) return nil;
-        count = (NSUInteger)duration / seconds;
-    }
-    NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(HGProfilerBucket)];
-    HGProfilerBucket *buckets = data.mutableBytes;
-    const char *sql =
-        "SELECT CAST((?1-time)/?2 AS INTEGER), count(*), total(elapsed), avg(cpu), max(cpu),"
-        " avg(footprint), max(footprint), avg(resident), max(resident), avg(heap), max(heap),"
-        " avg(editor), max(editor), total(sent), total(received)"
-        " FROM samples WHERE time > ?3 AND time <= ?4 GROUP BY 1";
+static BOOL bindMetric(sqlite3_stmt *s, int column, double value) {
+    if (value == -1) return sqlite3_bind_null(s, column) == SQLITE_OK;
+    return value >= 0 && isfinite(value) && sqlite3_bind_double(s, column, value) == SQLITE_OK;
+}
+
+BOOL HGWriteFrameSample(sqlite3 *db, double time, double fps, double render, double peak, double gpu) {
+    if (!db || !isfinite(time) || (render == -1) != (peak == -1) || peak < render) return NO;
+    if (fps == -1 && render == -1 && gpu == -1) return YES;
+    const char *sql = "INSERT INTO frame_samples(time,fps,render,peak,gpu) VALUES(?,?,?,?,?)";
+    sqlite3_stmt *s = NULL;
+    BOOL ok = sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK &&
+              sqlite3_bind_double(s, 1, time) == SQLITE_OK &&
+              bindMetric(s, 2, fps) && bindMetric(s, 3, render) &&
+              bindMetric(s, 4, peak) && bindMetric(s, 5, gpu) &&
+              expire(db, time) && sqlite3_step(s) == SQLITE_DONE;
+    sqlite3_finalize(s);
+    return ok;
+}
+
+static BOOL readBuckets(sqlite3 *db, const char *sql, double end, double duration, double now,
+                        NSUInteger count, HGProfilerBucket *buckets,
+                        void (^load)(HGProfilerBucket *, sqlite3_stmt *)) {
     double start = fmax(end - duration, now - HGProfilerDuration(HGProfilerThreeDays));
     sqlite3_stmt *s = NULL;
     BOOL ok = sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK &&
@@ -93,7 +107,33 @@ NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, uint64_t seconds, doub
     while (ok && (rc = sqlite3_step(s)) == SQLITE_ROW) {
         int64_t age = sqlite3_column_int64(s, 0);
         if (age < 0 || (uint64_t)age >= count) break;
-        buckets[count - 1 - (NSUInteger)age] = (HGProfilerBucket){
+        load(&buckets[count - 1 - (NSUInteger)age], s);
+    }
+    sqlite3_finalize(s);
+    return rc == SQLITE_DONE;
+}
+
+NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, uint64_t seconds, double end, double now) {
+    double duration = HGProfilerDuration(range);
+    if (!db || !duration || !isfinite(end) || !isfinite(now)) return nil;
+    NSUInteger count = HGProfilerBucketCount;
+    if (range == HGProfilerFiveMinutes) {
+        if (seconds != 1 && seconds != 2 && seconds != 3 && seconds != 5) return nil;
+        count = (NSUInteger)duration / seconds;
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(HGProfilerBucket)];
+    HGProfilerBucket *buckets = data.mutableBytes;
+    const char *process =
+        "SELECT CAST((?1-time)/?2 AS INTEGER), count(*), total(elapsed), avg(cpu), max(cpu),"
+        " avg(footprint), max(footprint), avg(resident), max(resident), avg(heap), max(heap),"
+        " avg(editor), max(editor), total(sent), total(received)"
+        " FROM samples WHERE time > ?3 AND time <= ?4 GROUP BY 1";
+    const char *frames =
+        "SELECT CAST((?1-time)/?2 AS INTEGER), count(fps), avg(fps), max(fps),"
+        " count(render), avg(render), max(peak), count(gpu), avg(gpu), max(gpu)"
+        " FROM frame_samples WHERE time > ?3 AND time <= ?4 GROUP BY 1";
+    BOOL ok = readBuckets(db, process, end, duration, now, count, buckets, ^(HGProfilerBucket *b, sqlite3_stmt *s) {
+        *b = (HGProfilerBucket){
             .count = sqlite3_column_int64(s, 1),
             .elapsed = sqlite3_column_double(s, 2),
             .cpu = sqlite3_column_double(s, 3),
@@ -109,7 +149,18 @@ NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, uint64_t seconds, doub
             .sent = sqlite3_column_double(s, 13),
             .received = sqlite3_column_double(s, 14),
         };
-    }
-    sqlite3_finalize(s);
-    return rc == SQLITE_DONE ? data : nil;
+    });
+    if (!ok) return nil;
+    ok = readBuckets(db, frames, end, duration, now, count, buckets, ^(HGProfilerBucket *b, sqlite3_stmt *s) {
+        b->fpsCount = sqlite3_column_int64(s, 1);
+        b->fps = sqlite3_column_double(s, 2);
+        b->fpsMax = sqlite3_column_double(s, 3);
+        b->renderCount = sqlite3_column_int64(s, 4);
+        b->render = sqlite3_column_double(s, 5);
+        b->renderMax = sqlite3_column_double(s, 6);
+        b->gpuCount = sqlite3_column_int64(s, 7);
+        b->gpu = sqlite3_column_double(s, 8);
+        b->gpuMax = sqlite3_column_double(s, 9);
+    });
+    return ok ? data : nil;
 }

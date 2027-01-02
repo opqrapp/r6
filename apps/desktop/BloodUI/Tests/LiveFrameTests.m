@@ -51,11 +51,22 @@ void testLiveFrames(void) {
     assert(!sample.idle && sample.fps == 4 && sample.render == 4 && sample.peak == 7);
     assert(fabs(sample.gpu - 3) < 0.000001);
 
+    HGLiveFrameSample total = {.fps = -1, .render = -1, .gpu = -1, .peak = -1};
+    HGMergeFrameSample(&total, sample);
+    HGMergeFrameSample(&total, (HGLiveFrameSample){
+        .fps = 12, .render = 8, .peak = 8, .gpu = 6, .submissions = 1, .completions = 1
+    });
+    assert(total.fps == 16 && total.render == 5 && total.peak == 8);
+    assert(fabs(total.gpu - 4) < 0.000001);
+
     HGTestFrame *error = observe(stats);
     error.status = MTLCommandBufferStatusError;
     finish(error, 0, 102.6, 102.7);
     sample = [stats takeAt:103.5];
     assert(!sample.idle && sample.gpu == -1 && sample.fps == 0);
+
+    HGMergeFrameSample(&total, sample);
+    assert(total.fps == 16 && total.render == 5 && fabs(total.gpu - 4) < 0.000001);
 
     HGTestFrame *late = observe(stats);
     [stats recordRender:5 submitted:YES];
