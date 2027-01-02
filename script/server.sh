@@ -14,6 +14,6 @@ if [[ ${1:-} == dev ]]; then
   (cd apps/server && go build -o ../../.build/r6-sync-server .)
   fnox_command=(fnox)
   if ! command -v fnox >/dev/null; then fnox_command=(mise exec -- fnox); fi
-  exec "${fnox_command[@]}" exec -- .build/r6-sync-server -google-oauth "$oauth" -addr 127.0.0.1:8787 -data "$PWD/.build/dev-data"
+  exec "${fnox_command[@]}" exec -- .build/r6-sync-server -dev-feedback -google-oauth "$oauth" -addr 127.0.0.1:8787 -data "$PWD/.build/dev-data"
 fi
 exec uv run --script script/ops/server.py "$@"

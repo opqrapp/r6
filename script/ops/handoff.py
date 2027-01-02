@@ -38,12 +38,14 @@ def running(vm):
     return Running(*fields[:3])
 
 
-def activate(vm, stage, before, binary, *, transition=False):
+def activate(vm, stage, before, binary, *, transition=False, feedback=False):
     mode = "transition" if transition else "handoff"
     channel = vm.name.removeprefix("r6-")
     if channel not in ("beta", "prod"):
         raise SystemExit("서버 채널을 확인하세요.")
     command = ["sudo", "-n", "bash", "install.sh", channel, mode]
+    if feedback:
+        command.append("feedback")
     result = vm.run(command, cwd=stage, timeout=3600 if transition else 300)
     if result.exit_code == 75:
         raise SystemExit("전송 중이거나 상태를 확인할 수 없어 배포를 보류했습니다. 기존 서버를 유지합니다.")
@@ -97,11 +99,11 @@ def token_changed(vm, stage):
     return result.exit_code == 1
 
 
-def deploy(vm, bundle, proxy, token, *, transition=False):
+def deploy(vm, bundle, proxy, token, *, transition=False, feedback=None):
     if vm.name not in ("r6-beta", "r6-prod"):
         raise SystemExit("배포 대상 VM을 확인하세요.")
     binary = hashlib.sha256(bundle["r6-server"]).hexdigest()
-    with staged(vm, bundle, token) as stage:
+    with staged(vm, bundle, token, feedback=feedback) as stage:
         if transition:
             before = activate(vm, stage, None, binary, transition=True)
         else:
@@ -110,14 +112,14 @@ def deploy(vm, bundle, proxy, token, *, transition=False):
                 raise SystemExit("기존 인증 서버를 확인할 수 없습니다. 비공개 전환 상태를 확인하세요.")
         if vm.name == "r6-prod":
             if not transition:
-                activate(vm, stage, before, binary)
+                activate(vm, stage, before, binary, feedback=feedback is not None)
             return
         # Bootstrapping or changing credentials needs a second, observable restart.
         if not transition and token_changed(vm, stage):
-            before = activate(vm, stage, before, binary)
+            before = activate(vm, stage, before, binary, feedback=feedback is not None)
         headers = {"Authorization": "Bearer " + token}
         if proxy:
             headers["X-Exedev-Authorization"] = "Bearer " + proxy
         with httpx.Client(base_url=vm.https_url, headers=headers, follow_redirects=False) as http:
-            observe(http, lambda: activate(vm, stage, before, binary))
+            observe(http, lambda: activate(vm, stage, before, binary, feedback=feedback is not None))
         print("베타 소켓 인계와 HTTPS 연속 요청 검사 통과")

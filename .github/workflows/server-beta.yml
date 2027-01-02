@@ -74,4 +74,8 @@ jobs:
           R6_VM_VISIBILITY: ${{ vars.R6_VM_VISIBILITY }}
           EXE_VM_TOKEN: ${{ secrets.EXE_VM_TOKEN }}
           R6_PROBE_TOKEN: ${{ secrets.R6_PROBE_TOKEN }}
+          R6_FEEDBACK_GITHUB_APP_ID: ${{ secrets.R6_FEEDBACK_GITHUB_APP_ID }}
+          R6_FEEDBACK_GITHUB_INSTALLATION_ID: ${{ secrets.R6_FEEDBACK_GITHUB_INSTALLATION_ID }}
+          R6_FEEDBACK_GITHUB_PRIVATE_KEY: ${{ secrets.R6_FEEDBACK_GITHUB_PRIVATE_KEY }}
+          R6_FEEDBACK_REVIEW_TOKEN: ${{ secrets.R6_FEEDBACK_REVIEW_TOKEN }}
         run: ./script/deploy.sh beta

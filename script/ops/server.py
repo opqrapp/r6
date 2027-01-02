@@ -61,7 +61,7 @@ def target_vm(client, channel, create, visibility):
     return vm
 
 
-def run(client, channel, action, *, ci_tokens=None, visibility="private"):
+def run(client, channel, action, *, ci_tokens=None, feedback=None, visibility="private"):
     if action in ("init", "transition") and visibility != "private":
         raise SystemExit("최초 설치와 전환은 비공개 VM에서만 가능합니다.")
     vm = target_vm(client, channel, action == "init", visibility)
@@ -104,12 +104,16 @@ def run(client, channel, action, *, ci_tokens=None, visibility="private"):
         # The standalone daily backup only ships server.py and release.py.
         from handoff import deploy
         if ci_tokens is not None:
+            if feedback is None:
+                raise SystemExit("CI 피드백 설정을 확인하세요.")
             # The installer can rotate the token. CI must authenticate with the existing one.
             with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
                 verify(http, proxy, token)
         bundle, digest = release(channel, ci=ci_tokens is not None)
         if action == "transition":
             deploy(vm, bundle, proxy, token, transition=True)
+        elif ci_tokens is not None:
+            deploy(vm, bundle, proxy, token, feedback=feedback)
         else:
             deploy(vm, bundle, proxy, token)
     with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
@@ -144,11 +148,14 @@ def main():
     actions = os.getenv("GITHUB_ACTIONS") == "true"
     target = os.getenv("R6_CI_DEPLOY")
     ci_tokens = None
+    feedback = None
     if actions or target is not None:
         if not actions or args.action != "deploy" or target != args.channel:
             raise SystemExit("GitHub Actions의 R6_CI_DEPLOY와 배포 명령을 확인하세요.")
         # Keep credentials out of the Go build and other subprocesses.
         token, proxy, probe = (os.environ.pop(key, "") for key in KEYS)
+        from feedback import read_feedback
+        feedback = read_feedback(args.channel)
         args.visibility = os.getenv("R6_VM_VISIBILITY")
         if args.visibility not in ("private", "public"):
             raise SystemExit("GitHub 환경의 R6_VM_VISIBILITY를 확인하세요.")
@@ -161,7 +168,7 @@ def main():
         if not token:
             raise SystemExit("workkit r6/infra에서 EXE_TOKEN을 등록하세요.")
     with exedev.Client(token=token) as client:
-        run(client, args.channel, args.action, ci_tokens=ci_tokens, visibility=args.visibility)
+        run(client, args.channel, args.action, ci_tokens=ci_tokens, feedback=feedback, visibility=args.visibility)
 
 
 if __name__ == "__main__":
