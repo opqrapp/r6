@@ -38,6 +38,9 @@ func (s *server) listWorkspaceInvitations(w http.ResponseWriter, r *http.Request
 		readFault(w, r, err)
 		return
 	}
+	if s.developmentLinks != nil {
+		s.developmentLinks.failures.annotate(list.Invitations)
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 

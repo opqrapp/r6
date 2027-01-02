@@ -165,17 +165,13 @@ func (s *server) deliverInvitation(parent context.Context, invitation *catalog.I
 		}
 		cancel()
 	}
-	if s.developmentLog != nil {
-		reason := status
-		switch {
-		case errors.Is(deliveryErr, errDevelopmentMailConfig):
-			reason = "mail-config"
-		case errors.Is(deliveryErr, invitemail.ErrRejected):
-			reason = "mail-rejected"
-		case deliveryErr != nil:
-			reason = "mail-failed"
-		}
-		s.developmentLog.Print("mail EVENT 0 ", reason)
+	var summary string
+	if deliveryErr != nil {
+		failure := invitemail.Diagnose(deliveryErr)
+		s.reportMailFailure(failure)
+		summary = failure.Summary()
+	} else if s.developmentLog != nil {
+		s.developmentLog.Print("mail EVENT 0 ", status)
 	}
 	ctx, cancel := context.WithTimeout(base, 5*time.Second)
 	defer cancel()
@@ -184,10 +180,24 @@ func (s *server) deliverInvitation(parent context.Context, invitation *catalog.I
 		finish = s.catalog.FinishWorkspaceInvitationMail
 	}
 	if err := finish(ctx, invitation.ID, status); err != nil {
-		log.Print("could not record invitation mail status")
+		s.reportMailFailure(invitemail.ErrRecord)
+		if summary == "" {
+			summary = invitemail.ErrRecord.Summary()
+		}
+	} else {
+		invitation.MailStatus = status
+	}
+	if s.developmentLinks != nil && invitation.WorkspaceID != "" && summary != "" {
+		s.developmentLinks.failures.remember(invitation.ID, summary)
+	}
+}
+
+func (s *server) reportMailFailure(failure invitemail.Failure) {
+	if s.developmentLog != nil {
+		s.developmentLog.Print(failure.Event())
 		return
 	}
-	invitation.MailStatus = status
+	log.Printf("invitation mail failure: reason=%s detail=%q", failure, failure.Summary())
 }
 
 func (s *server) resolveInvitation(w http.ResponseWriter, r *http.Request) {

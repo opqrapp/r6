@@ -119,3 +119,32 @@ func TestWorkspaceInvitationResendCancelDecline(t *testing.T) {
 	expect(t, requestAs(h, otherToken, "GET", prefix, ""), 404)
 	expect(t, call(h, "POST", workspaceInvitesPath, body), 409)
 }
+
+func TestWorkspaceMailFailureIsDevelopmentManagerOnly(t *testing.T) {
+	h := serve(t, t.TempDir())
+	expect(t, call(h, "POST", changes, seed), 200)
+	revision := accessResponse(t, call(h, "GET", prefix+"/access", "")).Revision
+	h.developmentLinks = &developmentLinks{}
+	h.sendInvitationMail = func(context.Context, catalog.Invitation) error { return errors.New("secret") }
+	sent := invitationResult(t, call(h, "POST", workspaceInvitesPath, workspaceInviteBody(revision)))
+	read := func() string { return expect(t, call(h, "GET", workspaceInvitesPath, ""), 200) }
+	raw := read()
+	if sent.MailFailure != "" || !strings.Contains(raw, `"mailFailure":"메일 발송 실패"`) || strings.Contains(raw, "secret") {
+		t.Fatal(raw)
+	}
+	login(t, h, "b", otherToken)
+	if got := workspaceInbox(t, h, otherToken); len(got) != 1 || got[0] != sent {
+		t.Fatal(got)
+	}
+	dev := h.developmentLinks
+	h.developmentLinks = nil
+	if strings.Contains(read(), "mailFailure") {
+		t.Fatal("production manager received development diagnostics")
+	}
+	h.developmentLinks = dev
+	h.sendInvitationMail = func(context.Context, catalog.Invitation) error { return nil }
+	expect(t, call(h, "POST", workspaceInvitesPath+"/"+sent.ID+"/resend", ""), 200)
+	if strings.Contains(read(), "mailFailure") {
+		t.Fatal("resend inherited stale diagnostic")
+	}
+}

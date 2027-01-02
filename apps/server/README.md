@@ -139,6 +139,10 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 
 두 목록 응답의 `invitations` 배열에는 `id`, `organizationID`, `organizationName`, `email`, `inviterEmail`, `expiresAt`(Unix 초), `replacesShares`, `mailStatus`가 들어갑니다. 기존 개별 공유의 유무는 수신자에게만 표시합니다. `mailStatus`는 발송 중(`sending`), 서비스 접수(`sent`), 실패(`failed`), 미설정(`disabled`)을 나타냅니다. 접수해도 받은편지함 도착은 보장되지 않습니다. 발송이 중단되면 2분 후부터 실패로 표시합니다. 메일 상태는 참여 권한에 영향을 주지 않습니다.
 
+개발 서버에서 워크스페이스 관리자가 `GET /v1/workspaces/{id}/invitations`로 조회하면 해당 초대에 `mailFailure`가 추가될 수 있습니다. 서버는 최근 워크스페이스 메일 실패 64건의 요약을 메모리에만 보관합니다. 재전송은 새 초대로 처리하며, 서버를 재시작하면 이전 요약은 사라집니다.
+
+서버 로그에는 실패 단계와 확인된 HTTP 상태, [Cloudflare 발송 API](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/)의 첫 오류 코드와 알려진 오류 키만 기록합니다. 개발 앱의 **보기 → 로그**에서도 확인할 수 있습니다. 주소, 초대 ID, 요청 URL, 토큰과 응답 원문은 기록하지 않습니다.
+
 [베타 메일 설정](../../docs/sync-environments.md#조직-초대-메일)을 적용한 베타 서버와 [동기화용 개발 앱의 전용 서버](../../docs/sync-environments.md#동기화용-개발-앱의-조직-초대-메일)가 조직과 워크스페이스 초대 메일을 보냅니다. 동기화용 개발 앱에서 초대를 보내면 해당 워크트리의 전용 앱 링크가 포함됩니다.
 
 ### 조직 에이전트

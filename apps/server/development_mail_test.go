@@ -1,16 +1,20 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"r6/server/internal/catalog"
 )
 
 const testDevScheme = "r6-com.opqrapp.r6.dev.00000000-0000-4000-8000-00000000000a.sync"
@@ -77,6 +81,9 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 			status = http.StatusForbidden
 		}
 		reply := fmt.Sprintf(`{"success":true,"result":{"queued":[%q]}}`, msg["to"])
+		if deliveries == 3 {
+			reply = `{"success":false,"errors":[{"code":10208,"message":"email.sending.error.email.recipient_plan_restricted"}]}`
+		}
 		if deliveries == 4 {
 			reply = `{"success":true,"result":{"suppressed_recipients":["f@example.invalid"]}}`
 		}
@@ -127,8 +134,8 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 	}
 	const sent = "R6LOG mail EVENT 0 sent\n"
 	const ok = "R6LOG invite POST 200 ok\n"
-	const want = sent + ok + ok + ok + sent + ok + "R6LOG mail EVENT 0 mail-failed\n" + ok +
-		"R6LOG mail EVENT 0 mail-rejected\n" + ok + "R6LOG mail EVENT 0 mail-config\n" + ok +
+	const want = sent + ok + ok + ok + sent + ok + "R6LOG mail EVENT 403 email.sending.error.email.recipient_plan_restricted 10208\n" + ok +
+		"R6LOG mail EVENT 200 mail-suppressed\n" + ok + "R6LOG mail EVENT 0 mail-config\n" + ok +
 		"R6LOG mail EVENT 0 disabled\n" + ok
 	if logs.String() != want {
 		t.Fatal(logs.String())
@@ -173,5 +180,18 @@ func TestDevelopmentMailIsolation(t *testing.T) {
 		if s.developmentLinks != nil || s.sendInvitationMail != nil {
 			t.Fatal(tc)
 		}
+	}
+}
+
+func TestDevelopmentMailRecordFailure(t *testing.T) {
+	h := serve(t, t.TempDir())
+	var logs strings.Builder
+	h.developmentLog = log.New(&logs, "R6LOG ", 0)
+	h.sendInvitationMail = func(context.Context, catalog.Invitation) error { return nil }
+	h.catalog.Close()
+	i := catalog.Invitation{ID: "private-id", MailStatus: "sending"}
+	h.deliverInvitation(t.Context(), &i)
+	if i.MailStatus != "sending" || logs.String() != "R6LOG mail EVENT 0 sent\nR6LOG mail EVENT 0 mail-record\n" {
+		t.Fatal(i.MailStatus, logs.String())
 	}
 }

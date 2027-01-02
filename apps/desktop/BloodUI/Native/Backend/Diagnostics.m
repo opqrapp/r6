@@ -88,13 +88,57 @@ static NSString *httpReason(NSInteger status) {
     }
 }
 
+// Same closed vocabulary as internal/invitemail. Never display an unrecognized key.
+static NSString *mailFailureTitle(NSString *reason) {
+    return @{
+        @"mail-config":@"fnox 설정 읽기 실패",
+        @"mail-config-timeout":@"fnox 설정 읽기 시간 초과",
+        @"mail-credentials":@"메일 계정 ID 또는 토큰 형식 오류",
+        @"mail-prepare":@"초대 메일 작성 오류",
+        @"mail-request":@"메일 요청 생성 실패",
+        @"mail-timeout":@"메일 전송 시간 초과",
+        @"mail-network":@"메일 서버 연결 실패",
+        @"mail-read":@"메일 응답 읽기 실패",
+        @"mail-read-timeout":@"메일 응답 읽기 시간 초과",
+        @"mail-response":@"잘못된 메일 응답",
+        @"mail-http":@"메일 서비스 HTTP 오류",
+        @"mail-auth":@"메일 서비스 인증 실패",
+        @"mail-forbidden":@"메일 서비스 접근 거부",
+        @"mail-limited":@"발송 요청 횟수 제한",
+        @"mail-provider":@"메일 서비스 요청 거절",
+        @"mail-rejected":@"수신자 접수 거절",
+        @"mail-bounced":@"메일 영구 반송",
+        @"mail-suppressed":@"수신자 발송 억제",
+        @"mail-record":@"발송 상태 저장 실패",
+        @"mail-failed":@"메일 발송 실패",
+        @"email.sending.error.invalid_request_schema":@"발송 요청 형식 오류",
+        @"email.sending.error.email.too_big":@"메일 크기 초과",
+        @"email.sending.error.email.no_content_length":@"메일 크기 정보 누락",
+        @"email.sending.error.email.invalid":@"메일 내용 오류",
+        @"email.sending.error.email.recipient_suppressed":@"발송 억제 대상",
+        @"email.sending.error.authentication.unauthorized":@"메일 API 토큰 인증 실패",
+        @"email.sending.error.authentication.bad_token_type":@"메일 API 토큰 종류 오류",
+        @"email.sending.error.authentication.forbidden":@"메일 토큰 발송 권한 없음",
+        @"email.sending.error.authentication.not_entitled":@"메일 서비스 사용 권한 없음",
+        @"email.sending.error.email.sending_disabled":@"계정 또는 도메인 발송 꺼짐",
+        @"email.sending.error.email.sender_not_configured":@"발신 도메인 미설정",
+        @"email.sending.error.email.account_suspended":@"계정 발송 정지",
+        @"email.sending.error.email.recipient_plan_restricted":@"요금제상 인증된 수신자만 허용",
+        @"email.sending.error.not_found":@"메일 서비스 대상 없음",
+        @"email.sending.error.email.sending_not_ready":@"발신 도메인 설정 진행 중",
+        @"email.sending.error.throttled":@"발송 요청 횟수 제한",
+        @"email.sending.error.internal_server":@"메일 서비스 내부 오류",
+        @"email.sending.error.not_implemented":@"메일 서비스 미지원 기능",
+        @"email.sending.error.authentication.upstream":@"메일 인증 서비스 장애",
+    }[reason];
+}
+
 static NSString *eventTitle(NSString *reason) {
     return @{@"ok":@"요청 완료", @"not-found":@"대상을 찾을 수 없음", @"invalid":@"요청 형식 오류",
              @"unauthorized":@"로그인 필요", @"forbidden":@"접근 권한 없음", @"conflict":@"변경 사항 충돌",
              @"limited":@"요청 횟수 제한", @"failure":@"요청 실패", @"started":@"개발 서버 시작",
              @"stopped":@"개발 서버 종료", @"sent":@"메일 발송 요청 접수", @"disabled":@"메일 발송 꺼짐",
-             @"mail-failed":@"메일 발송 실패", @"mail-config":@"메일 설정 확인 필요",
-             @"mail-rejected":@"발송 요청 거절", @"too-large":@"용량 제한 초과",
+             @"too-large":@"용량 제한 초과",
              @"timeout":@"응답 시간 초과", @"offline":@"연결 실패"}[reason];
 }
 
@@ -117,7 +161,6 @@ static NSString *requestDetail(NSString *area, NSString *method, NSString *reaso
         return @"공간 공유 상태 조회";
     }
     if ([area isEqual:@"mail"]) {
-        if ([reason isEqual:@"mail-config"]) return @"개발 서버의 메일 발송 설정을 확인하세요.";
         if ([reason isEqual:@"sent"]) return @"메일 서비스가 초대 메일 발송 요청을 접수했습니다.";
         return @"조직 관리에서 초대 상태를 확인하세요.";
     }
@@ -172,10 +215,24 @@ static void consumeLine(const char *bytes, size_t length) {
     if (length < 7 || memcmp(bytes, "R6LOG ", 6)) return;
     NSString *line = [[NSString alloc] initWithBytes:bytes length:length encoding:NSASCIIStringEncoding];
     NSArray<NSString *> *parts = [line componentsSeparatedByString:@" "];
-    if (parts.count != 5) return;
+    if (parts.count != 5 && parts.count != 6) return;
     NSInteger status = parts[3].integerValue;
     if (![parts[3] isEqual:@(status).stringValue] || (status != 0 && (status < 100 || status > 599))) return;
-    requestEvent(@"서버", parts[1], parts[2], status, parts[4]);
+    if ([parts[1] isEqual:@"mail"] && [parts[2] isEqual:@"EVENT"]) {
+        NSString *title = mailFailureTitle(parts[4]);
+        if (title) {
+            NSString *detail = parts[4];
+            if (parts.count == 6) {
+                NSInteger code = parts[5].integerValue;
+                if (!status || code < 1 || code > 999999 || ![parts[5] isEqual:@(code).stringValue]) return;
+                detail = [NSString stringWithFormat:@"Cloudflare %ld · %@", (long)code, detail];
+            }
+            NSString *http = status ? [NSString stringWithFormat:@"HTTP %ld", (long)status] : @"—";
+            record(@"서버", areaName(@"mail"), @"EVENT", http, @"오류", title, detail);
+            return;
+        }
+    }
+    if (parts.count == 5) requestEvent(@"서버", parts[1], parts[2], status, parts[4]);
 }
 
 void HGReadServerLogs(NSFileHandle *input) {

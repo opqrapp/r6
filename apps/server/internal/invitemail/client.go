@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -25,8 +24,6 @@ const (
 	downloads   = "https://github.com/opqrapp/r6/releases"
 	maxResponse = 64 << 10
 )
-
-var ErrRejected = errors.New("invitation recipient not accepted")
 
 var accountPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
@@ -53,7 +50,7 @@ func New(endpoint, accountID string) (*Client, error) {
 // NewDevelopment uses the fixed Cloudflare endpoint and links from the sync helper.
 func NewDevelopment(accountID, token, app, callback string) (*Client, error) {
 	if !accountPattern.MatchString(accountID) || !tokenPattern.MatchString(token) {
-		return nil, errors.New("invalid development email credentials")
+		return nil, ErrCredentials
 	}
 	c := newClient("https://api.cloudflare.com", accountID)
 	c.token, c.app, c.callback = token, app, callback
@@ -147,11 +144,11 @@ func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
 func (c *Client) Send(ctx context.Context, i catalog.Invitation) error {
 	payload, err := c.invitation(i)
 	if err != nil {
-		return err
+		return Failure{reason: "mail-prepare"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(payload))
 	if err != nil {
-		return errors.New("invalid invitation request")
+		return Failure{reason: "mail-request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.token != "" {
@@ -159,30 +156,11 @@ func (c *Client) Send(ctx context.Context, i catalog.Invitation) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("invitation request failed")
+		if timedOut(err) {
+			return Failure{reason: "mail-timeout"}
+		}
+		return Failure{reason: "mail-network"}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("invitation request returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	var reply struct {
-		Success bool `json:"success"`
-		Result  struct {
-			Delivered  []string `json:"delivered"`
-			Queued     []string `json:"queued"`
-			Bounced    []string `json:"permanent_bounces"`
-			Suppressed []string `json:"suppressed_recipients"`
-		} `json:"result"`
-	}
-	if err != nil || len(body) > maxResponse || json.Unmarshal(body, &reply) != nil || !reply.Success {
-		return errors.New("invalid invitation response")
-	}
-	r := reply.Result
-	if len(r.Bounced) == 0 && len(r.Suppressed) == 0 &&
-		(len(r.Delivered) == 1 && strings.EqualFold(r.Delivered[0], i.Email) ||
-			len(r.Queued) == 1 && strings.EqualFold(r.Queued[0], i.Email)) {
-		return nil
-	}
-	return ErrRejected
+	return deliveryResult(resp, i.Email)
 }

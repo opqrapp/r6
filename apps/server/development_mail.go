@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -12,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	"r6/server/internal/catalog"
@@ -21,12 +21,11 @@ import (
 // Set only by the development build scripts. No credential is built into the app.
 var developmentScheme, developmentFnox string
 
-var errDevelopmentMailConfig = errors.New("development mail configuration failed")
-
 var worktreeScheme = regexp.MustCompile(`^r6-com\.opqrapp\.r6\.dev\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.sync$`)
 
 type developmentLinks struct {
 	host, path, app string
+	failures        mailFailures
 }
 
 // The digest separates worktrees that reuse a port. The link carries no authority.
@@ -56,7 +55,7 @@ func (s *server) configureDevelopmentMail(host, scheme, fnox string) {
 	s.sendInvitationMail = func(ctx context.Context, invitation catalog.Invitation) error {
 		client, err := developmentClient(ctx, fnox, links)
 		if err != nil {
-			return errDevelopmentMailConfig
+			return err
 		}
 		return client.Send(ctx, invitation)
 	}
@@ -67,7 +66,7 @@ func (s *server) configureDevelopmentMail(host, scheme, fnox string) {
 func developmentClient(ctx context.Context, fnox string, links *developmentLinks) (*invitemail.Client, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, invitemail.ErrConfig
 	}
 	config := filepath.Join(home, "prjs/personal/workkit/projects/r6/dev-email/fnox.toml")
 	cmd := exec.CommandContext(ctx, fnox, "--no-daemon", "--config", config, "export", "-f", "json",
@@ -83,7 +82,38 @@ func developmentClient(ctx context.Context, fnox string, links *developmentLinks
 	}
 	data, err := cmd.Output()
 	if err != nil || json.Unmarshal(data, &result) != nil {
-		return nil, fmt.Errorf("cannot load workkit r6/dev-email")
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, invitemail.ErrConfigTimeout
+		}
+		return nil, invitemail.ErrConfig
 	}
 	return invitemail.NewDevelopment(result.Secrets.Account, result.Secrets.Token, links.app, "http://"+links.host+links.path)
+}
+
+// Every resend has a fresh ID. Keep only the most recent failures in this helper process.
+type mailFailures struct {
+	mu     sync.Mutex
+	recent [64]struct{ id, summary string }
+	next   int
+}
+
+func (m *mailFailures) remember(id, summary string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recent[m.next].id = id
+	m.recent[m.next].summary = summary
+	m.next = (m.next + 1) % len(m.recent)
+}
+
+func (m *mailFailures) annotate(invitations []catalog.Invitation) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range invitations {
+		for _, failure := range m.recent {
+			if failure.id == invitations[i].ID {
+				invitations[i].MailFailure = failure.summary
+				break
+			}
+		}
+	}
 }

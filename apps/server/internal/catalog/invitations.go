@@ -26,6 +26,7 @@ type Invitation struct {
 	InviterEmail     string         `json:"inviterEmail"`
 	Message          string         `json:"message,omitempty"`
 	MailStatus       string         `json:"mailStatus"`
+	MailFailure      string         `json:"mailFailure,omitempty"` // Populated only in the development workspace manager response.
 	ExpiresAt        int64          `json:"expiresAt"`
 	ReplacesShares   bool           `json:"replacesShares"`
 }
