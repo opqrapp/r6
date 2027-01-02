@@ -242,6 +242,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if (e.op == .Undo || e.op == .Redo) && retained_step(app.docs[i], e.op == .Redo) &&
        !resume_history(mut app) { return false }
     if boundary_command(app.docs[i], e) is .Some(slide) && !slide_buffer(mut app, slide) { return false }
+    let keep_fold = e.op == .FoldRow && visible_fold(app, e.a)
     let ok = timed_command(mut app, e, text)
     if ok && (e.op == .Undo || e.op == .Redo) && i > 0 && !app.shell.file && missing_labels(app.docs[i]) {
         let _ = save_all(mut app)
@@ -278,6 +279,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     let selection_only = e.op == .Select || e.op == .SelectRange || e.op == .Move || e.op == .SelectAll ||
                          e.op == .Drag || e.op == .VisualMove || e.op == .Copy
     if !selection_only || marked || i == 0 { reflow(mut app) }
+    if ok && keep_fold { return true }
     if app.resizing.is_none() && app.row_drag.is_none() && e.op != .Drag { reveal(mut app) }
     ok
 }

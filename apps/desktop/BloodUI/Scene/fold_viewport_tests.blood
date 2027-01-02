@@ -1,0 +1,132 @@
+namespace outline
+
+test "repeated disclosure clicks keep the same target until typing reveals the offscreen caret" {
+    provide { Store, GlyphMeasure } {
+        let app = row_drag_sample(60)
+        let end = app.layout.length
+        assert select_input(mut app.docs[1].input, caret_at(end))
+        set_scroll(mut app, 12.0)
+        assert caret_box(app.layout, end).y > app.scroll + app.bounds.h
+        let x = app.bounds.x + app.layout.lines[1].gutter.left - 33.0
+        let y = app.bounds.y + app.layout.lines[1].y + app.layout.lines[1].h * 0.5 - app.scroll
+        for folded in [true, false, true, false] {
+            assert dispatch(mut app, marker_event(.MouseDown, 0, x, y), "")
+            assert app.row_drag == .Some(2) && app.row_disclosure
+            assert dispatch(mut app, marker_event(.MouseUp, 0, x, y), "")
+            assert app.docs[1].input.saved.folded.contains(2) == folded
+            assert app.docs[1].input.saved.selection.span == caret_at(app.layout.length)
+            assert hover_grip(app, x, y) == 2
+            assert app.bounds.y + app.layout.lines[1].y + app.layout.lines[1].h * 0.5 - app.scroll == y
+        }
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "끝")
+        assert app.docs[1].input.saved.tree.rows[59].text == "기록끝"
+        let caret = caret_box(app.layout, end + 1)
+        assert caret.y >= app.scroll && caret.y + caret.h <= app.scroll + app.bounds.h
+    }
+}
+
+test "a keyboard fold keeps a visible parent inside the usual caret reveal margin" {
+    provide { Store, GlyphMeasure } {
+        let app = row_drag_sample(60)
+        let start = app.layout.lines[1].row.start
+        assert select_input(mut app.docs[1].input, caret_at(start))
+        let offset = caret_box(app.layout, start).y - 3.0
+        set_scroll(mut app, offset)
+        assert app.scroll == offset && offset > 0.0
+        let y = app.layout.lines[1].y - app.scroll
+        assert dispatch(mut app, body_event(.KeyStroke, 1, 0, 0), "9")
+        assert app.docs[1].input.saved.folded.contains(2)
+        assert app.layout.lines[1].y - app.scroll == y
+        assert dispatch(mut app, body_event(.ToggleFold, 0, 0, 0), "")
+        assert !app.docs[1].input.saved.folded.contains(2)
+        assert app.layout.lines[1].y - app.scroll == y
+        assert app.docs[1].input.saved.selection.span == caret_at(start)
+    }
+}
+
+test "branch arrows hold a visible parent and reveal an offscreen target" {
+    provide { Store, GlyphMeasure } {
+        let app = row_drag_sample(60)
+        assert choose_branch(mut app.docs[1].input, 1, false, false)
+        let offset = app.layout.lines[1].y - 3.0
+        set_scroll(mut app, offset)
+        for direction in [CommandArg.MoveBackward, CommandArg.MoveForward] {
+            assert dispatch(mut app, motion_event(.Move, direction), "")
+            assert app.docs[1].input.saved.folded.contains(2) == (direction == .MoveBackward)
+            assert app.scroll == offset
+        }
+        set_scroll(mut app, 400.0)
+        assert !document_caret_visible(app)
+        assert dispatch(mut app, motion_event(.Move, .MoveBackward), "")
+        assert app.docs[1].input.saved.folded.contains(2) && document_caret_visible(app)
+    }
+}
+
+test "a wrapped last parent keeps its visible caret line when its bullet is above the viewport" {
+    provide { Store, GlyphMeasure } {
+        let rows: Vec<Row> = [
+            Row { id: 1, depth: 0, text: "위" },
+            Row { id: 2, depth: 0, text: "긴 부모 행을 여러 줄에 걸쳐 표시합니다. 긴 부모 행을 여러 줄에 걸쳐 표시합니다. 긴 부모 행을 여러 줄에 걸쳐 표시합니다. 긴 부모 행을 여러 줄에 걸쳐 표시합니다. 긴 부모 행을 여러 줄에 걸쳐 표시합니다." },
+            Row { id: 3, depth: 1, text: "아래" }
+        ]
+        let doc = sample("", "", move rows, caret_at(0), [])
+        let app = row_drag_sample(5)
+        app.docs[1].input = move doc.input
+        reflow(mut app)
+        let last = app.layout.lines.len() - 2
+        assert last > 1 && app.layout.lines[last].row.id == 2
+        let offset = app.layout.lines[last].y
+        assert select_input(mut app.docs[1].input, caret_at(app.layout.lines[last].range.start))
+        set_scroll(mut app, offset)
+        assert app.layout.lines[1].y + app.layout.lines[1].h <= app.scroll
+        for folded in [true, false] {
+            assert dispatch(mut app, body_event(.ToggleFold, 0, 0, 0), "")
+            assert app.docs[1].input.saved.folded.contains(2) == folded
+            assert app.scroll == offset && document_caret_visible(app)
+        }
+    }
+}
+
+test "a keyboard fold reveals the caret when only the top of a photo is visible" {
+    provide { Store, GlyphMeasure } {
+        let rows: Vec<Row> = []
+        for i in 1..=40 { rows.push(Row { id: i, depth: 0, text: "위" }) }
+        rows.push(Row { id: 41, depth: 0, text: "\u{e005}사진" })
+        rows.push(Row { id: 42, depth: 1, text: "자식" })
+        for i in 43..=80 { rows.push(Row { id: i, depth: 0, text: "아래" }) }
+        let doc = sample("", "", move rows, caret_at(0), [])
+        let app = row_drag_sample(5)
+        app.docs[1].input = move doc.input
+        let picture = Picture { document: 2, key: 9011, width: 800, height: 400, preferred: 240, caption: "사진 설명" }
+        app.docs[1].tokens = [Token { scalar: 0xe005, kind: 3, name: "사진.png", target: 0, image: .Some(picture) }]
+        reflow(mut app)
+        let start = app.layout.lines[40].row.start
+        assert select_input(mut app.docs[1].input, caret_at(start))
+        let offset = app.layout.lines[40].y + 40.0 - app.bounds.h
+        set_scroll(mut app, offset)
+        assert app.scroll == offset && app.layout.lines[40].h == 144.0
+        assert !document_caret_visible(app)
+        assert dispatch(mut app, body_event(.ToggleFold, 0, 0, 0), "")
+        assert app.docs[1].input.saved.folded.contains(41) && document_caret_visible(app)
+    }
+}
+
+test "branch arrows hold the selected parent after deselecting its child" {
+    provide { Store, GlyphMeasure } {
+        let app = row_drag_sample(60)
+        let offset = app.layout.lines[1].y - 3.0
+        set_scroll(mut app, offset)
+        for index in [1u64, 2, 2] {
+            let x = app.bounds.x + app.layout.lines[index].x + 1.0
+            let y = app.bounds.y + app.layout.lines[index].y + 12.0 - app.scroll
+            assert dispatch(mut app, marker_event(.MouseDown, 4, x, y), "")
+            assert dispatch(mut app, marker_event(.MouseUp, 4, x, y), "")
+        }
+        assert app.docs[1].input.branches.ids == [2]
+        assert app.docs[1].input.saved.selection.span == caret_at(app.layout.lines[2].row.start)
+        assert dispatch(mut app, body_event(.KeyStroke, 1, 0, 0), "9")
+        assert app.docs[1].input.saved.folded.contains(2) && app.scroll == offset
+        assert dispatch(mut app, motion_event(.Move, .MoveForward), "")
+        assert !app.docs[1].input.saved.folded.contains(2) && app.scroll == offset
+    }
+}

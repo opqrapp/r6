@@ -1,0 +1,45 @@
+namespace outline
+
+// Resolve the single target before folding can hide an endpoint of the selection.
+priv fn fold_target(app: Editor, op: CommandOp, arg: CommandArg) -> Option<u64> {
+    if op != .Fold && op != .ToggleFold { return .None }
+    if arg == .CollapseAll || arg == .ExpandAll { return .None }
+    let i = selected_index(app)?
+    let input: view Input = app.docs[i].input
+    if input.base.lines.is_empty() { return .None }
+    let (first, last) = selected_lines(input)
+    if op == .Fold {
+        if branch_mode(input) {
+            if input.branches.ids.len() != 1 { return .None }
+            return .Some(input.branches.ids[0])
+        }
+        if first != last { return .None }
+    }
+    .Some(input.base.lines[first].id)
+}
+
+priv fn invoked_fold_target(app: Editor, op: CommandOp, arg: CommandArg) -> Option<u64> {
+    if op == .Submit && app.shell.field == .Palette {
+        let hit = shell_submit(app.shell)?
+        return fold_target(app, hit.op, hit.a)
+    }
+    fold_target(app, op, arg)
+}
+
+// Reflow already clamps the old offset. Don't add a caret margin to a visible fold.
+priv fn visible_fold(app: Editor, id: u64) -> bool {
+    if app.active == 0 { return false }
+    let .Some(entry) = app.layout.cache.get_view(id) else { return false }
+    let first: view Fragment = app.layout.lines[entry.first]
+    // Match draw_marker even when an image stretches the first fragment.
+    let mid = first.y + first.h * 0.5
+    let radius = if first.row.folded { 9.0 } else { 3.5 }
+    let bottom = app.scroll + app.bounds.h
+    if mid + radius > app.scroll && mid - radius < bottom { return true }
+    let selection = current_selection(app.docs[app.active].input)
+    let at = active_end(selection)
+    let last: view Fragment = app.layout.lines[entry.stop - 1]
+    if at < first.range.start || at > last.range.start + last.range.len { return false }
+    let box = caret_box(app.layout, at, selection.affinity)
+    box.y + box.h > app.scroll && box.y < bottom
+}

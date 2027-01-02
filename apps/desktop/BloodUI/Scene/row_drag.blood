@@ -153,6 +153,7 @@ priv fn row_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { GlyphM
     if e.op == .Drag { return .Some(drag_row(mut app, e)) }
     if e.op == .MouseUp {
         let dragged = started_drag(app, e)
+        let focus_branch = !dragged && !app.row_disclosure
         let ok = drop_row(mut app, e)
         if ok {
             if dragged {
@@ -161,7 +162,7 @@ priv fn row_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { GlyphM
                 if app.shell.file { app.shell.message = "저장 대기" }
             }
             reflow(mut app)
-            if !dragged { reveal(mut app) }
+            if focus_branch { reveal(mut app) }
         }
         app.layout.hover_row = hover_grip(app, e.x, e.y)
         return .Some(true)

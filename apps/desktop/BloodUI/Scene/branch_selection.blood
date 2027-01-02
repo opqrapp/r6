@@ -31,6 +31,15 @@ priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs
         app.dragging = false
         return .Some(choose_branch(mut app.docs[i].input, line, extend, toggle))
     }
+    let keep_fold = false
+    if horizontal_move(e) && app.docs[i].input.branches.ids.len() == 1 {
+        let input: view Input = app.docs[i].input
+        let row = input.base.lines[line_at(input.base, input.saved.selection.span.start)]
+        // outline_left checks the caret row, but branch_folds acts on the selected branch.
+        if e.arg == .MoveForward || (row.parent && !row.folded) {
+            keep_fold = visible_fold(app, input.branches.ids[0])
+        }
+    }
     let version = app.docs[i].input.version
     let .Some(ok) = branch_input(mut app.docs[i].input, e, text, app.writable) else { return .None }
     if ok {
@@ -39,7 +48,10 @@ priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs
             pin_preview(mut app.shell, id)
             if app.shell.file { app.shell.message = "저장 대기" }
         }
-        if e.op != .Copy { reflow(mut app); reveal(mut app) }
+        if e.op != .Copy {
+            reflow(mut app)
+            if !keep_fold { reveal(mut app) }
+        }
     }
     .Some(ok)
 }
