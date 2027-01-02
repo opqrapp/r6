@@ -4,6 +4,11 @@ cd "$(dirname "$0")/../.."
 export PATH="$PATH:$HOME/.blood/bin"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/r6-updates.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
+for name in UpdateSchedule; do
+    xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -Iapps/desktop/BloodUI/Native \
+        "Tests/DesktopUpdates/$name.m" -o "$stage/$name"
+    "$stage/$name"
+done
 for file in packages/outline/*.blood; do
     [[ $file == *_tests.blood ]] || cp "$file" "$stage/"
 done

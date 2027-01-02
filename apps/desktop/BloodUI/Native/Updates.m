@@ -34,6 +34,7 @@ uint64_t dp_update_session(uint64_t op, bool dirty) {
 #import "InputView.h"
 #import "ProfilerCounters.h"
 #import <Sparkle/Sparkle.h>
+#import "UpdateSchedule.h"
 
 extern uint64_t dp_update_server(uint8_t *address, size_t capacity);
 static NSString *const betaKey = @"r6.updates.includesBeta";
@@ -55,6 +56,7 @@ typedef NS_ENUM(uint64_t, UpdateReply) {
 @property(nonatomic) BOOL dispatching;
 @property(nonatomic) BOOL dirty;
 @property(nonatomic, strong) SPUUpdater *updater;
+@property(nonatomic, strong) NSTimer *checkTimer;
 @property(nonatomic, copy) void (^reply)(SPUUserUpdateChoice);
 @property(nonatomic, copy) void (^cancel)(void);
 @property(nonatomic, copy) void (^retryQuit)(void);
@@ -207,6 +209,7 @@ static NSData *versionData(SUAppcastItem *item) {
 @end
 
 void dp_updates_start(uint64_t editor) {
+    if (driver) return;
     NSBundle *bundle = NSBundle.mainBundle;
     uint8_t address[256] = {0};
     uint64_t server = dp_update_server(address, sizeof(address));
@@ -226,9 +229,13 @@ void dp_updates_start(uint64_t editor) {
     NSError *error = nil;
     if (![driver.updater startUpdater:&error]) {
         [driver event:Failed value:0 data:[error.localizedDescription dataUsingEncoding:NSUTF8StringEncoding]];
-    } else if (driver.updater.automaticallyChecksForUpdates && !driver.updater.sessionInProgress) {
-        // Sparkle schedules its first cycle on the next run loop if still idle.
-        [driver.updater checkForUpdatesInBackground];
+    } else {
+        NSTimeInterval interval = [[bundle objectForInfoDictionaryKey:@"R6UpdateCheckInterval"] doubleValue];
+        driver.checkTimer = HGStartUpdateChecks(driver.updater, interval, ^BOOL{
+            // Refresh the busy flag before checking for a pending installation.
+            [driver event:Refresh];
+            return hg_update_flag(driver.session, 2);
+        });
     }
 }
 
@@ -246,6 +253,7 @@ bool canSwitchUpdateServer(void) {
 }
 
 void dp_updates_stop(void) {
+    [driver.checkTimer invalidate];
     if (driver.session) hg_update_close(driver.session);
     driver = nil;
 }
