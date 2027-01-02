@@ -3,6 +3,7 @@
 #import "outline.h"
 #import "StoreCodes.h"
 
+extern CGImageRef dp_feedback_thumbnail(uint64_t key) CF_RETURNS_RETAINED;
 extern CGImageRef dp_account_image(uint64_t key);
 
 // Owned by the AppKit thread. Worker tasks receive a serialized snapshot.
@@ -22,6 +23,7 @@ uint64_t dp_result(uint8_t *bytes, size_t count) {
 }
 
 CGImageRef dp_thumbnail(uint64_t document, uint64_t key) {
+    if (document == UINT64_MAX) return dp_feedback_thumbnail(key);
     if (document) return (CGImageRef)(uintptr_t)r6_backend_thumbnail(dp_backend_handle(), document, key);
     CGImageRef image = dp_account_image(key);
     return image ? CGImageRetain(image) : NULL;

@@ -1,6 +1,10 @@
 namespace outline
 
 priv extern service Store {
+    fn feedback_info(mut out: [u8]) -> u64 = "dp_feedback_info";
+    fn feedback_canvas(width: f64, height: f64) -> u64 = "dp_feedback_canvas";
+    fn feedback_finish(canvas: u64, window: u64, shot: u64) -> u64 = "dp_feedback_finish";
+    fn feedback_release(key: u64) = "dp_feedback_release";
     fn update_session(op: u64, dirty: bool) -> u64 = "dp_update_session";
     fn update_bytes(amount: u64, mut out: [u8]) -> u64 = "dp_update_bytes";
     fn shortcut_sync() -> bool = "dp_shortcut_sync";

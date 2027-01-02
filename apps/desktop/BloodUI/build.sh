@@ -80,7 +80,7 @@ if [[ -z ${1:-} ]]; then
     xcrun make -s -f "$ui/Native.mk" -j8 ui="$ui" mac="$mac" out="$out" flags="${flags[*]}" objects="${objects[*]}"
 
 fi
-xcrun clang "${flags[@]}" ${extra[@]+"${extra[@]}"} -framework AppKit -framework Foundation \
+xcrun clang "${flags[@]}" ${extra[@]+"${extra[@]}"} -framework AppKit -framework Carbon -framework Foundation \
   "${objects[@]}" "$out/liboutline.a" -lsqlite3 -lxml2 -framework Network -framework Security -framework Metal -framework Quartz -framework QuartzCore -framework CoreText \
   -framework CoreVideo -framework IOSurface -framework ImageIO -framework UniformTypeIdentifiers \
   -Xlinker -dead_strip -o "$binary"

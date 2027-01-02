@@ -4,6 +4,7 @@ priv shareable extern service DocumentImages {
     fn ext(mime: [u8], name: [u8], mut out: [u8]) -> u64 = "dp_attachment_extension"
     fn export_copy(source: [u8], target: [u8]) -> bool = "dp_attachment_export"
     fn bytes(key: u64, mut out: [u8]) -> u64 = "dp_image_bytes"
+    fn feedback_photo(window: u64, key: u64, mut out: [u8]) -> u64 = "dp_feedback_photo"
     fn check(data: [u8], kind: u64) -> u64 = "dp_image_check"
     fn dimensions(path: [u8], mut info: [u64]) -> bool = "dp_document_size"
     fn thumbnail(path: [u8]) -> u64 = "dp_document_thumbnail"

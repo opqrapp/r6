@@ -1,6 +1,7 @@
 namespace outline
 
 priv shareable extern service Workers {
+    fn clear_feedback(window: u64) = "dp_feedback_close"
     fn submit(key: u64, kind: u64, input: [u8]) -> bool = "dp_worker_submit"
     fn finish(key: u64, output: [u8]) = "dp_worker_finish"
     fn notify_startup(key: u64) = "dp_worker_notify_startup"

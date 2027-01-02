@@ -51,7 +51,7 @@ test "workspace tab restoration rebinds a cold package and rejects a different g
     }
 }
 
-test "workspace tab restoration offline reopens only authorized cached member and guest packages" {
+test "workspace tab restoration offline and feedback photos use only authorized cached member and guest packages" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
         let root = scratch_folder()?
         defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
@@ -108,6 +108,21 @@ test "workspace tab restoration offline reopens only authorized cached member an
             let _ = b.library.pending_roles.remove(group.id)
             assert !b.documents.contains(handle) && restore_tab_document(mut b, handle, request)?.contains("다른 문서")
             assert b.active == start && b.documents.contains(handle)
+            let active = named_item(call_desktop(mut b, .Catalog)?, "기본 문서")?.id
+            let _ = call_desktop(mut b, .OpenDocument, active)?
+            let documents: Vec<u64> = [active, handle]
+            let panes = std.json.encode(documents)
+            let revision = b.access_revision
+            assert call_desktop(mut b, .FeedbackPhotoAccess, revision, .None, panes)? == "allowed"
+            let _ = b.library.pending_roles.insert(group.id.clone())
+            assert (try call_desktop(mut b, .FeedbackPhotoAccess, revision, .None, panes)).is_err()
+            let _ = b.library.pending_roles.remove(group.id)
+            let _ = b.library.denied.insert(other.id.clone())
+            assert (try call_desktop(mut b, .FeedbackPhotoAccess, revision, .None, panes)).is_err()
+            let _ = b.library.denied.remove(other.id)
+            let owner = space_index(b, space_for(b, handle))?
+            b.spaces[owner].grant = "changed"
+            assert (try call_desktop(mut b, .FeedbackPhotoAccess, revision, .None, panes)).is_err()
         }
     }
 }

@@ -1,0 +1,114 @@
+namespace outline
+
+priv const FEEDBACK_WORKER: u64 = 13
+
+@derive(std.Json)
+priv struct FeedbackJob {
+    api: AccountAPI
+    window: u64
+    task: FeedbackRequest
+    check: bool
+}
+
+@derive(std.Json)
+priv struct FeedbackUpload {
+    id: str
+    message: str
+    category: str
+    diagnostics: Map<str, str>
+    photo: str
+    @std.Json(omit_empty)
+    githubPhoto: Option<bool> = .None
+    @std.Json(omit_empty)
+    performance: Option<str> = .None
+    text: str
+}
+
+@derive(std.Json)
+priv struct FeedbackReceipt { receipt: str }
+
+priv fn valid_feedback(task: FeedbackRequest) -> bool {
+    if !is_uuid(task.id) || task.message.trim().is_empty() || task.message.len() > 8192 || task.text.len() > 65536 {
+        return false
+    }
+    if task.performance.len() > 4096 || (!task.performance.is_empty() && !task.diagnostics.contains("history")) {
+        return false
+    }
+    match task.category { "" | "bug" | "performance" | "idea" | "other" => {}, _ => return false }
+    for field in task.diagnostics.keys_view() {
+        match field {
+            "app" | "device" | "display" | "system" | "process" | "editor" | "sync" | "note" | "history" => {}
+            _ => return false
+        }
+    }
+    for value in task.diagnostics.values_view() { if value.len() > 512 { return false } }
+    true
+}
+
+priv fn feedback_upload(window: u64, task: FeedbackRequest) -> str needs { DocumentImages } fails { Issue } {
+    let photo = ""
+    if task.photo != 0 {
+        let bytes = Vec.new<u8>()
+        let n = DocumentImages.feedback_photo(window, task.photo, mut bytes)
+        if n == 0 || n > (8u64 << 20) { fail invalid_picture() }
+        bytes = Vec.filled<u8>(n, 0)
+        if DocumentImages.feedback_photo(window, task.photo, mut bytes) != n { fail invalid_picture() }
+        photo = std.enc.base64_str(bytes, .Standard)
+    }
+    std.json.encode(FeedbackUpload {
+        id: task.id.clone(), message: task.message.clone(), category: task.category.clone(),
+        diagnostics: task.diagnostics.clone(), photo, text: task.text.clone(),
+        githubPhoto: if task.photo != 0 { .Some(true) } else { .None },
+        performance: if task.diagnostics.contains("history") && !task.performance.is_empty() {
+            .Some(task.performance.clone())
+        } else { .None }
+    })
+}
+
+priv fn feedback_response(status: i64, bytes: [u8], check: bool) -> FeedbackReply {
+    if status >= 200 && status <= 299 {
+        let .Ok(data) = try std.json.decode_bytes<FeedbackReceipt>(bytes) else { return feedback_uncertain() }
+        if data.receipt.len() > 80 || !(data.receipt.starts_with("FB-") || data.receipt.starts_with("LOCAL-")) {
+            return feedback_uncertain()
+        }
+        return FeedbackReply { state: .Accepted, receipt: data.receipt.clone() }
+    }
+    // A lost acknowledgement is never grounds for another POST. Only an
+    // authenticated negative lookup or an explicit rejection permits retry.
+    if check && status != 404 { return feedback_uncertain() }
+    let error = match status {
+        400 => "내용과 첨부를 확인해 주세요."
+        401 | 403 => "로그인 상태와 권한을 확인해 주세요."
+        404 => if check { "접수되지 않았습니다. 다시 보내 주세요." } else { "피드백 서버를 찾을 수 없습니다." }
+        409 => "이 요청 번호로 다른 내용이 접수되었습니다. 창을 닫고 피드백을 다시 열어 주세요."
+        413 => "첨부가 너무 큽니다. 크기를 줄여 주세요."
+        429 => "잠시 후 다시 시도해 주세요."
+        503 => "현재 피드백을 받지 않습니다. 잠시 후 다시 시도해 주세요."
+        _ => return feedback_uncertain()
+    }
+    FeedbackReply { state: .Failed, error }
+}
+
+priv fn feedback_exchange(key: u64, job: FeedbackJob) -> FeedbackReply needs { HTTP, DocumentImages, Workers } {
+    if !is_uuid(job.task.id) || job.api.token.is_empty() || job.api.server.is_empty() { return feedback_uncertain() }
+    let path = if job.check { "feedback/${job.task.id}" } else { "feedback" }
+    let request = HttpRequest {
+        method: if job.check { "GET" } else { "POST" }, url: "${job.api.server}/v1/$path",
+        token: job.api.token.clone(), worktree: job.api.worktree.clone(), max_bytes: 8192, timeout: 20
+    }
+    let body = ""
+    if !job.check {
+        let .Ok(data) = try feedback_upload(job.window, job.task) else {
+            return FeedbackReply { state: .Failed, error: "창 사진을 다시 선택해 주세요." }
+        }
+        body = move data
+    }
+    if worker_cancelled(key) { return feedback_uncertain() }
+    let .Ok(reply) = try http_send(request, std.bytes.of_str(body)) else { return feedback_uncertain() }
+    feedback_response(reply.status, reply.body, job.check)
+}
+
+priv fn feedback_work(key: u64, payload: str) -> str needs { HTTP, DocumentImages, Workers } {
+    let .Ok(job) = try std.json.decode<FeedbackJob>(payload) else { return std.json.encode(feedback_uncertain()) }
+    std.json.encode(feedback_exchange(key, job))
+}

@@ -1,4 +1,7 @@
 #import "TabPreview.h"
+#import "StoreCodes.h"
+
+extern void dp_feedback_close(uint64_t window);
 
 // A detached tab has another AppKit window, but the same Blood editor handle.
 // Dispatch stays on the main thread and never nests calls to a mutable editor.
@@ -28,6 +31,8 @@ static BOOL refreshing;
     return YES;
 }
 - (void)windowWillClose:(NSNotification *)note {
+    dp_feedback_close(_view.workspaceID);
+    dp_service(HGStoreCloseFeedback, _view.workspaceID, 0, NULL, 0);
     [_view disconnectKeys];
     _window.delegate = nil;
     _window.contentView = nil;

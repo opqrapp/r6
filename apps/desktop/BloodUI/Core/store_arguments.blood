@@ -20,7 +20,8 @@ priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue
             1 => if id == 0 { .RetryStartup } else { fail invalid_entry() }
             _ => fail invalid_entry()
         }
-        .Archive | .PollArchive => if raw == 0 { .None } else { fail invalid_entry() }
+        .FeedbackEnvironment | .FeedbackPhotoAccess | .CloseFeedback | .Archive | .PollArchive |
+        .NewFeedback | .SendFeedback | .PollFeedback | .CheckFeedback => if raw == 0 { .None } else { fail invalid_entry() }
         .PollPanel | .CloseOrganizationRead => {
             let .Some(kind) = panel_kind(raw) else { fail invalid_entry() }
             .Panel(kind)

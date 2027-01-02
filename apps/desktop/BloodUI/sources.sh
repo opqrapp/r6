@@ -3,7 +3,7 @@
 desktop_sources() {
     local src=$1
     sources=(packages/outline/*.blood
-             "$src"/{Core,Scene,Shell,Editor,Inspection,Profiling,Components,Services,Storage,Backend,Sync,Private,Account,Search,Transfer}/*.blood
+             "$src"/{Core,Scene,Shell,Editor,Inspection,Profiling,Feedback,Components,Services,Storage,Backend,Sync,Private,Account,Search,Transfer}/*.blood
              "$src"/Tests/fixtures.blood)
 }
 

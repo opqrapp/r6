@@ -1,0 +1,204 @@
+namespace outline
+
+@derive(std.Json)
+priv struct FeedbackRequest {
+    id: str
+    message: str = ""
+    category: str = ""
+    diagnostics: Map<str, str> = Map.new<str, str>()
+    photo: u64 = 0
+    performance: str = ""
+    text: str = ""
+}
+
+@derive(Copy, Eq, std.Json)
+priv enum FeedbackStatus { Sending, Checking, Accepted, Failed, Unknown }
+
+@derive(std.Json)
+priv struct FeedbackReply {
+    state: FeedbackStatus
+    receipt: str = ""
+    error: str = ""
+}
+
+// Keep credentials on the service side. A draft never changes accounts or
+// destinations, even if a window stays parked through a login transition.
+priv struct FeedbackSession {
+    window: u64
+    organization: str
+    user: str
+    server: str
+    worker: u64 = 0
+    reply: FeedbackReply = FeedbackReply { state: .Failed }
+}
+
+priv fn feedback_id(window: u64) -> str needs { Store } {
+    let (ok, id) = request(.NewFeedback, window, .None, "")
+    if ok && is_uuid(id) { id } else { "" }
+}
+
+priv fn feedback_uncertain() -> FeedbackReply {
+    FeedbackReply { state: .Unknown, error: "접수 여부를 확인할 수 없습니다. 다시 확인해 주세요." }
+}
+
+priv fn feedback_call(op: StoreOp, window: u64, data: str) -> FeedbackReply needs { Store } {
+    let (ok, result) = request(op, window, .None, data)
+    if !ok && op == .SendFeedback { return FeedbackReply { state: .Failed, error: result } }
+    if ok && (try std.json.decode<FeedbackReply>(result)) is .Ok(reply) { return reply.clone() }
+    feedback_uncertain()
+}
+
+priv fn feedback_send(window: u64, task: FeedbackRequest) -> FeedbackReply needs { Store } {
+    feedback_call(.SendFeedback, window, std.json.encode(task))
+}
+
+priv fn feedback_poll(window: u64, id: str) -> FeedbackReply needs { Store } {
+    feedback_call(.PollFeedback, window, id)
+}
+
+priv fn feedback_check(window: u64, id: str) -> FeedbackReply needs { Store } {
+    feedback_call(.CheckFeedback, window, id)
+}
+
+// Session expiry and explicit logout are different. A suspended check keeps
+// only the routing metadata and UUID, never a token, POST body or image.
+priv fn feedback_interrupt(mut b: Backend) needs { Workers } {
+    let interrupted = Vec.new<str>()
+    for id in b.feedback.keys_view() {
+        let .Some(session) = b.feedback.get_view(id) else { continue }
+        Workers.clear_feedback(session.window)
+        if session.worker != 0 { interrupted.push(id.clone()) }
+    }
+    for id in interrupted {
+        let .Some(session) = b.feedback.lookup(id) else { continue }
+        worker_cancel(session.worker)
+        session.worker = 0
+        session.reply = FeedbackReply { state: .Checking }
+        b.feedback.insert(id.clone(), move session)
+    }
+}
+
+priv fn feedback_reset(mut b: Backend, window: Option<u64> = .None) needs { Workers } {
+    let removed = Vec.new<str>()
+    for id in b.feedback.keys_view() {
+        let .Some(session) = b.feedback.get_view(id) else { continue }
+        if window.is_none() || window == .Some(session.window) { removed.push(id.clone()) }
+    }
+    for id in removed {
+        let .Some(session) = b.feedback.remove(id) else { continue }
+        if session.worker != 0 { worker_cancel(session.worker) }
+        Workers.clear_feedback(session.window)
+    }
+}
+
+priv fn feedback_owner(b: Backend, session: FeedbackSession) -> bool {
+    session.user == b.api.user && session.server == b.api.server
+}
+
+priv fn feedback_confirm_owner(mut b: Backend) needs { Workers } {
+    let changed = for item in b.feedback.values_view() { break !feedback_owner(b, item) } else { false }
+    if changed { feedback_reset(mut b) }
+}
+
+// The editor parks one shell per organization in each window. Retire only
+// its own previous draft; other shells may still be awaiting a receipt.
+priv fn feedback_new(mut b: Backend, window: u64) -> str needs { RankEntropy, Workers } fails { Issue } {
+    feedback_confirm_owner(mut b)
+    let previous = ""
+    for id in b.feedback.keys_view() {
+        let .Some(item) = b.feedback.get_view(id) else { continue }
+        if item.window == window && item.organization == b.organization {
+            if item.worker != 0 || item.reply.state == .Checking || item.reply.state == .Unknown { fail invalid_entry() }
+            previous = id.clone()
+            break
+        }
+    }
+    if !previous.is_empty() { let _ = b.feedback.remove(previous) }
+    let id = uuid()
+    b.feedback.insert(id.clone(), FeedbackSession {
+        window, organization: b.organization.clone(), user: b.api.user.clone(), server: b.api.server.clone()
+    })
+    id
+}
+
+priv fn feedback_launch(mut b: Backend, mut session: FeedbackSession, task: FeedbackRequest,
+                        state: FeedbackStatus) needs { Workers } fails { Issue } {
+    assert session.worker == 0 && (state == .Checking || state == .Sending)
+    let key = issue_id(mut b)
+    let work = FeedbackJob { api: b.api.clone(), window: session.window, task: task.clone(), check: state == .Checking }
+    worker_submit(key, FEEDBACK_WORKER, std.json.encode(work))?
+    session.worker = key
+    session.reply = FeedbackReply { state }
+}
+
+priv fn feedback_service(mut b: Backend, op: StoreOp, window: u64, value: str)
+        -> str needs { RankEntropy, Workers } fails { Issue } {
+    if b.phase != "ready" || b.api.token.is_empty() || b.api.user.is_empty() || b.api.server.is_empty() ||
+       b.auth.stage == "logout" { fail account_authentication() }
+    if op == .NewFeedback { return feedback_new(mut b, window)? }
+    let task = if op == .SendFeedback {
+        let .Ok(data) = try std.json.decode<FeedbackRequest>(value) else { fail invalid_entry() }
+        if !valid_feedback(data) { fail invalid_entry() }
+        data
+    } else { FeedbackRequest { id: value.clone() } }
+    let .Some(session) = b.feedback.lookup(task.id) else { fail account_authentication() }
+    if session.window != window || !feedback_owner(b, session) { fail account_authentication() }
+    match op {
+        .SendFeedback => {
+            if session.organization != b.organization { fail invalid_entry() }
+            if session.reply.state != .Failed { return std.json.encode(session.reply) }
+            feedback_launch(mut b, mut session, task, .Sending)?
+        }
+        .CheckFeedback | .PollFeedback => {
+            if op == .CheckFeedback && session.reply.state == .Unknown {
+                feedback_launch(mut b, mut session, task, .Checking)?
+            } else { feedback_collect(mut b, task.id, mut session) }
+        }
+        _ => fail invalid_entry()
+    }
+    let response = std.json.encode(session.reply)
+    b.feedback.insert(task.id.clone(), move session)
+    response
+}
+
+priv fn feedback_recheck(mut b: Backend, id: str, mut session: FeedbackSession) needs { Workers } {
+    let check = FeedbackRequest { id: id.clone() }
+    if (try feedback_launch(mut b, mut session, check, .Checking)) is .Err(issue) {
+        session.reply = FeedbackReply { state: .Unknown, error: issue.message.clone() }
+    }
+}
+
+priv fn feedback_collect(mut b: Backend, id: str, mut session: FeedbackSession) needs { Workers } {
+    if session.worker == 0 {
+        if session.reply.state == .Checking { feedback_recheck(mut b, id, mut session) }
+        return
+    }
+    let result = try worker_collect(session.worker, false)
+    if result is .Ok(.None) { return }
+    session.worker = 0
+    let sending = session.reply.state == .Sending
+    session.reply = feedback_uncertain()
+    if result is .Ok(.Some(data)) && (try std.json.decode<FeedbackReply>(data)) is .Ok(done) {
+        session.reply = done.clone()
+    }
+    if sending && session.reply.state == .Unknown {
+        feedback_recheck(mut b, id, mut session)
+    }
+}
+
+// The timer may be polling a different key window. Keep each receipt
+// available to its owner without changing the current editor or focus.
+priv fn feedback_background(mut b: Backend) needs { Workers } {
+    if b.api.token.is_empty() || b.api.user.is_empty() || b.auth.stage == "logout" { return }
+    feedback_confirm_owner(mut b)
+    let pending = Vec.new<str>()
+    for id in b.feedback.keys_view() {
+        let .Some(session) = b.feedback.get_view(id) else { continue }
+        if session.worker != 0 || session.reply.state == .Checking { pending.push(id.clone()) }
+    }
+    for id in pending {
+        let .Some(session) = b.feedback.lookup(id) else { continue }
+        feedback_collect(mut b, id, mut session)
+        b.feedback.insert(id.clone(), move session)
+    }
+}

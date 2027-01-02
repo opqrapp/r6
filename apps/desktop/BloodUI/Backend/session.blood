@@ -6,6 +6,7 @@ priv struct Backend {
     opening_search: Option<PanelRequest> = .None
     search_document: u64 = 0
     phase: str = "idle"
+    feedback: Map<str, FeedbackSession> = Map.new<str, FeedbackSession>()
     example: bool = false
     example_titles: Map<str, str> = Map.new<str, str>()
     message: str = ""
