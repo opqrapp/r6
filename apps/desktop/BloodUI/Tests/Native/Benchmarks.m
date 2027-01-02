@@ -114,12 +114,24 @@ static void explorer(Benchmark b) {
     assert(hg_query(b.handle, HGExplorerScope) == 2 && !hg_query(b.handle, HGDirty));
 }
 
+static double openWholeDocument(Benchmark b, uint64_t document) {
+    assert(document != 0);
+    double elapsed = command(b, HGOpenDocument, document);
+    assert(hg_query(b.handle, HGDocument) == document);
+    if (hg_query(b.handle, HGSectionDocument)) {
+        elapsed += command(b, HGWholeDocument, HGNoArgument);
+    }
+    assert(hg_query(b.handle, HGDocument) == document && !hg_query(b.handle, HGSectionDocument));
+    assert(hg_query(b.handle, HGLength) == bodyLength);
+    return elapsed;
+}
+
 static void panes(Benchmark b, uint64_t first) {
     uint64_t second = benchmark_document(2);
     uint64_t third = benchmark_document(3);
     command(b, HGPoll, HGNoArgument);
     command(b, HGSplitPane, HGPaneRight);
-    command(b, HGOpenDocument, second);
+    openWholeDocument(b, second);
     uint64_t tabs = hg_query(b.handle, HGTabCount);
     assert(hg_query(b.handle, HGMainMenuState) & 16);
     measure("두 패널 포커스 전환", 300, ^double(int i) {
@@ -133,10 +145,9 @@ static void panes(Benchmark b, uint64_t first) {
     measure("패널 확대·복귀", 300, ^double(int) {
         return command(b, HGZoomPane, HGNoArgument);
     });
-    measure("세 번째 패널 분할 및 문서 열기", 30, ^double(int) {
+    measure("세 번째 패널 분할 및 문서 열기(전체 전환 포함)", 30, ^double(int) {
         double elapsed = command(b, HGSplitPane, HGPaneDown);
-        elapsed += command(b, HGOpenDocument, third);
-        assert(hg_query(b.handle, HGDocument) == third && hg_query(b.handle, HGLength) == bodyLength);
+        elapsed += openWholeDocument(b, third);
         // Split duplicates the current tab before opening the third document.
         command(b, HGCloseTab, HGNoArgument);
         command(b, HGCloseTab, HGNoArgument);
@@ -242,9 +253,8 @@ void benchmarkBlood(HGInputView *view, NSArray<NSString *> *args) {
     }
     uint64_t first = benchmark_document(1);
     command(b, HGPoll, HGNoArgument);
-    double open = command(b, HGOpenDocument, first);
-    assert(hg_query(b.handle, HGDocument) == first && hg_query(b.handle, HGLength) == bodyLength);
-    printf("1만 행, 행당 40자, 첫 열기 %.2f ms\n", open);
+    double open = openWholeDocument(b, first);
+    printf("1만 행, 행당 40자, 첫 열기(전체 전환 포함) %.2f ms\n", open);
     if ([args containsObject:@"--history-memory"]) {
         historyMemory(b);
     } else if ([args containsObject:@"--panes"]) {
