@@ -70,6 +70,48 @@ test "Markdown conversion is atomic and a checked task continues as unchecked" {
     assert !edit_command(mut s, .EditRow, .DeleteRows, .None, "") && s.mark.is_some()
 }
 
+test "Markdown accepts both implicit and explicit caret insertion before existing text" {
+    for target in [caret_at(u64.MAX), caret_at(2)] {
+        let s = ready_input("[]본문")
+        s.markdown = true
+        assert move_input(mut s, 2, .MoveCaret)
+        assert input_event(mut s, .Insert, 0, 0, target.start, target.len, " ")
+        assert s.base.text == "본문" && s.saved.tree.rows[0].style == 9
+        assert s.saved.selection.span == caret_at(0)
+        assert history_step(mut s, false)
+        assert s.base.text == "[]본문" && s.saved.tree.rows[0].style == 0
+        assert s.saved.selection.span == caret_at(2)
+    }
+    let heading = ready_input("#제목")
+    heading.markdown = true
+    assert move_input(mut heading, 1, .MoveCaret)
+    assert input_event(mut heading, .Insert, 0, 0, 1, 0, " ")
+    assert heading.base.text == "제목" && heading.saved.tree.rows[0].style == 1
+}
+
+test "Markdown leaves replacements, selections, composition and code literal" {
+    let s = ready_input("[]본문")
+    s.markdown = true
+    assert move_input(mut s, 2, .MoveCaret)
+    let other = s.clone()
+    assert input_event(mut other, .Insert, 0, 0, 3, 0, " ")
+    assert other.base.text == "[]본 문" && other.saved.tree.rows[0].style == 0
+    let replace = s.clone()
+    assert input_event(mut replace, .Insert, 0, 0, 2, 1, " ")
+    assert replace.base.text == "[] 문" && replace.saved.tree.rows[0].style == 0
+    let selected = s.clone()
+    assert select_input(mut selected, Span { start: 2, len: 1 })
+    assert input_event(mut selected, .Insert, 0, 0, u64.MAX, 0, " ")
+    assert selected.base.text == "[] 문" && selected.saved.tree.rows[0].style == 0
+    let marked = s.clone()
+    assert mark_input(mut marked, "가", caret_at(1), caret_at(u64.MAX))
+    assert input_event(mut marked, .Insert, 0, 0, u64.MAX, 0, " ")
+    assert marked.mark.is_none() && marked.base.text == "[] 본문" && marked.saved.tree.rows[0].style == 0
+    assert edit_command(mut s, .SetStyle, .CodeBlock, .None, "")
+    assert input_event(mut s, .Insert, 0, 0, 2, 0, " ")
+    assert s.base.text == "[] 본문" && s.saved.tree.rows[0].style == CODE_STYLE
+}
+
 test "a multiline code block can split to regular rows without losing blank lines" {
     let s = samples()[4].input.clone()
     assert !edit_command(mut s, .SetStyle, .Body, .None, "")

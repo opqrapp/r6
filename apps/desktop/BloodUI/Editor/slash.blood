@@ -29,7 +29,7 @@ priv fn typed_input(mut s: Input, text: str, replacement: Span) -> bool {
     let selected = s.saved.selection.span
     let typing = s.markdown && s.mark.is_none() && selected.len == 0 &&
                  (replacement.start == u64.MAX || replacement == selected)
-    if markdown_input(mut s, text, replacement) { return true }
+    if typing && markdown_input(mut s, text) { return true }
     if !insert_input(mut s, text, replacement) { return false }
     if typing {
         s.slash = if text.starts_with("/") { .Some(selected.start) } else { previous }

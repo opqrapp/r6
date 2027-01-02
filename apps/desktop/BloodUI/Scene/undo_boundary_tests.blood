@@ -281,3 +281,16 @@ test "Backspace clears headings in place before removing a line break" {
         assert step(mut next, 1030, false) && style_arg(next.docs[1].input.saved.tree.rows[1].style) == .Heading6
     }
 }
+
+test "Markdown task conversion separates a typed space from typing the marker and pasting" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1].input.markdown = true
+        keys(mut app, 1000, 50, ["[", "]"])
+        assert act(mut app, 1100, body_event(.Insert, 0, 0, 2), " ")
+        assert body(app).is_empty() && app.docs[1].input.saved.tree.rows[0].style == 9
+        assert step(mut app, 1150, false) && body(app) == "[]"
+        assert act(mut app, 1200, body_event(.Paste, 0, 0, 0), " ")
+        assert body(app) == "[] " && app.docs[1].input.saved.tree.rows[0].style == 0
+    }
+}

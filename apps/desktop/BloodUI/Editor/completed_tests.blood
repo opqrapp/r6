@@ -70,7 +70,7 @@ test "completed filter keeps markdown completion a single undoable step" {
     assert set_completed_filter(mut s, true)
     assert move_input(mut s, units(s.base.text) - 3, .MoveCaret)
     assert insert_input(mut s, "[x]", caret_at(u64.MAX))
-    assert markdown_input(mut s, " ", caret_at(u64.MAX))
+    assert typed_input(mut s, " ", caret_at(u64.MAX))
     assert !s.base.text.contains("금요일")
     assert history_step(mut s, false)
     assert s.base.text.ends_with("[x]금요일")

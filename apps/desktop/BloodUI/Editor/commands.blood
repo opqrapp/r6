@@ -121,11 +121,9 @@ priv fn markdown_style(prefix: str) -> Option<u64> {
 
 // A single typed delimiter changes the row and consumes the prefix as one
 // undoable operation. Pasting or committing marked text never enters this path.
-priv fn markdown_input(mut s: Input, value: str, replacement: Span) -> bool {
-    if !s.markdown || replacement.start != u64.MAX || s.mark.is_some() { return false }
+priv fn markdown_input(mut s: Input, value: str) -> bool {
     if value != " " && value != "`" { return false }
     let span = s.saved.selection.span
-    if span.len != 0 { return false }
     let line = s.base.lines[line_at(s.base, span.start)]
     let count = span.start - line.start
     if count == 0 || count > 6 || s.saved.tree.rows[line.index].style == CODE_STYLE { return false }
