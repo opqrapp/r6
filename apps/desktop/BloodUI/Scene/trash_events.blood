@@ -91,7 +91,9 @@ priv fn trash_list_key(mut app: Editor, e: Event, text: str) -> Option<bool> nee
     if field != .Idle { return .None }
     if vertical_move(e) { return .Some(send_trash(mut app, .Step { down: e.arg == .VisualDown, shift: e.option == .ExtendSelection })) }
     if e.op == .SelectAll || (e.op == .KeyStroke && e.a == 1 && text == "a") {
-        return .Some(invoke(mut app, .TrashAll, .None, .None, ""))
+        let handled = send_trash(mut app, .All)
+        reflow(mut app)
+        return .Some(handled)
     }
     if e.op == .Newline { return .Some(invoke(mut app, .TrashRestore, .None, .None, "")) }
     if e.op == .Insert && text == " " {

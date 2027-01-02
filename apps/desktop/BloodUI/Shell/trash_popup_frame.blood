@@ -1,24 +1,5 @@
 namespace outline
 
-priv fn trash_menu_frame(mut f: ShellFrame, t: TrashPanel) {
-    let r = t.layout.rect
-    let y = r.y + 8.0
-    let count = t.layout.menu.len() - t.layout.limit
-    let start = std.num.min(t.popup_offset, t.layout.limit)
-    for i in start..start + count {
-        let row: view PaneItem = t.layout.menu[i]
-        if row.divider {
-            account_divider(mut f, area(r.x, y, r.w, 16.0), true)
-            y += 16.0
-        }
-        let rect = area(r.x + 8.0, y, r.w - 16.0, 24.0)
-        let hover = over_control(f, rect)
-        pane_menu_item(mut f, row, Hit { rect, op: row.op, a: row.a }, hover)
-        y += rect.h
-    }
-    side_scrollbar(mut f, r, t.layout.menu.len(), count, start, .TrashPopup, false, UI3_MENU_INK)
-}
-
 priv fn trash_body_frame(mut f: ShellFrame, t: TrashPanel) {
     let r = t.layout.rect
     let start = std.num.min(t.popup_offset, t.layout.limit)
@@ -109,13 +90,9 @@ priv fn draw_trash_popup(mut f: ShellFrame, s: Shell) {
     if t.layout.popup != t.popup || t.layout.rect.w <= 0.0 { return }
     if t.popup == .Purge { draw_trash_purge(mut f, t) }
     else {
-        let menu = t.popup == .More
-        popover_surface(mut f, t.layout.rect, 12.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
-        if menu { trash_menu_frame(mut f, t) }
-        else {
-            trash_body_frame(mut f, t)
-            trash_footer(mut f, s)
-        }
+        popover_surface(mut f, t.layout.rect, 12.0, POPOVER)
+        trash_body_frame(mut f, t)
+        trash_footer(mut f, s)
     }
     show_focus(mut f, s.controls)
     for i in start..f.draws.len() { f.draws[i].floating = true }

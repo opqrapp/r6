@@ -128,6 +128,7 @@ priv fn trash_select_all(mut t: TrashPanel, toggle: bool) {
     }
     let clear = toggle && trash_all_checked(t)
     if !clear && !trash_scope_complete(t) { return }
+    if t.notice == TRASH_SCOPE_WARNING || t.notice == TRASH_FIRST_CHECK { t.notice = "" }
     trash_focus(mut t, 0)
     t.checked = Set.new<u64>()
     if clear { return }

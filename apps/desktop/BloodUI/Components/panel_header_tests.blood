@@ -41,7 +41,7 @@ test "disabling a panel input suppresses the editor and every nested action" {
     let input = deskui.PanelInput<PanelCommand> {
         focus: .{ op: .TrashFilter }, label: "검색", hint: "검색", enabled: false, active: true
         clear: .{ command: .{ op: .TrashClearFilter }, label: "지우기", icon: "xmark.circle.fill", style: .Icon { size: 14.0, inset: 0.0 } }
-        trailing: [.{ command: .{ op: .TrashMore }, label: "더 보기", icon: "ellipsis" }]
+        trailing: [.{ command: .{ op: .TrashAll }, label: "전체 선택", style: .Text { title: "전체 선택", width: 64.0 } }]
     }
     let f = ShellFrame {}
     draw_panel_input(mut f, input, area(8.0, 10.0, 300.0, 28.0), "회의록", |command| command)

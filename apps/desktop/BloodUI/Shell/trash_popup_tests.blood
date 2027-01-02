@@ -88,17 +88,6 @@ test "purge actions ask one question with only a warning and two decisions" {
     }
 }
 
-test "trash more menu only changes selection" {
-    provide { GlyphMeasure } {
-        let s = trash_popup_fixture()
-        s.trash.popup = .More
-        measure_trash_popup(mut s, 490.0, 300.0)
-        let frame = ShellFrame {}
-        draw_trash_popup(mut frame, s)
-        assert frame_hits(frame, .TrashAll) && !frame_hits(frame, .TrashEmpty) && !frame_hits(frame, .TrashPurge)
-    }
-}
-
 test "moving a simple document with a stored path needs only the question and two actions" {
     provide { GlyphMeasure } {
         let s = shell_fixture()

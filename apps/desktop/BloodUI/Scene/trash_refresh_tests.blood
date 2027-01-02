@@ -215,7 +215,7 @@ test "trash shows local rows before the server responds and preserves the check 
         let f = shell_frame(app.shell, app.width, app.height)
         assert app.archive_job == .ArchiveList && app.shell.trash.busy && app.shell.trash.notice.is_empty()
         assert frame_mentions(app.shell, "변설") && app.shell.trash.checked.contains(33)
-        assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashMore)
+        assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashAll)
         assert app.docs[1].input.mark.is_some() && !trash_owns_input(app.shell)
         assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "하")
         expect_store(.PollArchive, app.window, .None, "")

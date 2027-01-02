@@ -111,10 +111,6 @@ priv fn trash_popup_action(mut app: Editor, op: CommandOp) -> bool needs { Store
         app.shell.trash.reviewed = !app.shell.trash.reviewed
         return true
     }
-    if kind == .More {
-        close_trash_popup(mut app.shell)
-        if op == .TrashAll { trash_select_all(mut app.shell.trash, true); return true }
-    }
     false
 }
 

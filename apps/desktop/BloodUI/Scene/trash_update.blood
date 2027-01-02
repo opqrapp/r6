@@ -3,7 +3,6 @@ namespace outline
 @derive(Copy, Eq)
 priv enum TrashMsg {
     Back
-    More
     Purge(bool)
     Search
     Filter { clear: bool }
@@ -13,6 +12,7 @@ priv enum TrashMsg {
     Focus { key: u64, parent: bool }
     Restore(u64)
     All
+    ToggleAll
 }
 
 @derive(Copy, Eq)
@@ -20,7 +20,6 @@ priv enum TrashEffect {
     Ignore
     Done
     Close
-    More
     Purge(bool)
     Reveal
     Filter { clear: bool }
@@ -32,14 +31,13 @@ priv fn trash_message(op: CommandOp, key: u64, shifted: bool) -> Option<TrashMsg
     match op {
         .TrashBack => .Some(.Back)
         .TrashPurge | .TrashEmpty => .Some(.Purge(op == .TrashEmpty))
-        .TrashMore => .Some(.More)
         .TrashSearch => .Some(.Search)
         .TrashFilter | .TrashClearFilter => .Some(.Filter { clear: op == .TrashClearFilter })
         .TrashToggle => .Some(.Toggle { key, shift: shifted })
         .TrashName | .TrashParent => .Some(.Focus { key, parent: op == .TrashParent })
         .TrashEdit => .Some(.Edit(key))
         .TrashRestore | .TrashRetry => .Some(.Restore(key))
-        .TrashAll => .Some(.All)
+        .TrashAll => .Some(.ToggleAll)
         _ => .None
     }
 }
@@ -49,7 +47,6 @@ priv fn trash_update(mut t: TrashPanel, msg: TrashMsg) -> TrashEffect {
     if !(msg is .Step { .. }) { t.list_focus = true }
     match msg {
         .Back => .Close
-        .More => .More
         .Purge(emptying) => .Purge(emptying)
         .Search => update_trash_search(mut t, !t.search, t.search)
         .Filter { clear } => update_trash_search(mut t, true, clear)
@@ -67,7 +64,7 @@ priv fn trash_update(mut t: TrashPanel, msg: TrashMsg) -> TrashEffect {
             .Edit { key, parent }
         }
         .Restore(key) => .Restore(key)
-        .All => { trash_select_all(mut t, false); .Done }
+        .All | .ToggleAll => { trash_select_all(mut t, msg == .ToggleAll); .Done }
         .Step { down, shift } => trash_list_step(mut t, down, shift)
     }
 }

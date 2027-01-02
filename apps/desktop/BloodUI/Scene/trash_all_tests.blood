@@ -1,0 +1,52 @@
+namespace outline
+
+test "trash select all beside an active search toggles only matching rows" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        trash_test_list(mut app)
+        app.shell.trash.items[0].name = "예산 초안"
+        app.shell.trash.items[2].name = "예산 확정"
+        trash_press(mut app, .TrashFilter)
+        assert dispatch(mut app, body_event(.Paste, 0, 0, 0), "예산")
+        assert app.shell.trash.rows == [0, 2]
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert app.shell.field == .TrashFilter && app.shell.trash.checked.is_empty()
+        trash_press(mut app, .TrashAll)
+        assert app.shell.field == .Idle && app.shell.trash.filter == "예산"
+        assert app.shell.trash.checked.len() == 2
+        assert app.shell.trash.checked.contains(1) && app.shell.trash.checked.contains(3)
+        trash_press(mut app, .TrashAll)
+        assert app.shell.trash.checked.is_empty() && app.shell.trash.rows == [0, 2]
+        assert app.archive_job == .Idle && StoreScript.finish() == 0
+    }
+}
+
+test "trash button fills a partial scope then clears it while repeated command A keeps it selected" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        trash_test_list(mut app)
+        app.shell.trash.scopes.push(ArchiveScope { scope: 89, group: "팀" })
+        app.shell.trash.items[1].scope = 89
+        app.shell.trash.items[1].group = "팀"
+        trash_filter(mut app.shell.trash)
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert app.shell.trash.checked.is_empty() && app.shell.trash.notice == TRASH_FIRST_CHECK
+        trash_press(mut app, .TrashToggle, 3)
+        assert app.shell.trash.checked.len() == 1
+        trash_press(mut app, .TrashAll)
+        assert app.shell.trash.checked.len() == 5 && !app.shell.trash.checked.contains(2)
+        trash_press(mut app, .TrashAll)
+        assert app.shell.trash.checked.is_empty()
+        trash_press(mut app, .TrashToggle, 1)
+        for _ in 0..2 {
+            assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+            assert app.shell.trash.checked.len() == 5 && !app.shell.trash.checked.contains(2)
+            assert dispatch(mut app, body_event(.KeyStroke, 1, 0, 0), "a")
+            assert app.shell.trash.checked.len() == 5 && !app.shell.trash.checked.contains(2)
+        }
+        trash_press(mut app, .TrashAll)
+        assert app.shell.trash.checked.is_empty() && StoreScript.finish() == 0
+    }
+}

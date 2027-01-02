@@ -14,7 +14,6 @@ priv struct TrashPopupLayout {
     rect: Box = area(0.0, 0.0, 0.0, 0.0)
     limit: u64 = 0
     lines: Vec<TrashLine> = []
-    menu: Vec<PaneItem> = []
     valid: bool = true
     window: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
@@ -84,36 +83,27 @@ priv fn measure_trash_popup(mut s: Shell, width: f64, height: f64) needs { Glyph
         s.trash.layout = move layout
         return
     }
-    let menu = t.popup == .More
     let w = std.f64.min(width - 16.0, 412.0)
     let fixed = 68.0f64
-    let line = TRASH_LINE
-    if menu {
-        w = 304.0
-        trash_popup_menu(mut layout, t, w)
-        fixed = 32.0
-        line = 24.0
-    } else {
-        layout.rect.w = w
-        if t.popup == .Move && t.preview is .Some(item) {
-            trash_move_text(mut layout, item)
-            if t.recheck { fixed += 32.0 }
-        } else if t.popup == .Restore { trash_restore_text(mut layout, t) }
-        else { trash_text(mut layout, "휴지통으로 이동", .Heading) }
-        trash_text(mut layout, t.notice, .Failure)
-        if t.popup == .Move && t.recheck && t.preview is .Some(item) {
-            trash_text(mut layout, item.detail, .Note)
-        }
+    layout.rect.w = w
+    if t.popup == .Move && t.preview is .Some(item) {
+        trash_move_text(mut layout, item)
+        if t.recheck { fixed += 32.0 }
+    } else if t.popup == .Restore { trash_restore_text(mut layout, t) }
+    else { trash_text(mut layout, "휴지통으로 이동", .Heading) }
+    trash_text(mut layout, t.notice, .Failure)
+    if t.popup == .Move && t.recheck && t.preview is .Some(item) {
+        trash_text(mut layout, item.detail, .Note)
     }
     if t.popup == .Move && layout.lines.len() == 1 {
         let measured = search_width(layout.lines[0].text, 13.0, caption_weight(.Figma, true))
         w = std.f64.clamp(measured + 34.0, 252.0, w)
     }
-    let n = if menu { layout.menu.len() } else { layout.lines.len() }
-    let capacity = std.f64.floor((std.f64.min(height - 16.0, 560.0) - fixed) / line).to_u64()
+    let n = layout.lines.len()
+    let capacity = std.f64.floor((std.f64.min(height - 16.0, 560.0) - fixed) / TRASH_LINE).to_u64()
     let visible = std.num.min(n, capacity)
     layout.limit = n - visible
-    layout.rect = trash_popup_bounds(t.anchor, width, height, w, fixed + line * visible.to_f64())
+    layout.rect = trash_popup_bounds(t.anchor, width, height, w, fixed + TRASH_LINE * visible.to_f64())
     s.trash.popup_offset = std.num.min(t.popup_offset, layout.limit)
     s.trash.layout = move layout
 }
@@ -149,20 +139,4 @@ priv fn trash_scope_name(t: TrashPanel, scope: u64) -> str {
         if group.scope == scope { return group.group.clone() }
     }
     ""
-}
-
-priv fn trash_popup_menu(mut layout: TrashPopupLayout, t: TrashPanel, width: f64) needs { GlyphMeasure } {
-    let clear = trash_all_checked(t)
-    let selection_label = "항목 하나를 먼저 체크하세요"
-    if trash_action_scope(t) is .Some(scope) {
-        let name = trash_scope_name(t, scope)
-        selection_label = "$name 결과 전체 선택"
-    }
-    if clear { selection_label = "선택 해제" }
-    let face = caption_weight(.Figma, false)
-    let room = width - 56.0
-    layout.menu = [
-        PaneItem { title: selection_label.clone(), visible: find_middle(selection_label, room, 13.0, face).clone(),
-                   op: if !t.busy && (clear || trash_scope_complete(t)) { .TrashAll } else { .Idle } }
-    ]
 }

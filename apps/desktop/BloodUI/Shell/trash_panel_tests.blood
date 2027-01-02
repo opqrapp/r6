@@ -90,7 +90,7 @@ test "trash search keeps the input and clear action above an empty result" {
     assert !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashToggle)
     let empty = false
     for p in f.parts { if p.label == "검색 결과가 없습니다." { empty = true } }
-    assert empty
+    assert empty && !frame_hits(f, .TrashAll)
 }
 
 test "local trash numbers stay visible for duplicate names from the same workspace" {
@@ -123,7 +123,7 @@ test "trash shows personal and organization names together without a picker" {
         if p.a == .Value(1) { personal = p.label.contains("개인 · ") && p.label.contains("#8-1") }
         if p.a == .Value(2) { team = p.label.contains("조직 한빛 · ") && p.label.contains("#8-2") }
     }
-    assert personal && team
+    assert personal && team && !frame_hits(f, .TrashAll)
 }
 
 test "old trash rows remain visible but disabled until the list is confirmed" {
@@ -136,7 +136,7 @@ test "old trash rows remain visible but disabled until the list is confirmed" {
         let f = ShellFrame {}
         draw_trash_panel(mut f, s, panel)
         assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashFilter)
-        assert !frame_hits(f, .TrashMore) && !frame_hits(f, .TrashRestore)
+        assert !frame_hits(f, .TrashAll) && !frame_hits(f, .TrashRestore)
         assert !frame_hits(f, .TrashEmpty) && !frame_hits(f, .TrashPurge)
         let retained = for p in f.parts {
             if p.op == .TrashToggle && p.a == .Value(2) { break p.selected && !p.enabled }
@@ -159,8 +159,8 @@ test "trash keeps empty in the header and both selection actions clear of scroll
         let initial = ShellFrame {}
         draw_trash_panel(mut initial, s, r)
         let empty = tree_row(initial, .TrashEmpty, 0)
-        let more = tree_row(initial, .TrashMore, 0)
-        assert empty.y < r.y + PANEL_HEADER_HEIGHT && more.x + more.w <= empty.x
+        assert empty.y < r.y + PANEL_HEADER_HEIGHT
+        assert tree_row(initial, .TrashAll, 0).y >= r.y + PANEL_HEADER_HEIGHT
         for p in initial.parts {
             assert p.op != .TrashRestore && p.op != .TrashPurge
             if p.op == .TrashEmpty { assert p.label == "휴지통 전체 비우기" }
@@ -187,5 +187,31 @@ test "trash keeps empty in the header and both selection actions clear of scroll
         assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
         assert trash_layout(s.trash, r, s.theme.spacing).restore.is_none()
         s.trash.offset = 0
+    }
+}
+
+test "trash search and its single select or clear action stay separate at every spacing" {
+    let s = trash_panel_shell()
+    s.trash.filter = "회의록"
+    s.query = s.trash.filter.clone()
+    s.field = .TrashFilter
+    let panel = area(58.0, 26.0, 170.0, 360.0)
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        s.theme.spacing = spacing
+        trash_filter(mut s.trash)
+        assert trash_toggle(mut s.trash, 1, false)
+        for clear in [false, true] {
+            let f = control_frame(s)
+            draw_trash_panel(mut f, s, panel)
+            let assert .Some(field) = f.field
+            let erase = tree_row(f, .TrashClearFilter, 0)
+            let all = tree_row(f, .TrashAll, 0)
+            assert field.w > 0.0 && field.x + field.w <= erase.x
+            assert erase.x + erase.w < all.x && all.x + all.w == panel.x + panel.w - PANEL_INSET
+            assert all.y <= erase.y && erase.y + erase.h <= all.y + all.h
+            assert frame_draws(f, "전체 선택") == !clear && frame_draws(f, "전체 해제") == clear
+            trash_select_all(mut s.trash, true)
+        }
+        assert s.trash.checked.is_empty()
     }
 }
