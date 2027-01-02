@@ -2,7 +2,8 @@
 set -euo pipefail
 cd -P "$(dirname "$0")/.."
 usage() {
-  echo "usage: $0 [--channel dev] [--with-sync] [run|--build|--verify|--debug|--logs|--telemetry]" >&2
+  echo "usage: $0 [--channel dev] [--with-sync] [--update-preview] [run|--build|--debug|--logs|--telemetry]" >&2
+  echo "       $0 [--channel dev] [--with-sync] --verify" >&2
   echo "       $0 --stop" >&2
   exit 2
 }
@@ -10,6 +11,7 @@ usage() {
 channel=
 mode=
 with_sync=false
+update_preview=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel)
@@ -23,6 +25,9 @@ while [[ $# -gt 0 ]]; do
     --with-sync)
       [[ $with_sync == false ]] || usage
       with_sync=true ;;
+    --update-preview)
+      [[ $update_preview == false ]] || usage
+      update_preview=true ;;
     run|--build|--verify|--debug|--logs|--telemetry|--stop)
       [[ -z "$mode" ]] || usage
       mode="$1" ;;
@@ -30,6 +35,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+if [[ $update_preview == true && ( $mode == --verify || $mode == --stop ) ]]; then usage; fi
 source ./script/dev_worktree.sh
 if [[ $with_sync == true || $mode == --stop ]]; then
   if [[ $linked_dev == false && $mode != --verify ]]; then
@@ -96,6 +102,9 @@ info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
 set_desktop_name "$bundle/Contents" "$name"
+if [[ $update_preview == true ]]; then
+  plutil -insert R6TestBetaUpdates -bool true "$info"
+fi
 if [[ $mode == --verify ]]; then
   # A disposable app must not register as a document or URL handler.
   for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do

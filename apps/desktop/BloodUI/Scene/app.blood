@@ -206,6 +206,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 }
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    prepare_update_metrics(mut app.shell)
     prepare_name_notice(mut app.shell)
     reconcile_space_share(mut app.shell)
     prepare_space_share_rows(mut app.shell)

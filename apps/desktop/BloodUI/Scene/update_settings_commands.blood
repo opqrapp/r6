@@ -12,7 +12,7 @@ priv fn focus_update_close(mut s: Shell) {
     s.controls.stop = ControlStop { group: 40 + s.sidebar, op: .Dismiss, b: .CloseOverlay }
 }
 
-priv fn open_update_settings(mut app: Editor) -> bool needs { Store } {
+priv fn open_update_settings(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     if overlay_mode(app.shell) || !tool_visible(app.shell, 6) { return false }
     blur_field(mut app.shell)
     let h = Store.update_session(command_code(.Idle), false)
@@ -81,7 +81,7 @@ priv fn cancel_server_change(mut s: Shell, session: UpdateSession) {
     s.controls.stop = ControlStop { group: 40 + s.sidebar, op: .SwitchServer, a: target }
 }
 
-priv fn confirm_server_change(mut app: Editor) -> bool needs { Store } {
+priv fn confirm_server_change(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     let target = app.shell.pending_server
     if app.docs[0].input.base.text != "전환" || target == .None { return false }
     if app.panel_pending || !save_all(mut app) || dirty(app) || app.writing.is_some() {
@@ -140,7 +140,7 @@ priv fn update_settings_update(mut s: Shell, msg: UpdateSettingsMsg) -> UpdateSe
     if is_update_op(op) { .Perform(op) } else { .Finish(false) }
 }
 
-priv fn update_settings_command(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs { Store } {
+priv fn update_settings_command(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs { Store, GlyphMeasure } {
     let msg = UpdateSettingsMsg.Command { op, target: a }
     deskui.dispatch_panel(mut app, msg,
         |mut host, move event| update_settings_update(mut host.shell, event),

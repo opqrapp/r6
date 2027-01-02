@@ -37,7 +37,8 @@ priv fn update_settings_switch(mut f: ShellFrame, rect: Box, op: CommandOp, titl
 }
 
 priv fn update_settings_action(mut f: ShellFrame, session: UpdateSession, u: UpdateIndicator, r: Box) {
-    let (title, op) = if session.phase == .Idle { ("업데이트 확인", CommandOp.CheckUpdates) }
+    let (title, op) = if session.preview { ("베타 업데이트 미리보기", CommandOp.Idle) }
+                      else if session.phase == .Idle { ("업데이트 확인", CommandOp.CheckUpdates) }
                       else if u.cancel { ("다운로드 취소", CommandOp.CancelDownload) }
                       else { (u.title.clone(), u.action) }
     let enabled = match session.phase {

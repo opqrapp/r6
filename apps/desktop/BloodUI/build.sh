@@ -37,7 +37,9 @@ else
     if [[ $mode != dev ]]; then
         xcrun clang "${flags[@]}" -c "$ui/Metal/Renderer/HGRenderer.m" -o "$out/renderer.o"
     fi
-    if [[ $mode == --demo ]]; then
+    if [[ $mode == dev ]]; then
+        flags+=(-DR6_DEV_UPDATE_PREVIEW)
+    elif [[ $mode == --demo ]]; then
         binary=${2:?missing demo executable path}
         flags+=(-DR6_BLOOD_DEMO)
         files+=(Tests/WorktreeDev/Demo*.m)

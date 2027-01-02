@@ -37,6 +37,7 @@ priv struct Shell {
     publication: PublicationIndicator = PublicationIndicator {}
     save: SaveIndicator = SaveIndicator {}
     update: UpdateIndicator = UpdateIndicator {}
+    update_metrics: UpdateMetrics = UpdateMetrics {}
     update_open: bool = false
     update_settings: Option<UpdateSession> = .None
     profile: Profile = Profile {}
