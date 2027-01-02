@@ -30,7 +30,7 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     let assert .Some(account) = shell_hit(frame, 1098.0, 20.0)
     assert account.op == .Account && account.a == .AccountMenu
     assert account.rect.x == 1081.0 && account.rect.y == 3.0 && account.rect.w == 34.0 && account.rect.h == 34.0
-    let .Some(panel) = shell_hit(frame, 1059.0, 12.0) else { assert false; return }
+    let .Some(panel) = shell_hit(frame, 1029.0, 12.0) else { assert false; return }
     assert panel.op == .Sidebar && panel.a == .Spaces && panel.b == .HideTool
     let .Some(tree) = frame.tree_body else { assert false; return }
     assert tree.y == strip.y + strip.h
@@ -207,7 +207,11 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     let .Some(panel) = frame.explorer else { assert false; return }
     let share = tree_row(frame, .Sidebar, 8)
     let account = tree_row(frame, .Account, 0)
-    assert share.x == panel.x - 31.0 && panel.y == 0.0
+    assert panel.y == TITLE_BAR_HEIGHT
+    let bubble = feedback_button(500.0)
+    assert share.x == bubble.x - 31.0 && bubble.x + bubble.w < account.x
+    let assert .Some(feedback) = shell_hit(frame, bubble.x + 13.0, bubble.y + 13.0)
+    assert feedback.op == .Feedback && feedback.a == .Feedback(.Open)
     assert account.x == 461.0 && account.x + account.w == 495.0
     let .Some(hit) = shell_hit(frame, account.x + 17.0, account.y + 17.0) else { assert false; return }
     assert hit.op == .Account

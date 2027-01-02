@@ -68,7 +68,7 @@ test "a narrow right dock yields the full title row to navigation, drag space an
     let share = tree_row(f, .Sidebar, 8)
     let account = tree_row(f, .Account, 0)
     assert next.x == 114.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
-    assert share.x == 560.0 && account.x + account.w == 625.0
+    assert share.x == 530.0 && account.x + account.w == 625.0
     assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w == share.x - 6.0
     let popup = account_bounds(s, 630.0)
     assert popup.x + popup.w == account.x + account.w && popup.y == 40.0
@@ -211,7 +211,9 @@ test "the account button stays at the window corner when the explorer moves or c
                         if p.y < TITLE_BAR_HEIGHT && p.op != .Account { assert p.x + p.w <= account.rect.x }
                     }
                     let strip = f.strips[0].rect
-                    let end = if visible && !left { f.panes[0].rect.w } else { account.rect.x }
+                    let assert .Some(bubble) = shell_hit(f, width - 56.0, 20.0)
+                    assert bubble.op == .Feedback && bubble.rect.x + bubble.rect.w < account.rect.x
+                    let end = if visible && !left && width > 490.0 { f.panes[0].rect.w } else { bubble.rect.x }
                     assert strip.x + strip.w == end - (if synced { 37.0 } else { 0.0 })
                     assert toggle_columns(mut s)
                 }

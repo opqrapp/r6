@@ -42,7 +42,7 @@ test "all dock titles and first rows stay aligned in either column and below a s
     s.key_hint = "먼저 입력을 마쳐 주세요."
     for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
         s.theme.style = style
-        for panel in [area(320.0, 0.0, 170.0, 271.0), area(0.0, 40.0, 240.0, 420.0), area(0.0, 334.0, 180.0, 280.0)] {
+        for panel in [area(320.0, 0.0, 200.0, 271.0), area(0.0, 40.0, 240.0, 420.0), area(0.0, 334.0, 180.0, 280.0)] {
             for mode in [1u64, 2, 3, 4, 5, 6, TRASH_TOOL, SHORTCUT_TOOL] {
                 let f = control_frame(s)
                 let tool = dock_tool(mode)
@@ -51,7 +51,7 @@ test "all dock titles and first rows stay aligned in either column and below a s
                 else { draw_sidebar(mut f, s, panel, mode) }
                 let assert .Some(drag) = shell_hit(f, panel.x + 16.0, panel.y + 20.0)
                 assert drag.op == .DockTool && drag.a == tool_arg(mode)
-                let end = panel.x + panel.w - if panel.y == 0.0 { 39.0 } else { 0.0 }
+                let end = panel.x + dock_title_width(panel)
                 let assert .Some(close) = shell_hit(f, end - 20.0, panel.y + 20.0)
                 assert close.op == .Sidebar && close.b == .HideTool
                 assert close.rect.y == panel.y + 8.0 && close.rect.x + close.rect.w == end - 8.0

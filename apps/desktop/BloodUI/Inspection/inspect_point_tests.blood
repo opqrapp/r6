@@ -134,7 +134,9 @@ test "the account belongs to the title bar even above the right explorer" {
         let account = inspect_point(app, app.width - 22.0, 20.0)
         assert inspection_contains(account, .Titlebar) && inspection_contains(account, .Account)
         assert !inspection_contains(account, .RightSidebar)
-        let close = inspect_point(app, app.width - 59.0, 20.0)
+        let feedback = inspect_point(app, app.width - 56.0, 20.0)
+        assert inspection_contains(feedback, .Titlebar) && inspection_contains(feedback, .Feedback)
+        let close = inspect_point(app, app.width - TITLE_ACCOUNT_SPACE - 20.0, 20.0)
         assert inspection_contains(close, .RightSidebar) && inspection_contains(close, .ToolHeader)
     }
 }

@@ -1,0 +1,56 @@
+namespace outline
+
+test "feedback placeholder shares the first baseline and Return grows the three-line field through eight lines" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let found = false
+        for draw in frame.draws {
+            if draw.text != "어떤 일이 있었나요?" { continue }
+            assert draw.rect.x == origin_x(app) + app.layout.lines[0].x
+            assert draw.rect.y == app.bounds.y + app.layout.lines[0].y + app.layout.lines[0].baseline
+            found = true
+        }
+        assert found
+        let small = app.bounds.h
+        assert small == std.f64.ceil(3.0 * app.layout.lines[0].h + 2.0 * app.layout.inset)
+        for count in 2..=9 {
+            let before = app.bounds.h
+            assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert app.layout.lines.len() == count
+            assert app.scroll == 0.0 || count > 8
+            if count <= 3 { assert app.bounds.h == small }
+            else if count <= 8 { assert app.bounds.h > before }
+            else { assert app.bounds.h == before && app.scroll > 0.0 }
+            let after = shell_frame(app.shell, app.width, app.height)
+            assert after.field == .Some(app.bounds)
+        }
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "짧게")
+        assert app.bounds.h == small && app.scroll == 0.0
+    }
+}
+
+test "feedback tracks soft wraps, marked text and wheel input without scrolling the form" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let small = app.bounds.h
+        let value = std.text.join(Vec.filled<str>(60, "한글로 작성한 의견 "), "")
+        assert dispatch(mut app, body_event(.Mark, units(value), 0, u64.MAX), value)
+        assert app.layout.lines.len() > 8 && app.bounds.h > small && app.scroll > 0.0
+        let end = caret_box(app.layout, app.layout.length)
+        assert end.y + end.h - app.scroll <= app.bounds.h
+        let tall = app.bounds.h
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.bounds.h == small && app.scroll == 0.0 && app.shell.query.is_empty()
+        assert dispatch(mut app, body_event(.Paste, 0, 0, 0), value)
+        assert app.bounds.h == tall && app.scroll > 0.0
+        let box = displayed_input(app)
+        let wheel = Event { op: .Scroll, a: 0, b: (box.y + 5.0).to_u64(), c: 0, d: 0, x: box.x + 5.0, y: 5000.0 }
+        assert dispatch(mut app, wheel, "") && app.scroll == 0.0
+        assert dispatch(mut app, Event { y: -5000.0, ..wheel }, "")
+        assert app.scroll == app.layout.height - box.h && app.shell.feedback.offset == 0
+        assert dispatch(mut app, body_event(.Select, 0, 0, 0), "")
+        assert app.scroll < app.layout.lines[0].y
+    }
+}

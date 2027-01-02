@@ -2,7 +2,7 @@ namespace outline
 
 test "account corner leaves room to drag the narrowest restored explorer and organization titles" {
     let s = window_organization_shell(9)
-    let panel = area(320.0, 0.0, 170.0, 340.0)
+    let panel = area(320.0, 0.0, 200.0, 340.0)
     let group = ToolGroup { parts: [ToolPart { mode: 1 }, ToolPart { mode: 4 }] }
     s.dock.main.previous = .Some(group)
     for mode in [1u64, 4] {
@@ -26,9 +26,9 @@ test "account corner leaves room to drag the narrowest restored explorer and org
 
 test "account corner keeps search actions, results and wheel aligned at both width thresholds" {
     provide { GlyphMeasure } {
-        for width in [220.0f64, 258.0, 259.0] {
+        for width in [220.0f64, 288.0, 289.0] {
             let app = search_input_fixture()
-            let compact = width < 259.0
+            let compact = width < 289.0
             let spacing = app.shell.theme.spacing
             let top = PANEL_HEADER_HEIGHT + spacing.row_height(.Input) + if compact { FIND_TOOL_HEIGHT } else { 0.0 }
             let panel = area(320.0, 0.0, width, top + spacing.row_height(.Search))

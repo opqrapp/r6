@@ -1,0 +1,143 @@
+namespace outline
+
+priv fn feedback_choice_rect(app: Editor, action: FeedbackAction) -> Box {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for p in frame.parts {
+        if p.enabled && p.a == .Feedback(action) { return part_rect(p) }
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn feedback_choice_click(mut app: Editor, action: FeedbackAction) needs { Store, GlyphMeasure } {
+    let r = feedback_choice_rect(app, action)
+    let down = marker_event(.MouseDown, 0, r.x + r.w * 0.5, r.y + r.h * 0.5)
+    assert dispatch(mut app, down, "")
+    assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+}
+
+test "feedback type menu selects one value and restores its trigger without moving the form" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let before = shell_frame(app.shell, app.width, app.height)
+        feedback_choice_click(mut app, .Category)
+        let menu = shell_frame(app.shell, app.width, app.height)
+        assert menu.side == before.side && menu.field == before.field && menu.parts.len() == 5
+        for p in menu.parts {
+            assert p.group == FEEDBACK_CHOICES_GROUP && p.checked == (p.a == .Feedback(.Choose(.Unspecified)))
+        }
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlNext), "")
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlActivate), "")
+        assert app.shell.feedback.choices == .None && app.shell.feedback.kind == .Bug
+        assert app.shell.controls.active && app.shell.controls.stop.a == .Feedback(.Category)
+        feedback_choice_click(mut app, .Category)
+        feedback_choice_click(mut app, .Choose(.Idea))
+        assert app.shell.feedback.kind == .Idea && app.shell.feedback.choices == .None
+        feedback_choice_click(mut app, .Category)
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.feedback.kind == .Idea && app.shell.feedback.open
+    }
+}
+
+test "feedback details shields the draft, keeps multiple checks and excludes independent attachments" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        app.width = 900.0
+        app.height = 720.0
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "내용")
+        feedback_choice_click(mut app, .Metric(8))
+        feedback_choice_click(mut app, .Diagnostics)
+        assert feedback_diagnostics(app.shell.feedback).contains("history") && !feedback_selected(app.shell.feedback)
+        let send = feedback_choice_rect(app, .Send)
+        let before = shell_frame(app.shell, app.width, app.height)
+        feedback_choice_click(mut app, .Details)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame.side == before.side && frame.field == before.field
+        for p in frame.parts {
+            assert p.group == FEEDBACK_CHOICES_GROUP && p.a != .Feedback(.Metric(8))
+            if p.a == .Feedback(.Metric(0)) { assert p.label.contains("1.4.2") }
+            if p.a == .Feedback(.Metric(1)) { assert !p.enabled }
+        }
+        feedback_choice_click(mut app, .Metric(0))
+        feedback_choice_click(mut app, .Metric(7))
+        assert app.shell.controls.active && app.shell.controls.stop.a == .Feedback(.Metric(7))
+        let values = feedback_diagnostics(app.shell.feedback)
+        assert values.contains("note") && values.contains("app") && values.contains("history")
+        assert app.shell.feedback.choices == .Details
+        assert !feedback_action(mut app, .Send) && !feedback_action(mut app, .Metric(8))
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "다른 내용")
+        let down = marker_event(.MouseDown, 0, send.x + send.w - 4.0, send.y + 8.0)
+        assert dispatch(mut app, down, "")
+        assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+        assert app.shell.feedback.open && app.shell.feedback.choices == .None && app.shell.query == "내용"
+        assert app.shell.feedback.status.is_none() && app.shell.controls.stop.a == .Feedback(.Details)
+        assert app.shell.feedback.photo == 0 && app.shell.feedback.text.is_empty()
+    }
+}
+
+test "feedback details scrolls long values independently and reveals the last available metric" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        app.height = 300.0
+        app.width = 490.0
+        app.shell.feedback.metrics[0].lines = Vec.filled<str>(12, "긴 측정값")
+        reflow(mut app)
+        assert feedback_action(mut app, .Down)
+        let offset = app.shell.feedback.offset
+        assert feedback_action(mut app, .Details)
+        assert dispatch(mut app, marker_event(.Scroll, 0, 180.0, -4.0), "")
+        assert app.shell.feedback.choice_offset == 1 && app.shell.feedback.offset == offset
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlLast), "")
+        assert app.shell.controls.stop.a == .Feedback(.Metric(7))
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for p in frame.parts {
+            assert p.y >= 40.0 && p.y + p.h <= app.height && p.x >= 0.0 && p.x + p.w <= app.width
+        }
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlActivate), "")
+        assert !feedback_diagnostics(app.shell.feedback).contains("note")
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel), "")
+        assert app.shell.feedback.open && app.shell.feedback.choices == .None && app.shell.feedback.offset == offset
+    }
+}
+
+test "feedback secondary actions have a leading icon and one labeled target, with enlarge only for photos" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        feedback_choice_click(mut app, .Text)
+        assert app.shell.feedback.preview == .None && !app.shell.feedback.text.is_empty()
+        let text = shell_frame(app.shell, app.width, app.height)
+        for p in text.parts { assert p.label != "크게 보기" && p.a != .Feedback(.Enlarge) }
+        app.shell.feedback.photo = 73
+        let f = shell_frame(app.shell, app.width, app.height)
+        for (action, title, icon) in [(FeedbackAction.Details, "항목별 선택", "slider.horizontal.3"),
+                                      (FeedbackAction.Enlarge, "크게 보기", "plus.magnifyingglass")] {
+            let r = feedback_choice_rect(app, action)
+            let bezel = false
+            let leading: Option<Box> = .None
+            let captioned = false
+            for d in f.draws {
+                if !d.floating || !within(r, d.rect.x, d.rect.y) { continue }
+                if d.widget is .Button { kind: .Secondary } && d.rect == r { bezel = true }
+                if d.symbol == icon { leading = .Some(d.rect) }
+                if d.text == title {
+                    let assert .Some(mark) = leading
+                    assert mark.x + mark.w < d.rect.x && d.rect.x + d.rect.w <= r.x + r.w
+                    captioned = true
+                }
+            }
+            assert bezel && captioned
+            let assert .Some(mark) = leading
+            let x = mark.x + mark.w * 0.5
+            let y = mark.y + mark.h * 0.5
+            let assert .Some(button) = button_at(f, x, y)
+            assert button.a == .Feedback(action) && button.role == BUTTON && button.label == title
+            let down = marker_event(.MouseDown, 0, x, y)
+            assert dispatch(mut app, down, "") && dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+            if action == .Details { assert app.shell.feedback.choices == .Details }
+            else { assert app.shell.feedback.preview == .Photo }
+            assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+            assert app.shell.feedback.open && app.shell.feedback.preview == .None && app.shell.feedback.choices == .None
+            assert app.shell.feedback.photo == 73 && !app.shell.feedback.text.is_empty()
+        }
+    }
+}
