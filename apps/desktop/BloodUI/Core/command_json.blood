@@ -69,6 +69,8 @@ impl std.Json for KeyBinding {
 @derive(std.Json)
 priv struct WirePanelRow {
     @std.Json(omit_empty)
+    shareKind: Option<ShareRowKind> = .None
+    @std.Json(omit_empty)
     organization: Option<OrganizationNode> = .None
     @std.Json(omit_empty)
     directoryMenu: Option<DirectoryMenu> = .None
@@ -93,7 +95,7 @@ priv struct WirePanelRow {
 impl std.Json for PanelRow {
     fn to_json(row: Self, mut out: [u8], mut at: u64) {
         let wire = WirePanelRow {
-            directoryMenu: row.directoryMenu.clone(),
+            shareKind: row.shareKind, directoryMenu: row.directoryMenu.clone(),
             organization: row.organization.clone(), confirmation: row.confirmation.clone(),
             title: row.title.clone(), detail: row.detail.clone(), op: row.op, a: arg_code(row.a), b: arg_code(row.b),
             pinSpace: row.pinSpace, pinSource: row.pinSource.clone(), pinOwner: row.pinOwner.clone(),
@@ -110,7 +112,7 @@ impl std.Json for PanelRow {
         let wire: WirePanelRow = std.Json.from_json_at(bytes, mut at, depth)?
         let op = wire.op
         PanelRow {
-            directoryMenu: move wire.directoryMenu,
+            shareKind: wire.shareKind, directoryMenu: move wire.directoryMenu,
             organization: move wire.organization, confirmation: move wire.confirmation,
             pinSpace: wire.pinSpace, pinSource: move wire.pinSource, pinOwner: move wire.pinOwner,
             title: move wire.title, detail: move wire.detail, op, a: command_arg(op, wire.a),

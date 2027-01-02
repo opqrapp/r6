@@ -82,12 +82,83 @@ test "a late workspace reply cannot replace the underlying document sharing pane
         assert invoke(mut app, .WorkspaceAccess, .Value(2), .None, "")
         assert app.shell.rows[0].op == .Refresh
         app.shell.catalog.spaces[0].canShare = false
+        app.shell.catalog.spaces[0].canViewShare = true
         reflow(mut app)
         assert app.shell.space_share.is_none()
+        assert can_view_space_share(app.shell, 11)
         expect_store(.PollPanel, 2, .Panel(.Sharing), "")
         reply_store(r#"{"rows":[{"title":"이전 공간","op":773,"a":51}]}"#)
         assert poll_panel(mut app) && !app.panel_pending && app.shell.rows[0].op == .Refresh
         assert app.panel_space_share == 0 && StoreScript.finish() == 0
+    }
+}
+
+priv fn own_access_reply() -> str {
+    std.json.encode(PanelState { rows: [
+        PanelRow { title: "일정", detail: "공유받은 워크스페이스", shareKind: .Some(.Workspace) },
+        PanelRow { title: "me@example.invalid (나)", detail: "보기", shareKind: .Some(.Me) }
+    ] })
+}
+
+test "workspace button opens the clicked row, preserves selection and restores focus on dismissal" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        app.shell.catalog.spaces[2].canViewShare = true
+        select_space_header(mut app.shell, .SpaceHeader, 12)
+        let selection = publication_selection(app.shell)
+        let before = shell_frame(app.shell, app.width, app.height)
+        let button = for p in before.parts {
+            if p.op == .ShareSpace && p.b == .Value(13) { break p.clone() }
+        } else { assert false; return }
+        for keyboard in [false, true] {
+            expect_share_space(app, 13, .Idle, 0, "")
+            reply_store(own_access_reply())
+            if keyboard {
+                assert dispatch(mut app, motion_event(.ControlKey, .ControlActivate), "")
+            } else {
+                assert organization_click(mut app, button.x + 12.0, button.y + 12.0)
+            }
+            assert app.shell.space_share is .Some(page) && page.space == 13 && page.mode == .OwnAccess
+            let f = shell_frame(app.shell, app.width, app.height)
+            let heading = for d in f.draws { if d.text == "공간 공유 · 일정" { break true } } else { false }
+            assert heading
+            let visible = false
+            for p in f.parts {
+                if p.enabled { assert p.op == .Dismiss && p.focused }
+                if p.label == "me@example.invalid (나), 보기" { visible = true; assert !p.enabled }
+            }
+            assert visible && !invoke(mut app, .WorkspaceWrite, .Value(2), .None, "")
+            assert !invoke(mut app, .ChooseGrant, .Value(1), .None, "")
+            if keyboard {
+                let other = tree_row(before, .SpaceHeader, 12)
+                assert dispatch(mut app, list_event(.MouseDown, other), "")
+            } else { assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") }
+            assert app.shell.space_share.is_none() && app.shell.controls.active
+            assert matches_part(button, app.shell.controls.stop)
+            assert !space_open(app.shell, 13) && !space_open(app.shell, 12)
+            assert app.shell.spaceTree.headerID == 12 && publication_selection(app.shell) == selection
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "the document sharing link uses the member popover and never falls back to the workspace roster" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        app.shell.sidebar = panel_code(.Sharing)
+        app.shell.catalog.spaces[0].canShare = false
+        assert !invoke(mut app, .WorkspaceAccess, .Value(2), .None, "")
+        app.shell.catalog.spaces[0].canViewShare = true
+        expect_share_space(app, 11, .Idle, 0, "")
+        reply_store(own_access_reply())
+        assert invoke(mut app, .WorkspaceAccess, .Value(2), .None, "")
+        assert app.shell.space_share is .Some(page) && page.mode == .OwnAccess
+        app.shell.catalog.accessRevision = 1
+        reflow(mut app)
+        assert app.shell.space_share.is_none() && !app.shell.controls.active
+        assert StoreScript.finish() == 0
     }
 }
 
@@ -150,5 +221,44 @@ test "opening sharing without a document uses the popover while restoring the to
         assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Idle
         assert !invoke(mut app, .WorkspaceAccess, .None, .None, "")
         assert app.shell.space_share.is_none() && StoreScript.finish() == 0
+    }
+}
+
+test "a member popover applies the verified role to the editor and tree before the next poll" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_space_share_fixture()
+        app.shell.catalog.spaces[0].canShare = false
+        app.shell.catalog.spaces[0].canViewShare = true
+        app.shell.catalog.spaces[0].canOrganize = true
+        app.writable = true
+        app.scopes.push(OrganizationScope { organization: 9, space: 13, catalog: organization_catalog(9, 13, 0) })
+        for writable in [false, true] {
+            let selection = publication_selection(app.shell)
+            assert can_add_to_space(app.shell, 11) != writable
+            expect_share_space(app, 11, .Idle, 0, "")
+            reply_store(r#"{"pending":true}"#)
+            assert open_space_share(mut app, 11, true)
+            let next = app.shell.catalog.clone()
+            next.accessRevision += 1
+            next.spaces[0].canOrganize = writable
+            next.readOnly = !writable
+            let label = if writable { "편집" } else { "보기" }
+            expect_store(.PollPanel, 0, .Panel(.Sharing), "")
+            reply_store(std.json.encode(PanelState { refreshAccess: true, sharingRevision: .Some(next.accessRevision),
+                rows: [PanelRow { title: "나", detail: label.clone(), shareKind: .Some(.Me) }] }))
+            expect_store(.Catalog, 0, .None, "")
+            reply_store(std.json.encode(next))
+            expect_store(.CancelSpacePreview, 0, .Value(app.window), "")
+            expect_store(.ListPins, 0, .None, "")
+            reply_store("[]")
+            assert poll_panel(mut app) && !app.panel_pending && !app.catalog_stale
+            assert app.scopes[0].stale && app.writable == writable && can_add_to_space(app.shell, 11) == writable
+            assert publication_selection(app.shell) == selection
+            reflow(mut app)
+            assert app.shell.space_share is .Some(page) && page.revision == next.accessRevision && page.rows[0].detail == label
+            dismiss_space_share(mut app)
+            assert StoreScript.finish() == 0
+        }
     }
 }

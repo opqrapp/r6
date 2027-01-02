@@ -20,7 +20,7 @@ test "space sharing stays beside either tree and within a short window" {
 test "long workspace audiences scroll independently and hit the last action without clicking through" {
     provide { GlyphMeasure } {
         let s = tree_shell_fixture()
-        let sheet = SpaceSharePopover { space: 12, anchor: area(260.0, 100.0, 22.0, 22.0), selection: publication_selection(s) }
+        let sheet = SpaceSharePopover { space: 12, mode: .Manage, anchor: area(260.0, 100.0, 22.0, 22.0), selection: publication_selection(s) }
         for i in 0..160 {
             sheet.rows.push(PanelRow { title: "long.user.name.in.the.exhibition.department.$i@example.test", detail: "보기",
                                        op: .InspectGrant, a: value_arg(i + 1) })
@@ -58,7 +58,7 @@ test "workspace popover releases only inside the same control and keeps its inpu
         let app = space_share_fixture()
         let anchor = area(12.0, 50.0, 220.0, 28.0)
         app.shell.space_share = .Some(SpaceSharePopover {
-            space: 12, anchor, selection: publication_selection(app.shell),
+            space: 12, mode: .Manage, anchor, selection: publication_selection(app.shell),
             rows: [PanelRow { title: "이메일로 추가 · 편집", op: .WorkspaceWrite, a: .Value(2) }]
         })
         reflow(mut app)

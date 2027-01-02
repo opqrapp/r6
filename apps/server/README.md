@@ -180,7 +180,7 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 | `GET /documents/{document}/collaborators` | 문서 참여자의 `userID`, `email`, `role`, `inherited`를 `members` 배열로 반환합니다. 공간에서만 받은 권한은 `inherited`가 참입니다. 관리자가 조회할 때 직접 부여한 문서 권한이 있으면 `role`에 표시하고, 공간 권한이 겹치면 `workspaceRole`로 함께 반환합니다. |
 | `PUT /documents/{document}/collaborators` | 소유자가 `email`과 `role`로 한 문서에 초대하거나 권한을 바꿉니다. 기존 멤버의 `userID`를 함께 보내면 주소가 일치하고 아직 해당 범위로 초대된 계정만 변경합니다. |
 | `DELETE /documents/{document}/collaborators/{userID}` | 소유자가 해당 문서에 직접 부여한 권한을 회수합니다. 변경·회수 응답도 최신 참여자 목록입니다. |
-| `GET /collaborators`, `PUT /collaborators`, `DELETE /collaborators/{userID}` | 같은 요청과 응답으로 공간 전체 권한을 관리합니다. 문서 한 개를 공유받은 계정에서 조회하면 해당 문서의 명단만 보입니다. 초대받은 사람이 자신의 ID로 삭제를 요청하면 그 공간 또는 문서의 공유에서 나가고 204를 받습니다. |
+| `GET /collaborators`, `PUT /collaborators`, `DELETE /collaborators/{userID}` | 같은 요청과 응답으로 공간 전체 권한을 관리합니다. 공간 전체를 조회하면 관리자는 참여자 명단을, 그 외 사용자는 본인 정보와 적용된 권한만 받습니다. 문서 전용 ID로 조회하면 해당 문서의 명단이 보입니다. 초대받은 사람이 자신의 ID로 삭제를 요청하면 그 공간 또는 문서의 공유에서 나가고 204를 받습니다. |
 
 초대 대상은 같은 서버에 가입한 계정입니다. Google 로그인에서 확인된 주소를 사용해 계정을 한 번 찾고, 이후에는 고유 사용자 ID로 권한을 검사합니다. 서버 갱신 전에 로그인한 계정은 한 번 다시 로그인해야 초대받을 수 있습니다. 미가입 또는 확인되지 않은 주소는 404, 중복된 주소나 관리 조직 관리자를 초대하면 409입니다. 서버가 메일을 발송하지는 않습니다.
 

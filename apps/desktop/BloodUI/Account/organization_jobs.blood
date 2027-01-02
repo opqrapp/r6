@@ -55,6 +55,8 @@ priv struct OrganizationResult {
     profile: Option<AccountProfile> = .None
     // The latest profile, with a workspace list only if refreshed.
     library: Option<LibraryReply> = .None
+    memberSpace: Option<AccountWorkspace> = .None
+    denied_remote: str = ""
     invitations: Option<u64> = .None
     publication: Option<PublicationReply> = .None
 }

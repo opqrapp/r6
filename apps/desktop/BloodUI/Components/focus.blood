@@ -191,7 +191,7 @@ priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store,
         if p.op == .CreateEntryMenu {
             return create_menu_context(mut app, Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         }
-        if is_space_item_op(p.op) ||
+        if is_space_item_op(p.op) || p.op == .ShareSpace ||
            p.op == .ToggleSpace || p.op == .DisclosePreview || space_menu_button(p.op) {
             let row = space_row_hit(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
             return space_menu_at(mut app, row)

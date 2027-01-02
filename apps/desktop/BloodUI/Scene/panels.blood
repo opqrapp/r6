@@ -42,6 +42,8 @@ priv struct PanelState {
     searchMarks: Vec<FindMark> = []
     @std.Json(omit_empty)
     findSection: Option<FindSection> = .None
+    @std.Json(omit_empty)
+    sharingRevision: Option<u64> = .None
     refreshAccess: bool = false, notice: str = ""
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
 }
@@ -174,14 +176,16 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
 // Mark sibling scopes before any window consumes the service's change flag.
 // A switch reads its new catalog through the ordinary adoption path.
 priv fn apply_panel_access(mut app: Editor, side: PanelKind, data: str) needs { Store } {
-    if side != .Workspace && side != .Organizations { return }
+    if side != .Workspace && side != .Organizations && side != .Sharing { return }
     let .Ok(reply) = try std.json.decode<PanelState>(data) else { return }
     if reply.switched || reply.refreshAccess || (side == .Organizations && !reply.pending) {
         for w in mut app.windows { forget_organization_rows(mut w.shell) }
-        if side == .Workspace { forget_organization_rows(mut app.shell) }
+        if side != .Organizations { forget_organization_rows(mut app.shell) }
     }
     if side != .Organizations && !reply.refreshAccess { return }
+    if side == .Sharing { reconcile_space_share(mut app.shell) }
     refresh_window_access(mut app, reply.refreshAccess && !reply.switched)
+    if side == .Sharing { refresh_member_sharing(mut app, reply) }
 }
 
 priv fn refresh_window_access(mut app: Editor, immediate: bool) needs { Store } {
@@ -214,8 +218,8 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     let document = app.panel_document
     let (ok, data) = request(.PollPanel, document, .Panel(side), "")
     if ok && data.is_empty() { return false }
-    if app.panel_space_share != 0 { return receive_space_share(mut app, ok, data) }
     if ok { apply_panel_access(mut app, side, data) }
+    if app.panel_space_share != 0 { return receive_space_share(mut app, ok, data) }
     let moved = document != app.shell.catalog.selected
     if side == .Organizations && (app.shell.orgTree.wizard.busy || awaiting_revocation(app.shell)) {
         return update_panel(mut app, ok, data)
@@ -241,8 +245,9 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
 // The row reads this panel again (op 146) once the pending request answered.
 priv fn offer_reread(mut s: Shell) {
     if panel_kind(s.sidebar) == .Some(.Sharing) && s.catalog.selected == 0 {
-        if can_share_space(s, s.catalog.activeSpace) {
-            s.rows = [PanelRow { title: "공유하기…", op: .WorkspaceAccess }]
+        if can_view_space_share(s, s.catalog.activeSpace) {
+            let title = if can_share_space(s, s.catalog.activeSpace) { "공유하기…" } else { "내 권한 확인" }
+            s.rows = [PanelRow { title, op: .WorkspaceAccess }]
         } else { s.rows = [PanelRow { title: "공유할 문서를 선택하세요." }] }
     } else { s.rows = [PanelRow { title: "다시 읽기", op: .Refresh }] }
     s.offset = 0

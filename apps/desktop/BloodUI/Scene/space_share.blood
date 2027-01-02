@@ -1,21 +1,39 @@
 namespace outline
 
+@derive(Copy, Eq)
+priv enum SpaceShareMode { Unavailable, OwnAccess, Manage }
+
 priv struct SpaceSharePopover {
     space: u64
     anchor: Box
     selection: PublicationSelection
+    mode: SpaceShareMode
+    account: str = ""
+    revision: u64 = 0
+    from_tree: bool = false
     rows: Vec<PanelRow> = []
     offset: f64 = 0.0
     pending: bool = false
     error: str = ""
 }
 
-priv fn can_share_space(s: Shell, space: u64) -> bool {
-    if space == 0 { return false }
+priv fn space_share_mode(s: Shell, space: u64) -> SpaceShareMode {
+    if space == 0 || s.catalog.heldDocuments.is_some() { return .Unavailable }
     for item in s.catalog.spaces {
-        if item.id == space { return item.canShare }
+        if item.id != space { continue }
+        if item.canShare { return .Manage }
+        if item.canViewShare { return .OwnAccess }
+        break
     }
-    false
+    .Unavailable
+}
+
+priv fn can_share_space(s: Shell, space: u64) -> bool {
+    space_share_mode(s, space) == .Manage
+}
+
+priv fn can_view_space_share(s: Shell, space: u64) -> bool {
+    space_share_mode(s, space) != .Unavailable
 }
 
 priv fn append_space_share(mut rows: Vec<SidebarItem>, s: Shell, space: u64) {
@@ -43,13 +61,50 @@ priv fn close_space_share(mut s: Shell) {
 
 priv fn reconcile_space_share(mut s: Shell) {
     let .Some(page) = s.space_share else { return }
-    if page.selection != publication_selection(s) || !can_share_space(s, page.space) {
+    if page.selection != publication_selection(s) || page.mode != space_share_mode(s, page.space) ||
+       page.account != s.catalog.badge.key || page.revision != s.catalog.accessRevision {
         close_space_share(mut s)
     }
 }
 
-priv fn open_space_share(mut app: Editor, space: u64) -> bool needs { Store } {
-    if !can_share_space(app.shell, space) || app.switching || app.relocation.is_some() { return false }
+// Only the member read that changed the grant can cross an access revision.
+// receive_space_share still checks the account, selection, mode and target.
+priv fn refresh_member_sharing(mut app: Editor, reply: PanelState) {
+    if app.catalog_stale || reply.sharingRevision != .Some(app.shell.catalog.accessRevision) {
+        close_space_share(mut app.shell)
+        return
+    }
+    let .Some(page) = std.mem.replace(mut app.shell.space_share, .None) else { return }
+    if page.pending && page.space == app.panel_space_share && page.mode == .OwnAccess {
+        page.revision = app.shell.catalog.accessRevision
+        if page.space == app.shell.catalog.activeSpace && page.account == app.shell.catalog.badge.key &&
+           page.selection == publication_selection(app.shell) && space_share_mode(app.shell, page.space) == .OwnAccess &&
+           app.ready && !app.locked && !app.unbound && tab_access_ready(app.shell) {
+            app.writable = !app.shell.catalog.readOnly
+        }
+    }
+    app.shell.space_share = .Some(move page)
+}
+
+priv fn dismiss_space_share(mut app: Editor) {
+    reconcile_space_share(mut app.shell)
+    let .Some(page) = app.shell.space_share else { return }
+    let target = page.space
+    let restore = page.from_tree
+    close_space_share(mut app.shell)
+    if !restore { return }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for p in frame.parts {
+        if p.op == .ShareSpace && p.b == value_arg(target) && p.enabled {
+            remember_stop(mut app.shell.controls, p)
+            return
+        }
+    }
+}
+
+priv fn open_space_share(mut app: Editor, space: u64, from_tree: bool = false) -> bool needs { Store } {
+    let mode = space_share_mode(app.shell, space)
+    if mode == .Unavailable || app.switching || app.relocation.is_some() { return false }
     if app.panel_pending {
         app.shell.message = "진행 중인 요청을 먼저 완료하세요."
         return false
@@ -59,7 +114,10 @@ priv fn open_space_share(mut app: Editor, space: u64) -> bool needs { Store } {
     // Opening the workspace session invalidates the document panel's action keys.
     if panel_kind(app.shell.sidebar) == .Some(.Sharing) { offer_reread(mut app.shell) }
     app.shell.controls.active = false
-    app.shell.space_share = .Some(SpaceSharePopover { space, anchor, selection: publication_selection(app.shell) })
+    app.shell.space_share = .Some(SpaceSharePopover {
+        space, anchor, mode, from_tree, selection: publication_selection(app.shell),
+        account: app.shell.catalog.badge.key.clone(), revision: app.shell.catalog.accessRevision
+    })
     request_space_share(mut app, .Idle, 0, "")
 }
 
@@ -69,6 +127,7 @@ priv fn request_space_share(mut app: Editor, op: CommandOp, target: u64, text: s
     if app.panel_pending || app.switching || app.relocation.is_some() { return false }
     reconcile_space_share(mut app.shell)
     let .Some(page) = app.shell.space_share else { return false }
+    if page.mode != .Manage && op != .Idle { return false }
     let query = PanelRequest { window: app.window, panel: .Sharing, command: op, target,
                                sharingSpace: page.space, text: text.clone(), ranges: [] }
     app.panel_document = app.shell.catalog.selected
@@ -96,7 +155,8 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
     page.rows = move reply.rows
     page.offset = 0.0
     page.error = ""
-    app.shell.controls.active = false
+    app.shell.controls.active = true
+    app.shell.controls.stop = ControlStop { group: SPACE_SHARE_GROUP, op: .Dismiss, b: .CloseOverlay }
     app.shell.space_share = .Some(move page)
     true
 }
@@ -108,14 +168,12 @@ priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: Co
         let document = app.shell.catalog.selected
         let space = app.shell.catalog.activeSpace
         if op == .Sidebar && a == .Sharing && document == 0 &&
-           (b == .ShowTool || (b == .ToggleTool && !sharing)) && can_share_space(app.shell, space) {
+           (b == .ShowTool || (b == .ToggleTool && !sharing)) && can_view_space_share(app.shell, space) {
             return .Some(open_space_share(mut app, space))
         }
         if op == .WorkspaceAccess && sharing {
             if a != value_arg(document) { return .Some(false) }
-            if document == 0 || can_share_space(app.shell, space) {
-                return .Some(open_space_share(mut app, space))
-            }
+            return .Some(open_space_share(mut app, space))
         }
         return .None
     }
@@ -124,7 +182,7 @@ priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: Co
             dismiss_field(mut app.shell)
             space_share_error(mut app.shell, "")
         }
-        else { close_space_share(mut app.shell) }
+        else { dismiss_space_share(mut app) }
         return .Some(true)
     }
     if op == .Sidebar || op == .ShareSpace || is_tab_op(op) || op == .OpenDocument || op == .SelectTab {
@@ -161,7 +219,7 @@ priv fn update_space_share(mut s: Shell, move msg: SpaceShareMsg) -> SpaceShareE
     if page.pending { return .Finish(false) }
     match msg {
         .Submit(text) => {
-            if !space_share_input(s.field) { return .Finish(false) }
+            if page.mode != .Manage || !space_share_input(s.field) { return .Finish(false) }
             if (try invitation_email(text)) is .Err(issue) {
                 space_share_error(mut s, issue.message)
                 return .Finish(true)
@@ -173,6 +231,7 @@ priv fn update_space_share(mut s: Shell, move msg: SpaceShareMsg) -> SpaceShareE
         }
         .Refresh => .Request { command: .Idle, target: 0, text: "" }
         .Row(hit) => {
+            if page.mode != .Manage { return .Finish(false) }
             let op = hit.op
             if !space_edit_op(op) && !space_share_input(op) && op != .WorkspaceAccess { return .Finish(false) }
             for row in page.rows {

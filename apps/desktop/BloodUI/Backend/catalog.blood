@@ -66,8 +66,9 @@ priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
                space.request_id == b.admin.creating_request { continue }
             let organize = space.organize && ((!space.remote.is_empty() && !space.root.is_empty()) || space.published)
             let transfer = organize && !b.paused && !b.offline && group.role != "guest"
-            let canShare = group.role == "admin" && shareable_workspace(b, space)
-            result.push(ExplorerSpace { id: space.key, organization, group: title.clone(), name: space.name.clone(), canShare,
+            let canShare = shareable_workspace(b, space)
+            let canViewShare = member_workspace_sharing(b, space)
+            result.push(ExplorerSpace { id: space.key, organization, group: title.clone(), name: space.name.clone(), canShare, canViewShare,
                                        personal, primary: space.default_space, canTransfer: transfer, canOrganize: organize, shared: space.shared })
         }
     }

@@ -69,7 +69,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
                 return .Some(show_pane_context(mut app.shell, arg_value(hit.b), .Some(point)))
             }
             if hit.op == .CreateEntryMenu { return .Some(create_menu_context(mut app, hit)) }
-            if is_space_item_op(hit.op) ||
+            if is_space_item_op(hit.op) || hit.op == .ShareSpace ||
                hit.op == .ToggleSpace || hit.op == .DisclosePreview || space_menu_button(hit.op) {
                 return .Some(space_menu_at(mut app, space_row_hit(hit)))
             }

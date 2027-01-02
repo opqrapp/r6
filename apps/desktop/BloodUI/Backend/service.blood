@@ -48,7 +48,8 @@ priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
     }
     // The timer read State before this reply. Report a changed grant on
     // this reply too, including any failure after the grants were applied.
-    if (panel == .Organizations || panel == .Workspace) && (revision != b.access_revision || b.phase != "ready") {
+    if (panel == .Organizations || panel == .Workspace || panel == .Sharing) &&
+       (revision != b.access_revision || b.phase != "ready") {
         // A link may have verified roles and started a download in the same step.
         if result.is_empty() { return std.json.encode(PanelState { pending: true, refreshAccess: true }) }
         let .Ok(state) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }

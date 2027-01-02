@@ -51,7 +51,7 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     app.shell.held = .None
     if !within(box, e.x, e.y) {
         if !app.docs[app.active].input.mark.is_some() {
-            close_space_share(mut app.shell)
+            dismiss_space_share(mut app)
             reflow(mut app)
         }
         return .Some(true)

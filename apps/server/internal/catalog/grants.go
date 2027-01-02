@@ -39,6 +39,8 @@ const rankPaths = ` ranked AS (
 
 const collaboratorRoster = rosterPaths + `visible AS (SELECT * FROM paths),` + rankPaths
 
+const ownRoster = rosterPaths + `visible AS (SELECT * FROM paths WHERE user_id=?4),` + rankPaths
+
 // Filter before ranking: even the stronger role on an already known direct
 // recipient could otherwise disclose that they belong to a private team.
 const visibleRoster = rosterPaths + `visible AS (
@@ -47,41 +49,57 @@ const visibleRoster = rosterPaths + `visible AS (
             AND p.scope IN ('org:'||m.organization_id,'team:'||?1||':'||m.organization_id))
 ),` + rankPaths
 
+type rosterView uint8
+
+const (
+	allCollaborators rosterView = iota
+	visibleCollaborators
+	ownWorkspaceAccess
+	manageDocumentAccess
+)
+
 func (s *Store) VisibleCollaborators(ctx context.Context, source, document, viewer string) ([]Collaborator, error) {
-	return s.collaborators(ctx, source, document, viewer, false)
+	return s.collaborators(ctx, source, document, viewer, visibleCollaborators)
 }
 
 // The management roster shows the grant being changed even if a broader
 // grant wins. Comment, presence and authorization paths use effective roles.
 func (s *Store) SharingCollaborators(ctx context.Context, ws Workspace, document, viewer string) ([]Collaborator, error) {
-	return s.collaborators(ctx, ws.SourceID, document, viewer, ws.CanManage && document != "")
+	view := visibleCollaborators
+	if !ws.CanManage && document == "" {
+		view = ownWorkspaceAccess
+	} else if ws.CanManage && document != "" {
+		view = manageDocumentAccess
+	}
+	return s.collaborators(ctx, ws.SourceID, document, viewer, view)
 }
 
 // Collaborators uses an authorized source workspace, never a client-supplied organization.
 func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
-	return s.collaborators(ctx, source, document, "", false)
+	return s.collaborators(ctx, source, document, "", allCollaborators)
 }
 
-func (s *Store) collaborators(ctx context.Context, source, document, viewer string, manageDocument bool) ([]Collaborator, error) {
+func (s *Store) collaborators(ctx context.Context, source, document, viewer string, view rosterView) ([]Collaborator, error) {
 	const maxRoster = MaxMembers*(MaxOrganizations+1) + MaxGrants
 	query := collaboratorRoster
 	args := []any{source, document, maxRoster + 1}
-	if viewer != "" {
-		query = visibleRoster
-		args = append(args, viewer)
-	}
 	fields := "r.role,r.inherited,''"
-	if viewer != "" {
+	if view != allCollaborators {
+		query = visibleRoster
+		if view == ownWorkspaceAccess {
+			query = ownRoster
+		}
+		args = append(args, viewer)
 		fields = "r.role,r.inherited OR r.scope LIKE 'team:%',''"
 	}
-	if manageDocument {
+	if view == manageDocumentAccess {
 		query += `, direct AS (SELECT user_id,role FROM visible WHERE NOT inherited),
             parent AS (SELECT user_id,CASE WHEN max(role='editor') THEN 'editor' ELSE 'viewer' END role
                 FROM visible WHERE inherited GROUP BY user_id) `
 		fields = `coalesce(d.role,r.role),d.role IS NULL,CASE WHEN d.role IS NOT NULL THEN coalesce(p.role,'') ELSE '' END`
 	}
 	query += "SELECT u.id," + publicEmail + "," + fields + " FROM roster r JOIN users u ON u.id=r.user_id "
-	if manageDocument {
+	if view == manageDocumentAccess {
 		query += "LEFT JOIN direct d ON d.user_id=r.user_id AND r.role<>'owner' LEFT JOIN parent p ON p.user_id=r.user_id "
 	}
 	rows, err := s.db.QueryContext(ctx, query+`ORDER BY r.role='owner' DESC,4 DESC,2,1 LIMIT ?3`, args...)

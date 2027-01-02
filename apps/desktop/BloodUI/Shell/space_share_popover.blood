@@ -17,7 +17,21 @@ priv fn space_share_anchor(s: Shell, width: f64, height: f64, space: u64) -> Box
 }
 
 priv fn share_inline_role(row: PanelRow) -> bool {
-    row.op == .InspectGrant || (row.op == .ReviewGrant && !row.detail.is_empty())
+    row.shareKind == .Some(.Me) || row.op == .InspectGrant || (row.op == .ReviewGrant && !row.detail.is_empty())
+}
+
+priv fn share_title_width(row: PanelRow, width: f64) -> f64 {
+    let icon = if row.shareKind.is_some() && row.shareKind != .Some(.Workspace) { 22.0 } else { 0.0 }
+    let role = if row.shareKind == .Some(.Me) { 54.0 } else if share_inline_role(row) { 118.0 } else { 0.0 }
+    width - icon - role
+}
+
+// Keep long names in the wrapping body when the header would truncate them.
+priv fn share_heading(row: PanelRow) -> Option<str> {
+    if row.shareKind != .Some(.Workspace) { return .None }
+    let title = "공간 공유 · ${row.title}"
+    if transfer_label(title, SPACE_SHARE_WIDTH - 56.0, 13.0) != title { return .None }
+    .Some(move title)
 }
 
 // Measure only once per response. The narrowest supported window fits this width.
@@ -27,10 +41,12 @@ priv fn prepare_space_share_rows(mut s: Shell) needs { GlyphMeasure } {
         if sheet.rows[i].content.width > 0.0 { continue }
         let row = sheet.rows[i].clone()
         let inline = share_inline_role(row)
-        let width = SPACE_SHARE_WIDTH - 40.0 - if inline { 118.0 } else { 0.0 }
+        let width = share_title_width(row, SPACE_SHARE_WIDTH - 40.0)
         let content = PanelContent { width }
-        for text in panel_wrap(row.title, width, 12.0, caption_weight(s.theme.style, false), 7) {
-            content.lines.push(PanelText { value: text.clone(), role: .Body })
+        if i != 0 || share_heading(row).is_none() {
+            for text in panel_wrap(row.title, width, 12.0, caption_weight(s.theme.style, false), 7) {
+                content.lines.push(PanelText { value: text.clone(), role: .Body })
+            }
         }
         if !inline { panel_paragraph(mut content, row.detail, .Note, 3) }
         sheet.rows[i].content = move content
@@ -65,7 +81,15 @@ priv fn draw_space_share_row(mut f: ShellFrame, row: PanelRow, r: Box) {
     let inline = share_inline_role(row)
     if button { selection_surface(mut f, r, false) }
     let content = 16.0 * std.num.max(1, row.content.lines.len()).to_f64()
-    let text = area(r.x + 10.0, r.y + (r.h - content) * 0.5, r.w - 20.0 - if inline { 118.0 } else { 0.0 }, 16.0)
+    let text = area(r.x + 10.0, r.y + (r.h - content) * 0.5, share_title_width(row, r.w - 20.0), 16.0)
+    if row.shareKind is .Some(kind) && kind != .Workspace {
+        let icon = if kind == .Organization { "building.2" } else { "person" }
+        symbol(mut f, area(text.x, r.y, 16.0, r.h), icon, 14.0, SECONDARY)
+        text.x += 22.0
+    }
+    if row.op == .WorkspaceRead {
+        fill_shell(mut f, area(r.x + 10.0, r.y, r.w - 20.0, 1.0), BORDER, 0.75)
+    }
     if row.content.lines.is_empty() { caption(mut f, text, row.title, 12.0, INK, false, false) }
     for line in row.content.lines {
         let note = line.role == .Note
@@ -73,7 +97,9 @@ priv fn draw_space_share_row(mut f: ShellFrame, row: PanelRow, r: Box) {
         caption(mut f, text, line.value, if note { 11.0 } else { 12.0 }, color, apply, false)
         text.y += 16.0
     }
-    if inline {
+    if row.shareKind == .Some(.Me) {
+        caption(mut f, area(r.x + r.w - 44.0, r.y, 34.0, r.h), row.detail, 11.0, SECONDARY, false, false)
+    } else if inline {
         caption(mut f, area(r.x + r.w - 122.0, r.y, 98.0, r.h), row.detail, 11.0, SECONDARY, false, false)
         symbol(mut f, area(r.x + r.w - 20.0, r.y, 12.0, r.h), "chevron.right", 11.0, SECONDARY)
     }
@@ -118,12 +144,11 @@ priv fn draw_space_share(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.group = SPACE_SHARE_GROUP
     popover_surface(mut f, r, 12.0)
     let title = "공간 공유"
-    // The access list and confirmation already show the full workspace name.
     if input || sheet.pending {
         for i in 0..s.catalog.spaces.len() {
             if s.catalog.spaces[i].id == sheet.space { title = "공간 공유 · ${space_label(s, i)}"; break }
         }
-    }
+    } else if !sheet.rows.is_empty() && share_heading(sheet.rows[0]) is .Some(heading) { title = heading.clone() }
     detail_header(mut f, r, transfer_label(title, r.w - 56.0, 13.0))
     let x = r.x + 18.0
     let w = r.w - 36.0

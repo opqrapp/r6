@@ -1,5 +1,8 @@
 namespace outline
 
+@derive(Copy, Eq, std.Json)
+priv enum ShareRowKind { Workspace, Organization, Person, Me }
+
 @derive(std.Json, Eq)
 priv struct SpaceRecipient {
     @std.Json(omit_empty)
@@ -60,8 +63,12 @@ priv fn space_edit_op(op: CommandOp) -> bool {
 priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, move edit: SpaceEdit) {
     let op = edit.command
     assert space_edit_op(op)
+    let shareKind: Option<ShareRowKind> = .None
+    if op == .InspectGrant && edit.before is .Some(entry) {
+        shareKind = if entry.organizationID.is_some() { .Some(.Organization) } else { .Some(.Person) }
+    }
     let handle = organization_key(mut result, OrganizationAction { kind: .Access, edit: .Some(move edit) })
-    result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), op, a: value_arg(handle) })
+    result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), shareKind, op, a: value_arg(handle) })
 }
 
 priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bool = false) -> SpaceSharing needs { HTTP } fails { Issue } {
@@ -119,12 +126,15 @@ priv fn space_access_rows(task: OrganizationTask, profile: AccountProfile, curre
     let result = OrganizationResult {}
     let name = if task.org == profile.personal { "나" }
                else if org_member(profile, task.org) is .Some(owner) { organization_title(profile, owner) } else { "" }
-    result.rows.push(PanelRow { title: task.space_name.clone(), detail: "관리 · $name" })
+    result.rows.push(PanelRow { title: task.space_name.clone(), detail: "관리 · $name", shareKind: .Some(.Workspace) })
     if task.item.is_some() { result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh }) }
+    if current.access.is_empty() {
+        result.rows.push(PanelRow { title: "추가로 공유한 대상이 없습니다." })
+    }
     for entry in current.access {
         let edit = SpaceEdit { revision: current.revision.clone(), command: .InspectGrant, before: .Some(entry.clone()) }
         let role = access_label(entry.role)
-        let detail = if entry.organizationID.is_some() { "조직 전체 · $role" } else { role.clone() }
+        let detail = if entry.organizationID.is_some() { "조직 전체 · $role" } else { "개인 · $role" }
         space_edit_row(mut result, recipient_name(profile, current, entry), detail, move edit)
     }
     for op in [CommandOp.WorkspaceRead, CommandOp.WorkspaceWrite] {
@@ -162,36 +172,83 @@ priv fn space_changes(current: SpaceSharing, edit: SpaceEdit) -> Vec<SpaceRecipi
 // A space menu targets a library entry, even when the editor is showing
 // another space or the selected workspace has not been downloaded.
 @derive(Eq)
-priv struct WorkspaceShareTarget { key: u64, remote: str, org: str, user: str, server: str }
+priv struct WorkspaceShareTarget { key: u64, remote: str, org: str, user: str, server: str, name: str, role: str }
 
 priv fn workspace_share_target(b: Backend, space: Workspace) -> WorkspaceShareTarget {
     WorkspaceShareTarget { key: space.key, remote: space.remote.clone(), org: space.org.clone(),
-                           user: b.api.user.clone(), server: b.api.server.clone() }
+                           user: b.api.user.clone(), server: b.api.server.clone(),
+                           name: space.name.clone(), role: space.role.clone() }
 }
 
 priv fn stale_share_target() -> Issue {
     Issue { message: "공유할 공간이 바뀌었습니다. 다시 열어 주세요." }
 }
 
-priv fn shareable_workspace(b: Backend, space: Workspace) -> bool {
+priv fn workspace_sharing_ready(b: Backend, space: Workspace) -> bool {
     b.phase == "ready" && !b.offline && !b.api.local && !b.api.user.is_empty() &&
-        b.profile.user == b.api.user && !space.recovery && !space.local_only && space.organize &&
-        space.grant.is_empty() && !space.shared && (space.role.is_empty() || space.role == "owner") &&
+        b.profile.user == b.api.user && !space.recovery && !space.local_only && space.grant.is_empty() &&
         space.server == b.api.server &&
         !space.remote.is_empty() && (space.published || !space.root.is_empty()) &&
         !b.library.denied.contains(space.remote) && !b.library.pending_roles.contains(space.org)
 }
 
-priv fn edit_space_access(key: u64, task: OrganizationTask) -> OrganizationResult needs { Workers, HTTP } fails { Issue } {
+priv fn shareable_workspace(b: Backend, space: Workspace) -> bool {
+    workspace_sharing_ready(b, space) && space.organize && !space.shared &&
+        (space.role.is_empty() || space.role == "owner") && managed_organization(b.profile, space.org).is_some()
+}
+
+priv fn member_workspace_sharing(b: Backend, space: Workspace) -> bool {
+    if !workspace_sharing_ready(b, space) || (space.role != "viewer" && space.role != "editor") { return false }
+    let .Some(group) = org_member(b.profile, space.org) else { return false }
+    group.role == "member" || group.role == "guest"
+}
+
+// A document grant can be stronger than the workspace role. Ask about the
+// workspace itself and never request a roster for a member, even on old servers.
+priv fn member_sharing_rows(task: OrganizationTask, profile: AccountProfile, move live: AccountWorkspace)
+        -> OrganizationResult fails { Issue } {
+    let .Some(role) = live.role else { fail stale_share_target() }
+    if role != "viewer" && role != "editor" { fail stale_share_target() }
+    let result = OrganizationResult {}
+    result.rows.push(PanelRow { title: live.name.clone(), detail: "공유받은 워크스페이스", shareKind: .Some(.Workspace) })
+    result.rows.push(PanelRow { title: "${profile.email} (나)", detail: access_label(role), shareKind: .Some(.Me) })
+    if task.item.is_some() { result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh }) }
+    result.memberSpace = .Some(move live)
+    result
+}
+
+// A management change can affect other copies. Stop before reading the
+// roster or submitting a mutation, even when the popover is already open.
+priv fn refresh_sharing_profile(api: AccountAPI, move profile: AccountProfile) -> OrganizationResult needs { HTTP } fails { Issue } {
+    let list = organization_list(api, profile)?
+    OrganizationResult { profile: .Some(move profile), library: .Some(move list) }
+}
+
+priv fn workspace_sharing_panel(key: u64, task: OrganizationTask) -> OrganizationResult needs { Workers, HTTP } fails { Issue } {
     let op = task.query.command
     let profile = account_me(task.api)?
-    if managed_organization(profile, task.org).is_none() { fail invalid_account() }
-    if task.query.sharingSpace != 0 && op == .Idle {
-        let live = account_workspace(task.api, task.workspace)?
-        if !live.published { fail Issue { message: "첫 동기화가 끝나면 공유할 수 있습니다." } }
-        if live.org != task.org || live.manage != .Some(true) || live.document.is_some() ||
-           live.name != task.space_name { fail stale_share_target() }
+    if !task.organize || (task.query.sharingSpace != 0 && op == .Idle) {
         require_organization(key)?
+        // Only a denial of this metadata GET revokes the workspace. The profile
+        // and the access roster can fail independently of permission to edit.
+        let live = match try account_workspace(task.api, task.workspace) {
+            .Ok(item) => item
+            .Err(issue) => {
+                if issue.code != 403 && issue.code != 404 { fail issue }
+                return OrganizationResult { error: .Some(move issue), denied_remote: task.workspace.clone() }
+            }
+        }
+        require_organization(key)?
+        if !live.published { fail Issue { message: "첫 동기화가 끝나면 공유할 수 있습니다." } }
+        if live.org != task.org || live.manage != .Some(task.organize) || live.document.is_some() ||
+           (try choose_binding(task.api, profile, live)).is_err() || (task.organize && live.name != task.space_name) {
+            return refresh_sharing_profile(task.api, move profile)?
+        }
+        if !task.organize { return member_sharing_rows(task, profile, move live)? }
+    }
+    if managed_organization(profile, task.org).is_none() {
+        require_organization(key)?
+        return refresh_sharing_profile(task.api, move profile)?
     }
     let current = read_space_sharing(task.api, task.workspace)?
     require_organization(key)?

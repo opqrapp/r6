@@ -1,0 +1,82 @@
+namespace outline
+
+test "workspace sharing keeps its scope between the menu and add button, including on drop" {
+    let s = tree_shell_fixture()
+    s.catalog.spaces[0].canShare = true
+    s.catalog.spaces[1].canViewShare = true
+    s.catalog.spaces[1].shared = true
+    s.catalog.spaces[2].canViewShare = true
+    s.side_width = 240.0
+    let frame = shell_frame(s, 1100.0, 740.0)
+    let seen = Vec.new<u64>()
+    for p in frame.parts {
+        if p.op == .CreateEntryMenu { assert p.b != .Value(13) }
+        if p.op != .ShareSpace { continue }
+        let space = arg_value(p.b)
+        seen.push(space)
+        assert p.role == BUTTON && p.enabled && p.content == .IconOnly && p.a == .None
+        assert p.w == 24.0 && p.h == 24.0
+        let row = tree_row(frame, .SpaceHeader, space)
+        let x = p.x + 12.0
+        let y = p.y + 12.0
+        let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+        assert hit.op == .ShareSpace && hit.a == .None && hit.b == p.b
+        assert inspect_command(hit) == .Some(.TreeShare)
+        let context = space_row_hit(hit)
+        assert context.op == .SpaceHeader && context.a == p.b && context.b == .None
+        let .Some(drop) = space_drop(s, frame, x, y) else { assert false; return }
+        assert drop.a == p.b && drop.b == .None && drop.rect == tree_surface(frame.style, row)
+        let name = if space == 11 { "기본" } else if space == 12 { "기록" } else { "일정" }
+        let label = if space == 11 { "$name · 공유 정보 보기" } else { "$name · 공유받음 · 내 권한 확인" }
+        assert control_help(s, p) == label
+        if space == 13 {
+            assert p.x + p.w == row.x + row.w - PANEL_INSET
+            continue
+        }
+        let add = creation_button(frame, 0, space)
+        assert p.x + p.w == add.x
+        s.pointer = ControlPointer { x, y }
+        let hover = shell_frame(s, 1100.0, 740.0)
+        let menu = tree_row(hover, .SpaceMenu, space)
+        assert menu.x + menu.w == p.x
+    }
+    assert seen == [11, 12, 13]
+}
+
+test "a narrow header drops the received label first, while a document grant keeps its passive icon" {
+    let s = tree_shell_fixture()
+    s.catalog.spaces[1].canViewShare = true
+    s.catalog.spaces[1].shared = true
+    s.catalog.spaces[1].name = "봄프로젝트"
+    for width in [240.0f64, 180.0] {
+        s.side_width = width
+        let frame = shell_frame(s, 1100.0, 740.0)
+        let count = 0u64
+        let badges = 0u64
+        for d in frame.draws {
+            if d.symbol == "person.2" && d.rect.y >= tree_row(frame, .SpaceHeader, 12).y { count += 1 }
+            if d.text == "공유받음" { badges += 1 }
+        }
+        let add = creation_button(frame, 0, 12)
+        let .Some(hit) = shell_hit(frame, add.x - 12.0, add.y + 12.0) else { assert false; return }
+        assert hit.op == .ShareSpace && hit.b == .Value(12)
+        assert count == 2 && badges == (if width == 240.0 { 1u64 } else { 0u64 })
+        for p in frame.parts {
+            if p.op == .ShareSpace { assert p.b == .Value(12) }
+        }
+    }
+}
+
+test "a compact workspace still offers creation from the menu beside sharing" {
+    let s = tree_shell_fixture()
+    s.catalog.spaces[1].canShare = true
+    let rect = area(0.0, 80.0, 160.0, 24.0)
+    let row = Hit { op: .SpaceHeader, a: .Value(12), rect }
+    let frame = control_frame(s)
+    let _ = tree_actions(mut frame, s, row, 12, "긴 작업 공간 이름", false, false, 36.0)
+    assert frame.hits.len() == 2
+    assert frame.hits[0].op == .ShareSpace && frame.hits[0].b == .Value(12)
+    assert frame.hits[1].op == .SpaceMenu && frame.hits[1].a == .Value(12)
+    let menu = space_item_menu(s, space_row_hit(frame.hits[1]))
+    assert menu[0].op == .SpaceNewDocument && menu[1].op == .SpaceNewCollection
+}

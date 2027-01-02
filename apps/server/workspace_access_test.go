@@ -117,6 +117,21 @@ func TestTeamAccessAndDirectShares(t *testing.T) {
 		t.Fatal(role)
 	}
 	expect(t, requestAs(h, otherToken, "GET", path+"/access", ""), 404)
+	checkSelf := func(token string, want catalog.Collaborator) {
+		t.Helper()
+		got := sharingRoster(t, requestAs(h, token, "GET", path+"/collaborators", ""))
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("expected only the caller's effective workspace permission, got %+v", got)
+		}
+	}
+	checkSelf(otherToken, catalog.Collaborator{UserID: b.UserID, Email: b.Email, Role: "editor", Inherited: true})
+	checkSelf(thirdToken, catalog.Collaborator{UserID: c.UserID, Email: c.Email, Role: "viewer"})
+	if got := sharingRoster(t, call(h, "GET", path+"/collaborators", "")); len(got) != 3 {
+		t.Fatal("manager lost access to the workspace roster", got)
+	}
+	if got := sharingRoster(t, requestAs(h, thirdToken, "GET", path+"/members", "")); len(got) != 2 {
+		t.Fatal("mention candidates changed with the sharing roster", got)
+	}
 	for _, endpoint := range []string{"/collaborators", "/members"} {
 		raw := expect(t, requestAs(h, thirdToken, "GET", path+endpoint, ""), 200)
 		if strings.Contains(raw, b.Email) || strings.Contains(raw, b.UserID) {
@@ -142,6 +157,7 @@ func TestTeamAccessAndDirectShares(t *testing.T) {
 	expect(t, requestAs(h, thirdToken, "GET", path, ""), 404)
 	expect(t, change(initial.Revision, first), 409)
 	next = accessResponse(t, change(next.Revision, second+","+shareRequest(b.Email, "editor")))
+	checkSelf(otherToken, catalog.Collaborator{UserID: b.UserID, Email: b.Email, Role: "editor"})
 	expect(t, call(h, "DELETE", organizationsPath+"/"+team.ID+"/members/"+b.UserID, ""), 200)
 	if got := guestWorkspace(t, h, otherToken); got.Role != "editor" {
 		t.Fatal("direct grant removed on departure", got)
