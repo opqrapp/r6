@@ -107,6 +107,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         let theme = app.shell.theme
         let night = app.shell.night
         app.shell = new_shell(move catalog)
+        app.shell.dock = initial_dock()
         app.settings_read = false
         // WorkspaceWindow opens the initial document as a preview. A saved
         // layout, when available, replaces this provisional first tab.

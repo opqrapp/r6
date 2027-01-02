@@ -164,14 +164,17 @@ static void dragDock(uint64_t app, double x, double y, double toX, double toY) {
 }
 
 static void shortcutDockChecks(uint64_t app) {
+    // Drafts must cover Settings, and the later reorder check needs six icons on the main rail.
+    assert(hg_action(app,HGExpandDock,HGToolSpaces,HGDockMain,0,0,0,0,NULL,0));
+    for (NSNumber *tool in @[@(HGToolSearch), @(HGToolOrganization), @(HGToolInbox), @(HGToolSettings)])
+        assert(hg_action(app,HGMoveDock,tool.unsignedLongLongValue,HGDockMain,0,0,0,0,NULL,0));
     NSDictionary *icon = findPart(app,HGDockTool,HGToolShortcuts);
     assert([icon[@"label"] isEqualToString:@"단축키"] && ![icon[@"selected"] boolValue]);
     double right = [icon[@"x"] doubleValue] + 15, bottom = [icon[@"y"] doubleValue] + 14;
     clickControl(app,icon);
-    assert([findPart(app,HGDockTool,HGToolShortcuts)[@"selected"] boolValue] && findPart(app,HGFilterShortcuts,0));
     NSDictionary *search = findPart(app,HGFilterShortcuts,0);
-    const double inset = 8;
-    double border = [search[@"x"] doubleValue] - inset;
+    assert(search && [findPart(app,HGDockTool,HGToolShortcuts)[@"selected"] boolValue]);
+    const double inset = 8, border = [search[@"x"] doubleValue] - inset;
     clickControl(app,search);
     // One point inside the document still belongs to the panel's resize grip.
     dragDock(app,border - 1,200,border - 32,200);
@@ -180,8 +183,7 @@ static void shortcutDockChecks(uint64_t app) {
     clickControl(app,icon);
     assert(!findPart(app,HGFilterShortcuts,0));
 
-    // A new folder temporarily covers Settings with the explorer. Both the
-    // menu and the drag must split the visible panel before dismissing the draft.
+    // Both menu and drag must split the visible explorer before dismissing the draft.
     const char *draft = "새 폴더 초안";
     clickPart(app,HGDockTool,HGToolSettings);
     assert(hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
@@ -199,11 +201,9 @@ static void shortcutDockChecks(uint64_t app) {
     assert(hg_text(app,HGTextBody,restored,sizeof(restored)) == strlen(draft) && !memcmp(restored,draft,strlen(draft)));
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
 
-    // Resize both separators.
     NSDictionary *field = findPart(app,HGFilterShortcuts,0);
-    assert(field && [field[@"x"] doubleValue] < 50 && findPart(app,HGSidebar,HGToolSpaces));
     NSDictionary *close = findPart(app,HGSidebar,HGToolShortcuts);
-    assert(close && [field[@"x"] doubleValue] == inset);
+    assert(close && field && [field[@"x"] doubleValue] == inset && findPart(app,HGSidebar,HGToolSpaces));
     double top = [close[@"y"] doubleValue] - inset;
     dragDock(app,30,top - 4,30,top - 45);
     assert([findPart(app,HGFilterShortcuts,0)[@"y"] doubleValue] < top + 20);
