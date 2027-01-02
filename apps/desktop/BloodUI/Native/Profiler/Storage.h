@@ -9,6 +9,8 @@ typedef struct {
     HGProfilerCounters counters;
 } HGProfilerReading;
 
+void HGFeedbackLoad(NSMutableDictionary *info, HGProfilerReading reading);
+void HGFeedbackSample(HGProfilerReading reading);
 BOOL HGReadProcessUsage(HGProfilerReading *reading);
 BOOL HGReadProcess(HGProfilerReading *reading);
 double HGCPUPercent(HGProfilerReading before, HGProfilerReading after);

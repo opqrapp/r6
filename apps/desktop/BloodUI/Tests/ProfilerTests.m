@@ -12,7 +12,142 @@ static int rowCount(sqlite3 *db) {
     return count;
 }
 
+static void testFeedbackLoad(void) {
+    HGProfilerReading frame = {.time = 500, .uptime = 100, .footprint = 1048576};
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    for (int i = 0; i <= 6; i++) {
+        frame.time += 5;
+        frame.uptime += 5;
+        frame.cpuSeconds += i == 6 ? 7 : 1;
+        frame.footprint = (i == 6 ? 7 : 1) * 1048576;
+        frame.resident = 200 + i;
+        frame.heap = 90 + i;
+        frame.counters = (HGProfilerCounters){ .editor = 70 + i, .sent = 100 + i * i, .received = 500 + i };
+        HGFeedbackSample(frame);
+        HGFeedbackLoad(info, frame);
+        if (i < 6) assert(!info[@"history"] && !info[@"performance"]);
+    }
+    assert([info[@"history"] containsString:@"평균 40.0% · 최고 140.0%"]);
+    assert([info[@"history"] containsString:@"평균 2 MB · 최고 7 MB"]);
+    assert([info[@"process"] containsString:@"140.0%"]);
+    assert([info[@"system"] containsString:@"압력"]);
+    NSData *data = [info[@"performance"] dataUsingEncoding:NSUTF8StringEncoding];
+    assert(data.length && data.length <= 4096);
+    NSArray *rows = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    assert(rows.count == 6);
+    for (int i = 1; i <= 6; i++) {
+        NSDictionary *expected = @{
+            @"endMs": @(5000 * i), @"cpuPercent": @(i == 6 ? 140 : 20),
+            @"footprintBytes": @((i == 6 ? 7 : 1) * 1048576), @"residentBytes": @(200 + i),
+            @"heapBytes": @(90 + i), @"editorBytes": @(70 + i),
+            @"sentBytes": @(2 * i - 1), @"receivedBytes": @1
+        };
+        assert([rows[i - 1] isEqual:expected]);
+    }
+    [info removeAllObjects];
+    HGProfilerReading stale = frame;
+    stale.time += 120;
+    HGFeedbackLoad(info, stale);
+    assert(!info[@"history"] && !info[@"performance"]);
+    frame.time += 5;
+    frame.uptime += 5;
+    frame.counters.sent = 0;
+    HGFeedbackSample(frame);
+    HGFeedbackLoad(info, frame);
+    assert(!info[@"history"] && !info[@"performance"]);
+}
+
+static NSArray *feedbackRows(HGProfilerReading now, NSMutableDictionary *info) {
+    [info removeAllObjects];
+    HGFeedbackLoad(info, now);
+    NSData *data = [info[@"performance"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) {
+        assert(!info[@"history"]);
+        return nil;
+    }
+    assert(info[@"history"] && data.length <= 4096);
+    NSArray *rows = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    assert(rows.count == 6);
+    return rows;
+}
+
+static void testFeedbackWindow(void) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    HGProfilerReading frame = {0};
+    for (int i = 0; i <= 6; i++) {
+        frame = (HGProfilerReading){ .time = 500 + i * 5, .uptime = 100 + i * 5,
+            .cpuSeconds = i == 0 ? 0 : 5, .footprint = (1 + i) * 1048576,
+            .counters = {.sent = i == 0 ? 0 : 100, .received = i * 10} };
+        HGFeedbackSample(frame);
+    }
+    HGProfilerReading now = frame;
+    now.footprint = 13 * 1048576;
+    now.resident = 101;
+    now.heap = 102;
+    now.counters.editor = 103;
+    now.counters.sent += 200;
+    now.counters.received += 300;
+    now.cpuSeconds += 4;
+    // A fresh reading wins even at the exact timer boundary.
+    NSArray *aligned = feedbackRows(now, info);
+    assert([aligned[5][@"footprintBytes"] intValue] == 13 * 1048576);
+    assert([aligned[5][@"sentBytes"] intValue] == 200);
+    assert([aligned[5][@"cpuPercent"] doubleValue] == 80);
+    // At t=34 the window starts four seconds into the first interval.
+    now.uptime += 4;
+    now.time += 4;
+    NSArray *rows = feedbackRows(now, info);
+    assert([rows[0][@"cpuPercent"] doubleValue] == 20);
+    assert([rows[0][@"sentBytes"] intValue] == 20);
+    assert([rows[0][@"footprintBytes"] intValue] == 3 * 1048576);
+    assert([rows[5][@"endMs"] intValue] == 30000);
+    assert([rows[5][@"cpuPercent"] doubleValue] == 80);
+    assert([rows[5][@"sentBytes"] intValue] == 200);
+    assert([rows[5][@"receivedBytes"] intValue] == 302);
+    assert([rows[5][@"footprintBytes"] intValue] == 13 * 1048576);
+    assert([rows[5][@"residentBytes"] intValue] == 101);
+    assert([rows[5][@"heapBytes"] intValue] == 102);
+    assert([rows[5][@"editorBytes"] intValue] == 103);
+    assert([info[@"history"] containsString:@"평균 16.7% · 최고 80.0%"]);
+    assert([info[@"history"] containsString:@"평균 6 MB · 최고 13 MB"]);
+    HGProfilerReading stale = now;
+    stale.time += 2;
+    assert(!feedbackRows(stale, info));
+    stale.uptime += 2;
+    assert(feedbackRows(stale, info));
+    stale.time += 0.01;
+    stale.uptime += 0.01;
+    assert(!feedbackRows(stale, info));
+}
+
+static void testFeedbackJitter(void) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    HGProfilerReading frame = {0};
+    // The last seven ticks span 29.9 s, so the left edge needs one more tick.
+    for (int i = 0; i < 8; i++) {
+        double offset = i * 5 - (i == 7 ? 0.1 : 0);
+        frame = (HGProfilerReading){ .time = 500 + offset, .uptime = 100 + offset,
+            .cpuSeconds = offset, .counters = {.sent = UINT64_MAX - 70 + i * 10} };
+        HGFeedbackSample(frame);
+    }
+    NSArray *rows = feedbackRows(frame, info);
+    assert(rows.count == 6);
+    uint64_t total = 0;
+    for (NSDictionary *row in rows) {
+        assert(fabs([row[@"cpuPercent"] doubleValue] - 100) < 0.00001);
+        total += [row[@"sentBytes"] unsignedLongLongValue];
+    }
+    assert(total == 60);
+    frame.uptime += 7;
+    frame.time += 7;
+    HGFeedbackSample(frame);
+    assert(!feedbackRows(frame, info));
+}
+
 void testProfiler(void) {
+    testFeedbackLoad();
+    testFeedbackWindow();
+    testFeedbackJitter();
     testLiveFrames();
     HGProfilerReading live;
     assert(HGReadProcessUsage(&live));

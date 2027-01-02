@@ -69,6 +69,7 @@ static NSURL *historyFile(void) {
 static void collect(void) {
     HGProfilerReading current;
     if (!HGReadProcess(&current)) return;
+    HGFeedbackSample(current);
     if (!history) history = HGOpenHistory(historyFile(), current.time);
     if (history && previous.uptime > 0 && !HGWriteInterval(history, previous, current)) {
         NSLog(@"Profiler write failed (%d)", sqlite3_errcode(history));
