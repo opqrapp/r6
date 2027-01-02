@@ -1,0 +1,150 @@
+namespace outline
+
+priv fn workspace_rename_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["본문"], 0)
+    app.width = 1024.0
+    app.height = 720.0
+    app.shell.sidebar = panel_code(.Workspace)
+    app.shell.rows = [
+        PanelRow { title: "연구 · 기록", detail: "현재 작업 공간" },
+        PanelRow { op: .RenameWorkspace, a: .Value(63), title: "이름 변경", detail: "연구" },
+        PanelRow { op: .RefreshWorkspaces, title: "새로 고침" }
+    ]
+    reflow(mut app)
+    app
+}
+
+test "workspace rename edits only the target row and has no confirmation buttons or retained draft" {
+    provide { Store, GlyphMeasure } {
+        let app = workspace_rename_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let row = tree_row(frame, .RenameWorkspace, 63)
+        assert invoke(mut app, .RenameWorkspace, .Value(63), .None, "")
+        assert !has_prompt_bar(app.shell) && app.shell.query == "연구" && app.active == 0
+        let editing = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(input) = editing.field
+        assert input.y >= row.y && input.y + input.h <= row.y + row.h
+        assert !frame_hits(editing, .Submit) && !frame_hits(editing, .Dismiss)
+        app.docs[0].input = field_input("   ")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.field == .RenameWorkspace && !app.shell.name_error.is_empty()
+        let failed = shell_frame(app.shell, app.width, app.height)
+        assert failed.name_box.is_some() && failed.name_warning.is_some()
+        assert tree_row(failed, .RefreshWorkspaces, 0) == tree_row(frame, .RefreshWorkspaces, 0)
+        app.docs[0].input = field_input("취소할 변경")
+        assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
+        assert app.shell.field == .Idle && app.active == 1 && app.shell.name_error.is_empty()
+        assert invoke(mut app, .RenameWorkspace, .Value(63), .None, "")
+        assert app.shell.query == "연구"
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.field == .Idle && app.shell.rows[1].detail == "연구"
+    }
+}
+
+test "workspace rename keeps the editor through pending replies and retries a rejected name" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = workspace_rename_fixture()
+        assert invoke(mut app, .RenameWorkspace, .Value(63), .None, "")
+        for name in ["다른 공간", "계획"] {
+            app.shell.query = name.clone()
+            app.docs[0].input = field_input(name)
+            let selection = Selection { span: Span { start: 1, len: 1 }, anchor: 1 }
+            app.docs[0].input.saved.selection = selection
+            let query = PanelRequest { window: app.window, panel: .Workspace, command: .RenameWorkspace,
+                                       target: 63, text: name.clone(), ranges: [] }
+            expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(query))
+            reply_store(r#"{"pending":true}"#)
+            assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert app.panel_pending && app.switching && app.shell.field == .RenameWorkspace
+            assert app.shell.rows.len() == 3
+            expect_store(.PollPanel, app.shell.catalog.selected, .Panel(.Workspace), "")
+            if name == "다른 공간" {
+                let issue = Issue { message: "이미 사용 중인 이름입니다. 다른 이름을 입력하세요." }
+                reply_store(remote_error(issue))
+                assert poll_panel(mut app)
+                assert !app.panel_pending && !app.switching && !app.shell.name_error.is_empty()
+                reflow(mut app)
+                assert app.shell.rows.len() == 3 && app.docs[0].input.base.text == name
+                assert app.shell.rows[1].detail == "연구" && app.shell.target == 63
+                assert app.shell.field == .RenameWorkspace && app.shell.name_error == issue.message
+                assert app.docs[0].input.saved.selection == selection && app.active == 0
+                assert shell_frame(app.shell, app.width, app.height).name_box.is_some()
+            } else {
+                reply_store(r#"{"rows":[{"title":"계획"}]}"#)
+                assert poll_panel(mut app)
+            }
+        }
+        assert app.shell.field == .Idle && !app.panel_pending && app.shell.rows[0].title == "계획"
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "workspace rename tracks variable rows through wheel, spacing and resize" {
+    provide { Store, GlyphMeasure } {
+        let app = workspace_rename_fixture()
+        app.shell.rows.clear()
+        for i in 0..30 {
+            app.shell.rows.push(PanelRow { title: "이름 변경", op: .RenameWorkspace, a: value_arg(i + 1),
+                                           detail: if i % 2 == 0 { "연구" } else { "" } })
+        }
+        assert invoke(mut app, .RenameWorkspace, .Value(13), .None, "")
+        let origin = app.bounds
+        let wheel = Event { op: .Scroll, x: origin.x + 2.0, y: -30.0, b: origin.y.to_u64(), a: 0, c: 0, d: 0 }
+        assert dispatch(mut app, wheel, "")
+        assert app.bounds.y < origin.y
+        assert shell_frame(app.shell, app.width, app.height).field == .Some(app.bounds)
+        assert dispatch(mut app, Event { y: -450.0, ..wheel }, "")
+        assert app.shell.offset == 12 && shell_frame(app.shell, app.width, app.height).field == .Some(app.bounds)
+        assert dispatch(mut app, Event { y: 450.0, ..wheel }, "")
+        assert dispatch(mut app, organization_event(.Resize, .None, 800.0, 300.0), "")
+        assert spacing_command(mut app, .SetSpacing(.Some(.Large)))
+        assert app.shell.offset > 0 && app.shell.offset <= 12 && app.active == 0
+        assert shell_frame(app.shell, app.width, app.height).field == .Some(app.bounds)
+        assert app.bounds.y + app.bounds.h <= app.height && app.shell.target == 13
+    }
+}
+
+test "workspace rename blocks invisible input and submit but allows IME completion and Escape" {
+    provide { Store, GlyphMeasure } {
+        let app = workspace_rename_fixture()
+        assert invoke(mut app, .RenameWorkspace, .Value(63), .None, "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "한")
+        assert dispatch(mut app, organization_event(.Resize, .None, 400.0, 250.0), "")
+        assert app.bounds.w == 0.0 && app.docs[0].input.mark.is_some()
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.docs[0].input.mark.is_none() && app.shell.field == .RenameWorkspace
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "글")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !submit_workspace_rename(mut app, "숨은 변경") && !app.panel_pending
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && app.shell.field == .Idle
+    }
+    let rows: Vec<PanelSlice> = [PanelSlice { index: 0, height: 54.0 }]
+    assert panel_edit_start(rows, 0, 0, 32.0) == 0
+    assert variable_panel_cells(area(0.0, 0.0, 200.0, 32.0), 0, 1, |i| rows[i].height).is_empty()
+}
+
+test "workspace rename offers only a fresh list when an accepted change fails to refresh" {
+    provide { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk, Store, GlyphMeasure } {
+        let remote = AccountWorkspace { id: "remote", org: "org", name: "계획", published: true, migrate: false }
+        let group = AccountOrganization { id: "org", role: "owner", name: "연구소" }
+        for reply in [LibraryReply { choice: .Some(remote.clone()), error: .Some(Issue { message: "목록 오류" }) },
+                      LibraryReply { choice: .Some(remote.clone()), refreshed: true }] {
+            let b = Backend {}
+            let app = workspace_rename_fixture()
+            assert invoke(mut app, .RenameWorkspace, .Value(63), .None, "")
+            app.requested_panel = .Some(.Workspace)
+            app.panel_pending = true
+            app.switching = true
+            let query = PanelRequest { window: app.window, panel: .Workspace, command: .RenameWorkspace,
+                                       target: 63, text: remote.name.clone(), ranges: [] }
+            b.admin.actions.insert(63, AdminTarget { command: .RenameWorkspace, document: 0, group: group.clone() })
+            let assert .Ok(data) = try accept_admin(mut b, query, 0, reply)
+            assert b.admin.actions.lookup(63).is_none()
+            assert apply_polled_panel(mut app, true, data)
+            assert app.shell.field == .Idle && !app.panel_pending && !app.switching
+            assert app.shell.rows.len() == 2 && app.shell.rows[0].title == "이름을 저장했습니다."
+            assert app.shell.rows[1].op == .RefreshWorkspaces
+        }
+    }
+}

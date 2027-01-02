@@ -11,6 +11,7 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         return submit_publication(mut app, text)
     }
     let text = std.text.trim(app.docs[0].input.base.text)
+    if op == .RenameWorkspace { return submit_workspace_rename(mut app, text) }
     if op == .FilterShortcuts {
         if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[0].input.mark.is_some() { return false }
         if text != app.shell.key_filter && !search_shortcuts(mut app.shell, text) { return false }

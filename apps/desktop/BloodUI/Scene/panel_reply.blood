@@ -42,6 +42,11 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     let search = app.requested_panel == .Some(.Search)
     let click = std.mem.replace(mut app.search_click, .None)
     let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
+    let renaming = app.shell.field == .RenameWorkspace && app.requested_panel == .Some(.Workspace)
+    if !ok && renaming {
+        app.shell.name_error = data.clone()
+        return false
+    }
     if !ok && creating {
         app.shell.workspace_form.pending = false
         app.shell.name_error = data.clone()
@@ -59,8 +64,24 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         return false
     }
     let .Ok(result) = try std.json.decode<PanelState>(data) else {
+        if renaming { app.shell.name_error = "저장 상태를 확인하지 못했어요. 목록을 새로 고쳐 주세요." }
         if writing_org { organization_input_error(mut app.shell, "조직 목록을 다시 읽어 주세요.") }
         return false
+    }
+    // Keep the editor, its selection and the original action handle through polling.
+    if renaming {
+        if result.pending {
+            app.panel_pending = true
+            app.panel_owner = app.window
+            app.switching = true
+            return true
+        }
+        if result.requestError is .Some(reason) {
+            app.shell.name_error = if reason.is_empty() { "저장 상태를 확인하지 못했어요. 목록을 새로 고쳐 주세요." }
+                                   else { reason.clone() }
+            return false
+        }
+        dismiss_field(mut app.shell)
     }
     let msg = PanelReply { result, switching, writing_org, side: app.requested_panel, click, creating, tree }
     deskui.dispatch_panel(mut app, move msg, update_panel_reply,

@@ -237,6 +237,20 @@ priv fn admin_downloaded(mut b: Backend, reply: LibraryReply, remote: AccountWor
 
 priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: LibraryReply) -> str
     needs { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk } fails { Issue } {
+    match try apply_admin_reply(mut b, query, document, reply) {
+        .Ok(rows) => rows
+        .Err(issue) => {
+            // A returned choice acknowledges the PATCH even when reading or applying the new list failed.
+            if query.command != .RenameWorkspace || reply.choice.is_none() { fail issue.clone() }
+            let _ = b.admin.actions.remove(query.target)
+            remote_rows([PanelRow { title: "이름을 저장했습니다.", detail: "목록을 불러오지 못했습니다. 새로 고쳐 주세요." },
+                         PanelRow { title: "새로 고침", op: .RefreshWorkspaces }])
+        }
+    }
+}
+
+priv fn apply_admin_reply(mut b: Backend, query: PanelRequest, document: u64, reply: LibraryReply) -> str
+    needs { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk } fails { Issue } {
     if reply.error is .Some(issue) {
         let requested = b.admin.requested_remote.clone()
         library_access_error(mut b, requested, reply)?

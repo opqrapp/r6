@@ -22,6 +22,8 @@ priv struct PanelState {
     @std.Json(omit_empty)
     revokedInvite: str = ""
     @std.Json(omit_empty)
+    requestError: Option<str> = .None
+    @std.Json(omit_empty)
     organizationError: str = ""
     @std.Json(omit_empty)
     wizardRejected: str = ""
@@ -196,7 +198,8 @@ priv fn refresh_window_access(mut app: Editor, immediate: bool) needs { Store } 
 priv fn apply_polled_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
     let field = app.shell.field
     let changed = update_panel(mut app, ok, data)
-    changed || field != app.shell.field
+    // A rejected rename keeps the same field but needs a new frame for its error.
+    changed || field != app.shell.field || (inline_rename(field) && !name_problem(app.shell).is_empty())
 }
 
 // Only the window that asked polls, with the document and panel it asked with,

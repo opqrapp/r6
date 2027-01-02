@@ -16,10 +16,36 @@ priv fn workspace_admin(mut app: Editor, op: CommandOp, id: u64) -> bool needs {
         }
         if op != .RenameWorkspace { return false }
         let initial = row.detail.clone()
+        app.shell.controls.active = false
         start_prompt(mut app.shell, op, id, "워크스페이스 이름 변경", initial)
         return true
     }
     false
+}
+
+priv fn submit_workspace_rename(mut app: Editor, text: str) -> bool needs { Store } {
+    if app.panel_pending || app.docs[0].input.mark.is_some() || app.active != 0 ||
+       app.bounds.w <= 0.0 || app.bounds.h <= 0.0 || app.shell.sidebar != panel_code(.Workspace) { return false }
+    app.shell.name_notice.folded = false
+    let target = app.shell.target
+    if text.is_empty() {
+        app.shell.name_error = "워크스페이스 이름이 비어 있어요. 이름을 입력하세요."
+        return false
+    }
+    let original = for row in app.shell.rows {
+        if row.op == .RenameWorkspace && row.a == value_arg(target) { break row.detail.clone() }
+    } else {
+        app.shell.name_error = "변경할 워크스페이스를 찾지 못했어요. 목록을 새로 고쳐 주세요."
+        return false
+    }
+    if text == original { dismiss_field(mut app.shell); return true }
+    app.shell.name_error = ""
+    let ok = panel_action(mut app, .RenameWorkspace, target, text)
+    if !ok && app.shell.name_error.is_empty() {
+        app.shell.name_error = if app.shell.message.is_empty() { "목록을 새로 고친 후 다시 시도하세요." }
+                               else { app.shell.message.clone() }
+    }
+    ok
 }
 
 priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
