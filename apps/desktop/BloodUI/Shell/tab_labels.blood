@@ -10,25 +10,26 @@ priv struct TabTitle {
     visible: str = ""
     width: f64 = -1.0
     face: u64 = 0
-    middle: bool = false
 }
 
-priv fn tab_counts(s: Shell) -> Map<str, u64> {
-    let counts = Map.new<str, u64>()
-    for pane in s.panes {
-        for tab in pane.tabs {
-            let name = document_name(s, tab.document)
-            let n = counts.lookup(name) ?? 0
-            counts.insert(move name, n + 1)
-        }
+priv fn pane_tab_name(s: Shell, doc: u64) -> str {
+    let .Some(i) = entry_index(s.catalog, doc) else { return "" }
+    let entry: view Entry = s.catalog.entries[i]
+    if entry.tabName.is_empty() { entry.name.clone() } else { entry.tabName.clone() }
+}
+
+priv fn tab_path_hint(s: Shell, p: Part) -> str {
+    if p.op == .Submit && s.find.target is .Some(target) {
+        return if target.tabPath.is_empty() { target.title.clone() } else { target.tabPath.clone() }
     }
-    counts
-}
-
-priv fn pane_tab_name(s: Shell, doc: u64, counts: Map<str, u64>) -> str {
-    let name = document_name(s, doc)
-    if (counts.lookup(name) ?? 0) < 2 { return name }
-    tab_document_path(s, doc, name)
+    let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { return "" }
+    let doc = s.panes[i].tabs[j].document
+    let .Some(index) = entry_index(s.catalog, doc) else { return "" }
+    let entry: view Entry = s.catalog.entries[index]
+    if !entry.tabPath.is_empty() { return entry.tabPath.clone() }
+    if entry.parent == u64.MAX { return p.label.clone() }
+    let path = tab_document_path(s, doc, entry.name)
+    if s.catalog.workspace.is_empty() { path } else { "${s.catalog.workspace}  ›  $path" }
 }
 
 priv fn tab_document_path(s: Shell, doc: u64, leaf: str) -> str {
@@ -59,7 +60,7 @@ priv fn measure_tab_title(mut cache: Map<u64, TabTitle>, p: Part, style: deskui.
     let regular = GlyphMeasure.caption(std.bytes.of_str(p.label), size, caption_weight(style, false))
     let selected = GlyphMeasure.caption(std.bytes.of_str(p.label), size, caption_weight(style, true))
     let natural = std.f64.ceil(std.f64.max(regular, selected)) + TAB_TITLE_SPACE
-    let ideal = std.f64.clamp(natural, MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+    let ideal = std.f64.clamp(natural, min_tab_width(style), MAX_TAB_WIDTH)
     TabTitle { full: p.label.clone(), style, size, regular, selected, ideal }
 }
 
@@ -90,22 +91,14 @@ priv fn elided_tab_name(name: str, width: f64, face: u64, middle: bool, size: f6
     best
 }
 
-priv fn tab_has_path(s: Shell, counts: Map<str, u64>, p: Part) -> bool {
-    if p.op != .SelectTab { return false }
-    let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { return false }
-    let .Some(index) = entry_index(s.catalog, s.panes[i].tabs[j].document) else { return false }
-    (counts.lookup(s.catalog.entries[index].name) ?? 0) > 1
-}
-
-priv fn fit_tab_title(mut title: TabTitle, width: f64, selected: bool, middle: bool) needs { GlyphMeasure } {
+priv fn fit_tab_title(mut title: TabTitle, width: f64, selected: bool) needs { GlyphMeasure } {
     let face = caption_weight(title.style, selected)
-    if title.width == width && title.face == face && title.middle == middle { return }
+    if title.width == width && title.face == face { return }
     let measured = if selected { title.selected } else { title.regular }
     title.visible = if measured <= width { title.full.clone() }
-                    else { elided_tab_name(title.full, width, face, middle, title.size) }
+                    else { elided_tab_name(title.full, width, face, false, title.size) }
     title.width = width
     title.face = face
-    title.middle = middle
 }
 
 // The hit target of a partially visible tab is clipped. Fit the complete
@@ -127,12 +120,11 @@ priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure
             ideal.push(title.ideal)
             titles.push(move title)
         }
-        let widths = fit_tab_widths(ideal, tab_strip_space(strip.rect))
+        let widths = fit_tab_widths(ideal, tab_strip_space(strip.rect, frame.style), frame.style)
         let i = 0u64
         for title in move titles {
             let p: view Part = frame.parts[indices[i]]
-            let middle = tab_has_path(s, frame.name_counts, p)
-            fit_tab_title(mut title, title_width(widths[i]), p.selected, middle)
+            fit_tab_title(mut title, title_width(widths[i]), p.selected)
             labels.insert(arg_value(p.a), move title)
             i += 1
         }

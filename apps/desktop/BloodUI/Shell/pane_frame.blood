@@ -119,7 +119,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
     let header = cells[1]
     let rect = cells[2]
-    if split_in_header(strip) {
+    if split_in_header(strip, f.style) {
         // Keep the document actions anchored to the right edge.
         tab_buttons(mut f, s, p.id, Box { x: header.x + 4.0, w: TAB_ACTION_SPACE, ..header })
         header.x += TAB_ACTION_SPACE
@@ -167,8 +167,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
 
 priv fn draw_panes(mut f: ShellFrame, s: Shell, body: Box, tabs: Box) {
     let geometry = pane_geometry(s, body)
-    f.name_counts = tab_counts(s)
-    let scale = scale_title_strips(geometry, body, tabs)
+    let scale = scale_title_strips(geometry, body, tabs, f.style)
     for node in geometry {
         if node.divider is .Some(rect) {
             let hover = over_control(f, rect)

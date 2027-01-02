@@ -42,7 +42,7 @@ test "explorer drop follows the measured widths of adjacent short and long tabs"
         let frame = shell_frame(s, 1120.0, 744.0)
         prepare_tab_titles(mut s, frame)
         let slots = tab_slots(s, s.panes[0], frame.strips[0].rect)
-        assert slots.len() == 2 && slots[0].hit.w == 110.0 && slots[1].hit.w == 166.0
+        assert slots.len() == 2 && slots[0].hit.w == MIN_TAB_WIDTH && slots[1].hit.w == 166.0
         let long = slots[1].hit
         let middle = long.x + long.w * 0.5
         let (pane, before, edge) = drop_target(s, 1120.0, 744.0, middle, 20.0)

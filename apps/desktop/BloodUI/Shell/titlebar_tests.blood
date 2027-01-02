@@ -13,8 +13,8 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert strip.x == 148.0 && strip.y == 0.0 && strip.w == 740.0 && strip.h == 40.0
     assert unclaimed(frame, 87.0, 20.0)
     let .Some(tab) = shell_hit(frame, 160.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 152.0 && tab.rect.y == 3.0 && tab.rect.w == 110.0
-    let .Some(close) = shell_hit(frame, 248.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 152.0 && tab.rect.y == 3.0 && tab.rect.w == MIN_TAB_WIDTH
+    let .Some(close) = shell_hit(frame, tab.rect.x + MIN_TAB_WIDTH - 14.0, 20.0) else { assert false; return }
     assert close.op == .CloseTab && close.a == tab.a
     let .Some(split) = shell_hit(frame, 845.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
@@ -63,9 +63,9 @@ test "title bar keeps three compact tabs in the two-sidebar search layout" {
     let body = frame.panes[0].rect
     assert body.x == 232.0 && body.w == 656.0 && body.y == 68.0
     for i in 0..3 {
-        let x = 236.0 + 110.0 * i.to_f64()
+        let x = 236.0 + MIN_TAB_WIDTH * i.to_f64()
         let .Some(tab) = shell_hit(frame, x + 5.0, 16.0) else { assert false; return }
-        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 110.0
+        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == MIN_TAB_WIDTH
         let (dest, before, edge) = drop_target(s, 1120.0, 744.0, x + 1.0, 16.0)
         assert dest == 1 && before == arg_value(tab.a) && edge == 4
     }
@@ -88,7 +88,7 @@ test "title bar shares its top row across wide and narrow splits" {
 
 test "title bar scrolling reveals overflow without changing the active tab" {
     let s = shell_fixture()
-    for _ in 0..7 { assert open_tab(mut s, 3, 1, true) }
+    for _ in 0..12 { assert open_tab(mut s, 3, 1, true) }
     let active = current_tab(s)
     let frame = shell_frame(s, 1120.0, 744.0)
     let range = tab_range(s.panes[0], frame.strips[0].rect)

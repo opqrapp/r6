@@ -6,6 +6,7 @@ priv struct ControlPointer {
     down: bool = false
     help: str = ""
     hint_width: f64 = 0.0
+    hint_lines: Vec<str> = []
     target: Option<Hit> = .None
 }
 
@@ -16,7 +17,9 @@ priv fn over_control(f: ShellFrame, r: Box) -> bool {
 }
 
 priv fn control_help(s: Shell, p: Part) -> str {
-    if !p.enabled || (p.content == .Standard && !is_pin_open(p.op)) { return "" }
+    if !p.enabled { return "" }
+    if p.role == TAB_ITEM { return tab_path_hint(s, p) }
+    if p.content == .Standard && !is_pin_open(p.op) { return "" }
     if p.op == .Palette { return "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}" }
     p.label.clone()
 }

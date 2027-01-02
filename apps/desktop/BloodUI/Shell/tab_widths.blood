@@ -7,14 +7,15 @@ priv fn capped_tab_total(ideal: Vec<f64>, cap: f64) -> f64 {
 }
 
 // Clip at the strip boundary, keeping the full tab and its title at the minimum width.
-priv fn fit_tab_widths(ideal: Vec<f64>, space: f64) -> Vec<f64> {
-    if space <= MIN_TAB_WIDTH * ideal.len().to_f64() {
-        return Vec.filled<f64>(ideal.len(), MIN_TAB_WIDTH)
+priv fn fit_tab_widths(ideal: Vec<f64>, space: f64, style: deskui.ThemeStyle = .Figma) -> Vec<f64> {
+    let minimum = min_tab_width(style)
+    if space <= minimum * ideal.len().to_f64() {
+        return Vec.filled<f64>(ideal.len(), minimum)
     }
     if capped_tab_total(ideal, MAX_TAB_WIDTH) <= space { return ideal.clone() }
 
     // Find the largest whole-point cap that fits, preserving short titles.
-    let low = MIN_TAB_WIDTH
+    let low = minimum
     let high = MAX_TAB_WIDTH
     while high - low > 1.0 {
         let mid = std.f64.floor((low + high) * 0.5)

@@ -26,7 +26,6 @@ priv struct ShellFrame {
     scrollbars: Vec<SideBarTrack> = []
     panes: Vec<Viewport> = []
     strips: Vec<Hit> = []
-    name_counts: Map<str, u64> = Map.new<str, u64>()
     field: Option<Box> = .None
     workspace_edit_start: Option<u64> = .None
     rename_on_tab: bool = false

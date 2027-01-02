@@ -10,7 +10,7 @@ priv fn indicator_positions(mut scene: ui.Scene<u64>, selected: u64, now: u64, p
     let f = control_frame(s)
     pane_tabs(mut f, s, s.panes[0], area(20.0, 40.0, 440.0, 34.0))
     theme_picker(mut f, area(20.0, 100.0, 244.0, 34.0), selected)
-    let assert .Some(hit) = shell_hit(f, 200.0, 59.0)
+    let assert .Some(hit) = shell_hit(f, 24.0 + min_tab_width(s.theme.style) + 10.0, 59.0)
     assert hit.op == .SelectTab && hit.a == value_arg(s.panes[0].tabs[1].id)
     let content = prepare_content(s, move f.draws, move f.parts)
     step_desktop(mut scene, mut content, s.pointer, 500.0, 160.0, now, pref)
@@ -34,7 +34,7 @@ test "desktop indicators slide below tabs and segments and settle immediately wi
     let _ = indicator_positions(mut scene, 1, 1_010_000_000, .Full)
     let mid = indicator_positions(mut scene, 1, 1_060_000_000, .Full)
     let end = indicator_positions(mut scene, 1, 2_000_000_000, .Full)
-    assert start[0] == 26.0 && end[0] == 136.0
+    assert start[0] == 26.0 && end[0] == 26.0 + min_tab_width(.MacOS).to_f32()
     assert start[1] == 23.0 && end[1] == 103.0
     for i in 0..2 { assert start[i] < mid[i] && mid[i] < end[i] }
     let back = indicator_positions(mut scene, 0, 2_010_000_000, .Reduced)

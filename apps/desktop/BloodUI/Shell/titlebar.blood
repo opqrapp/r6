@@ -71,7 +71,7 @@ priv fn title_tabs_end(s: Shell, end: f64) -> f64 {
 // Move the right dock's header below the title row if the first tab would be crowded.
 priv fn separate_right_header(s: Shell, body: Box) -> bool {
     if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
-    title_tabs_end(s, body.w) < TITLE_TABS_START + MIN_TAB_STRIP
+    title_tabs_end(s, body.w) < TITLE_TABS_START + min_tab_strip(s.theme.style)
 }
 
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool,
@@ -131,14 +131,14 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
 }
 
 // Align the strips with the dividers until the window controls crowd a column.
-priv fn scale_title_strips(geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
+priv fn scale_title_strips(geometry: Vec<PaneRect>, body: Box, tabs: Box, style: deskui.ThemeStyle) -> bool {
     if tabs.x + tabs.w > body.x + body.w { return true }
     for node in geometry {
         let r = node.rect
         if r.y != body.y || node.divider.is_some() { continue }
         let start = std.f64.max(tabs.x, r.x)
         let end = std.f64.min(tabs.x + tabs.w, r.x + r.w)
-        if end - start < MIN_TAB_STRIP { return true }
+        if end - start < min_tab_strip(style) { return true }
     }
     false
 }

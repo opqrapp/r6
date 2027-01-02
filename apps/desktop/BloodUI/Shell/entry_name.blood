@@ -126,7 +126,7 @@ priv fn draw_entry_rename(mut f: ShellFrame, s: Shell, width: f64) {
     if f.field.is_none() {
         f.rename_on_tab = true
         let anchor = for hit in f.hits {
-            if hit.op == .SelectTab && arg_value(hit.a) == tab && hit.rect.w >= MIN_TAB_WIDTH { break hit.rect }
+            if hit.op == .SelectTab && arg_value(hit.a) == tab && hit.rect.w >= min_tab_width(f.style) { break hit.rect }
         } else { area(width * 0.5 - 150.0, 6.0, 300.0, 28.0) }
         inline_name(mut f, s, anchor.x, anchor.y + (anchor.h - 28.0) * 0.5, anchor.w)
     }

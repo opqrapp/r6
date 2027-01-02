@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn search_header_frame(s: Shell) -> ShellFrame {
-    let f = ShellFrame { name_counts: tab_counts(s) }
+    let f = ShellFrame {}
     draw_pane(mut f, s, s.panes[0], area(0.0, 34.0, 280.0, 400.0), area(0.0, 0.0, 160.0, 34.0))
     f
 }

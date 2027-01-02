@@ -8,12 +8,12 @@ test "pane actions and preview tabs retain their owner without mutating live tab
     let display = find_tab_display(pane, 3)
     let slot = TabSlot { index: 0, rect: area(0.0, 0.0, 100.0, 28.0), hit: area(0.0, 0.0, 100.0, 28.0) }
     let tab = display.tabs[display.tabs.len() - 1]
-    let item = tab_header_view(s, display, tab, tab_counts(s), slot, false)
+    let item = tab_header_view(s, display, tab, slot, false)
     assert item.select.op == .Submit && item.italic
     let assert .Some(close) = item.close
     assert close.op == .Dismiss && pane.document == 2
     slot.hit.w = 48.0
-    assert tab_header_view(s, display, tab, tab_counts(s), slot, true).close.is_none()
+    assert tab_header_view(s, display, tab, slot, true).close.is_none()
 }
 
 test "save and navigation declarations retain disabled labels and targets" {
