@@ -40,6 +40,7 @@ priv fn space_share_checks()
     let document = fixture_panel(mut b, .Sharing, .ShareWrite, fixture_command(initial, .ShareWrite)?.a, peer_email)?
     assert account_workspace(peer, remote.id)?.role == .Some("viewer")
     assert account_workspaces(peer, "", false)?.len() == 2
+    check_member_workspace_sharing(f, peer, remote.id, item.id, "보기")?
     let reduced = fixture_panel(mut b, .Sharing, .ChangeAccess, fixture_command(document, .ChangeAccess)?.a, peer_email)?
     assert account_workspaces(peer, "", false)?.len() == 1
     initial = fixture_panel(mut b, .Sharing, .Unshare, fixture_command(reduced, .Unshare)?.a, peer_email)?
@@ -51,6 +52,22 @@ priv fn space_share_checks()
     assert account_workspace(peer, remote.id)?.role == .Some("viewer")
     let shared = fixture_panel(mut b, .Sharing, .CommitGrant, commit.a, "")?
     assert account_workspace(peer, remote.id)?.role == .Some("editor")
+    check_member_workspace_sharing(f, peer, remote.id, item.id, "편집")?
+    // Keep one open member copy while only the owner changes the server grant.
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let before = account_workspace(peer, remote.id)?
+    let member = Backend { api: peer.clone(), profile: account_me(peer)?, suite: suite.clone(),
+                           phase: "ready", next_id: fixture_worker(), available: [before.clone()],
+                           library: load_library(app, peer, suite)? }
+    defer release_spaces(mut member)
+    defer organization_cancel(mut member)
+    window_package(mut member, before, "멤버 문서")?
+    rebuild_choices(mut member)?
+    let member_key = space_handle(mut member, remote.id)
+    member.active = member_key
+    let _ = open_cached_space(mut member, member_key)?
+    let _ = backend_catalog(mut member, 0)?
+    assert member.selected != 0 && current_space(member)?.writable
     let replacement = fixture_account(f, uuid(), "replacement")?
     let replacement_email = account_me(replacement)?.email
     let proposal = replacement_review(mut b, shared, peer_email, replacement_email, .ReplaceWithViewer)?
@@ -59,10 +76,12 @@ priv fn space_share_checks()
     let applied = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(proposal, .CommitGrant)?.a, "")?
     assert account_workspace(peer, remote.id)?.role == .Some("viewer")
     assert account_workspace(replacement, remote.id)?.role == .Some("viewer")
+    check_member_role_refresh(mut member, false)?
     let restore = replacement_review(mut b, applied, replacement_email, peer_email, .ReplaceWithEditor)?
     shared = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(restore, .CommitGrant)?.a, "")?
     assert account_workspace(peer, remote.id)?.role == .Some("editor")
     assert account_workspaces(replacement, "", false)?.is_empty()
+    check_member_role_refresh(mut member, true)?
     let selected = for row in shared.rows {
         if row.op == .InspectGrant && row.title == "기획팀" { break row.a.clone() }
     } else { fail invalid_account() }
@@ -140,6 +159,7 @@ priv fn check_workspace_popover(mut b: Backend, f: SyncFixture, active_remote: s
     assert rows.len() == 2 && rows[0].canShare && rows[1].canShare
     let opened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
     assert opened.rows[0].title == remote.name && (try fixture_command(opened, .ShareRead)) is .Err(_)
+    assert opened.rows[1].title == "추가로 공유한 대상이 없습니다."
     let proposal = fixture_panel(mut b, .Sharing, .WorkspaceRead, fixture_command(opened, .WorkspaceRead)?.a, email, key)?
     let commit = fixture_command(proposal, .CommitGrant)?
     assert account_workspaces(viewer, "", false)?.is_empty()
@@ -166,6 +186,7 @@ priv fn check_workspace_popover(mut b: Backend, f: SyncFixture, active_remote: s
     setting_write(b.suite, label, "", false)?
     let updated = fixture_panel(mut b, .Sharing, .CommitGrant, commit.a, "", key)?
     assert fixture_command(updated, .InspectGrant)?.title == email
+    assert fixture_command(updated, .InspectGrant)?.detail == "개인 · 보기"
     assert account_workspace(viewer, remote.id)?.role == .Some("viewer")
     assert read_space_sharing(b.api, active_remote)?.revision == original.revision
     assert b.active == active && b.selected == doc && b.spaces[1].db == 0
@@ -194,4 +215,74 @@ priv fn check_workspace_popover(mut b: Backend, f: SyncFixture, active_remote: s
     let _ = b.library.denied.insert(remote.id.clone())
     assert (try fixture_panel(mut b, .Sharing, .Idle, .None, "", key)) is .Err(_)
     assert explorer_spaces(mut b).len() == 1
+}
+
+priv fn check_member_workspace_sharing(f: SyncFixture, api: AccountAPI, remote: str, item: str, expected: str)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let profile = account_me(api)?
+    let live = account_workspace(api, remote)?
+    let space = fixture_store(f, "공유 확인 $expected", true)?
+    defer close_package(space)
+    fixture_connect(mut space, choose_binding(api, profile, live)?, false)?
+    fixture_sync(space, api, false)?
+    space.key = 1
+    space.name = live.name.clone()
+    space.published = true
+    apply_grant(mut space, workspace_access(live))
+    let b = Backend { api: api.clone(), profile: profile.clone(), active: space.key,
+                      spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
+    defer organization_cancel(mut b)
+    let doc = handle_for(mut b, space.key, item)
+    b.selected = doc
+    let rows = explorer_spaces(mut b)
+    assert rows.len() == 1 && rows[0].canViewShare && !rows[0].canShare
+    let popup = fixture_panel(mut b, .Sharing, .Idle, .None, "", space.key)?
+    assert popup.rows.len() == 2 && b.auth.remote.actions.is_empty()
+    assert popup.rows[0].title == live.name && popup.rows[0].detail == "공유받은 워크스페이스"
+    assert popup.rows[1].title == "${profile.email} (나)" && popup.rows[1].detail == expected
+    assert popup.rows[0].op == .Idle && popup.rows[1].op == .Idle
+    for op in [CommandOp.WorkspaceWrite, CommandOp.ChooseGrant, CommandOp.CommitManager] {
+        assert (try fixture_panel(mut b, .Sharing, op, .None, "", space.key)) is .Err(_)
+    }
+    let document = fixture_panel(mut b, .Sharing, .Idle, .None, "")?
+    let panel = fixture_panel(mut b, .Sharing, .WorkspaceAccess, fixture_command(document, .WorkspaceAccess)?.a, "")?
+    assert panel.rows.len() == 3 && panel.rows[2].op == .Refresh && b.auth.remote.actions.is_empty()
+    assert panel.rows[1].title == popup.rows[1].title && panel.rows[1].detail == expected
+    let request = PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [], sharingSpace: space.key }
+    let _ = backend_panel(mut b, doc, std.json.encode(request))?
+    b.spaces[0].role = if space.role == "viewer" { "editor" } else { "viewer" }
+    let late = for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let data = backend_poll_panel(mut b, doc, .Sharing)?
+        if !data.is_empty() { break data }
+    } else { fail invalid_account() }
+    let .Ok(reply) = try std.json.decode<PanelState>(late) else { fail invalid_account() }
+    assert reply.requestError == .Some(stale_share_target().message) && b.auth.remote.actions.is_empty()
+    b.spaces[0].grant = item.clone()
+    assert !explorer_spaces(mut b)[0].canViewShare
+    assert (try fixture_panel(mut b, .Sharing, .Idle, .None, "", space.key)) is .Err(_)
+}
+
+priv fn check_member_role_refresh(mut b: Backend, writable: bool)
+        needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let previous = b.access_revision
+    let key = b.active
+    let doc = b.selected
+    assert current_space(b)?.writable != writable
+    let reply = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    let role = if writable { "editor" } else { "viewer" }
+    assert reply.refreshAccess && reply.sharingRevision == .Some(b.access_revision) && previous != b.access_revision
+    assert reply.rows.len() == 2 && reply.rows[1].detail == access_label(role) && b.auth.remote.actions.is_empty()
+    assert b.available[0].role == .Some(role.clone())
+    let saved = load_library(b.library.app, b.api, b.suite)?
+    assert saved.copies[0].access == workspace_access(b.available[0])
+    let space = current_space(b)?
+    assert space.role == role && space.writable == writable && space.organize == writable
+    if writable { require_write(space, true)? }
+    else { assert (try require_write(space, true)) is .Err(_) }
+    let catalog = read_catalog(backend_catalog(mut b, 0)?)?
+    assert catalog.activeSpace == key && catalog.selected == doc && catalog.readOnly != writable
+    assert catalog.spaces[0].canOrganize == writable && catalog.spaces[0].canViewShare && !catalog.spaces[0].canShare
 }

@@ -46,7 +46,8 @@ priv fn verify_inherited_grant(peer: AccountAPI, workspace: str, group: str) nee
 }
 
 priv fn organization_fixture()
-        needs { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers } fails { Issue } {
+        needs { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers, WorktreeFixture,
+              Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let f = fixture_new()?
     defer fixture_cleanup(f)
     fixture_start(mut f)?
@@ -94,6 +95,7 @@ priv fn organization_fixture()
     assert !may_transfer(account_me(peer)?, old)
     join_fixture_team(owner, peer, team.id)?
     verify_inherited_grant(peer, remote.id, team.id)?
+    check_member_workspace_sharing(f, peer, remote.id, doc.id, "편집")?
     assert (try account_workspace(peer, old.id)) is .Err(_)
     let stale_profile = account_me(peer)?
     assert (try choose_binding(peer, stale_profile, old)) is .Err(_)
@@ -118,7 +120,8 @@ priv fn organization_fixture()
 }
 
 test "live account organization invitations, replacement grants, inherited membership, removal and rejoin" {
-    provide { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers } {
+    provide { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers, WorktreeFixture,
+              Defaults, ChannelStorage, DocumentImages, FindText } {
         if (try organization_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
