@@ -39,8 +39,6 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             29 => .Wizard(.AgentSubmit)
             25 => .Wizard(.InviteMember)
             26 => .Wizard(.InviteAdmin)
-            27 => .Wizard(.ConfirmAdmin)
-            28 => .Wizard(.CancelAdmin)
             _ => .Invalid(raw)
         }
         .WizardInvite | .DirectoryEmailCopied => if raw == 0 { .None } else { .Invalid(raw) }

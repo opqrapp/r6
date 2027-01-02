@@ -102,12 +102,10 @@ priv fn prepare_invite_address(mut w: OrganizationWizard, width: f64) needs { Gl
 priv fn wizard_review_frame(mut f: ShellFrame, s: Shell, item: WizardRecipient, r: Box, y: f64, footer: Box) {
     let w: view OrganizationWizard = s.orgTree.wizard
     let x = r.x + 22.0
-    let assign = w.step == .Members
     let edit = item.state == .Missing && s.field == .InviteEmail
     let resend = item.state == .Failed
-    let role = if assign { "관리자" } else { invite_role_label(item.role) }
-    let question = if assign { "이 사람을 관리자로 초대할까요?" }
-                   else if resend { "$role 초대 메일을 다시 보낼까요?" }
+    let role = invite_role_label(item.role)
+    let question = if resend { "$role 초대 메일을 다시 보낼까요?" }
                    else if edit { "$role 초대 주소를 확인하세요." }
                    else { "이 주소를 ${role}로 초대할까요?" }
     caption(mut f, area(x, y, 376.0, 22.0), question, 13.0, INK, true, false)
@@ -125,15 +123,15 @@ priv fn wizard_review_frame(mut f: ShellFrame, s: Shell, item: WizardRecipient, 
             let line = area(x, y + 24.0 + (i - first).to_f64() * 18.0, 376.0, 18.0)
             caption(mut f, line, w.reviewLines[i], 12.0, INK, false, false)
         }
-        let impact = if assign || item.role == .Admin { "관리자는 모든 관리 공간에 접근하고 조직원 권한을 바꿀 수 있습니다." }
+        let impact = if item.role == .Admin { "관리자는 모든 관리 공간에 접근하고 조직원 권한을 바꿀 수 있습니다." }
                      else { "멤버는 조직과 공유한 공간에 접근할 수 있습니다." }
         caption(mut f, area(x, y + 80.0, 376.0, 20.0), impact, 11.0, SECONDARY, false, false)
         part(mut f, Hit { rect: area(x, y, 376.0, 100.0), op: .Idle }, "$question · $email · $impact", LIST_ITEM, false, false)
     }
     let enabled = !w.busy && !w.lost && (!edit || !s.query.trim().is_empty())
-    wizard_button(mut f, footer, "취소", if assign { .CancelAdmin } else { .CancelRetry }, .Secondary, !w.busy)
-    let label = if assign { "관리자로 지정" } else if edit { "주소 확인" } else if resend { "메일 재전송" } else { "초대 보내기" }
-    let action: WizardAction = if assign { WizardAction.ConfirmAdmin } else if edit { .Review } else { .Confirm }
+    wizard_button(mut f, footer, "취소", .CancelRetry, .Secondary, !w.busy)
+    let label = if edit { "주소 확인" } else if resend { "메일 재전송" } else { "초대 보내기" }
+    let action: WizardAction = if edit { .Review } else { .Confirm }
     wizard_button(mut f, area(x + 264.0, footer.y, 112.0, 30.0), label, action, .Primary, enabled)
 }
 

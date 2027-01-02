@@ -52,19 +52,9 @@ priv fn update_wizard_address(mut w: OrganizationWizard, height: f64) -> WizardE
     .Focus { field: .InviteEmail, handled: true }
 }
 
-priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, field: CommandOp, height: f64) -> WizardEffect {
+priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, height: f64) -> WizardEffect {
     if w.busy || w.step != .Members { return .Finish(false) }
     let index = msg.index
-    if w.confirm != 0 {
-        if msg.action == .ConfirmAdmin {
-            if w.confirm > w.recipients.len() { return .Finish(false) }
-            w.recipients[w.confirm - 1].role = .Admin
-        } else if msg.action != .CancelAdmin { return .Finish(false) }
-        w.confirm = 0
-        w.reviewOffset = 0
-        w.reviewLines.clear()
-        return .Focus { field: w.adminReturn, handled: true }
-    }
     match msg.action {
         .Email => .Focus { field: .InviteEmail, handled: true }
         .Message => .Focus { field: .InviteMessage, handled: true }
@@ -76,13 +66,8 @@ priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, field: 
         .Add => update_wizard_address(mut w, height)
         .InviteMember | .InviteAdmin => {
             if index == 0 || index > w.recipients.len() { return .Finish(false) }
-            if msg.action == .InviteMember {
-                w.recipients[index - 1].role = .Member
-            } else if w.recipients[index - 1].role != .Admin {
-                w.confirm = index
-                w.adminReturn = field
-                return .Focus { field: .Idle, handled: true }
-            }
+            let role: InviteRole = if msg.action == .InviteAdmin { .Admin } else { .Member }
+            w.recipients[index - 1].role = role
             .Finish(true)
         }
         .Remove => {
@@ -105,7 +90,7 @@ priv fn reduce_wizard(mut app: Editor, move msg: WizardMsg) -> WizardEffect {
         app.shell.orgTree.wizard.step = .Members
         return .Focus { field: .InviteEmail, handled: true }
     }
-    update_wizard_members(mut app.shell.orgTree.wizard, msg, app.shell.field, app.height)
+    update_wizard_members(mut app.shell.orgTree.wizard, msg, app.height)
 }
 
 priv fn send_wizard_step(mut app: Editor, action: WizardAction, index: u64 = 0) -> bool needs { Store } {
