@@ -19,12 +19,12 @@ test "store options use the operation to distinguish overlapping flag codes and 
 }
 
 test "search cancellation retains the native reason for clearing, composition and panel closure" {
-    let reasons: Vec<SearchCancellation> = [.Clear, .KeepCatalog, .ClosePanel]
+    let reasons: Vec<SearchCancellation> = [.Clear, .KeepCatalog, .ClosePanel, .KeepPreview]
     for i in 0..reasons.len() {
         let .Ok(.Cancel(reason)) = try store_argument(.CancelSearch, 3, i) else { assert false; return }
         assert reason == reasons[i] && store_argument_code(.Cancel(reason)) == .Some(i)
     }
-    assert (try store_argument(.CancelSearch, 3, 3)).is_err()
+    assert (try store_argument(.CancelSearch, 3, reasons.len())).is_err()
 }
 
 test "panel requests and polling use the same validated panel identifiers" {

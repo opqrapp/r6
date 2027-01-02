@@ -1,0 +1,58 @@
+namespace outline
+
+priv fn run_composing_search(mut app: Editor) -> bool needs { Store } {
+    let .Some(q) = app.shell.find.composition else { return false }
+    if q.term != app.shell.query || q.document != app.shell.catalog.selected { return false }
+    send_search(mut app, .CompositionDue)
+}
+
+// A changed binding or a pending write needs a fresh search. A matching
+// composition can instead continue receiving the same authorized stream.
+priv fn can_confirm_composing_search(app: Editor) -> bool needs { Store } {
+    let state: view SearchState = app.shell.find
+    let .Some(q) = state.composition else { return false }
+    if app.docs[0].input.mark.is_some() || state.composition_waiting || state.ticket == 0 ||
+       state.ticket == q.preview_ticket || q.term.trim().is_empty() ||
+       state.stale || state.lost || state.invalid || app.writing.is_some() || dirty(app) ||
+       q.term != app.shell.query || q.term == state.options.term || q.document != app.shell.catalog.selected ||
+       q.flags != state.options.flags || q.kind != state.options.kind { return false }
+    let (valid, _) = request(.ValidatePreview, 0, .Value(state.ticket), "")
+    valid
+}
+
+priv fn confirm_composing_search(mut state: SearchState, mut ctx: SearchContext) -> SearchEffect {
+    let .Some(q) = std.mem.replace(mut state.composition, .None) else { return .Ignore }
+    assert !ctx.composing && !state.composition_waiting && state.ticket != 0
+    q.preview_ticket = 0
+    state.options = move q
+    state.previous_page = false
+    state.manual_scroll = false
+    state.wheel = 0.0
+    ctx.offset = 0
+    ctx.cursor = 0
+    state.activate_result = state.pending && state.rows.is_empty()
+    if state.rows.is_empty() {
+        if !state.pending { state.rows.push(find_recovery(state.options, state.invalid)) }
+        return .Done
+    }
+    if !state.pending && !state.next.is_empty() {
+        state.rows.push(PanelRow { title: "결과 더 보기", op: .MoreResults, a: .MoreResults })
+    }
+    .Preview
+}
+
+// Detached preview images are resolved through the session that owns their grant.
+priv fn rebind_composing_preview(mut state: SearchState, ticket: u64) {
+    let .Some(target) = std.mem.replace(mut state.target, .None) else { return }
+    target.ticket = ticket
+    if std.mem.replace(mut target.detached, .None) is .Some(doc) {
+        for token in mut doc.tokens {
+            if std.mem.replace(mut token.image, .None) is .Some(photo) {
+                photo.document = ticket
+                token.image = .Some(move photo)
+            }
+        }
+        target.detached = .Some(move doc)
+    }
+    state.target = .Some(move target)
+}

@@ -1,0 +1,108 @@
+namespace outline
+
+test "marked search shows results before Return and commits the same stream only once" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.shell.cursor = 1
+        app.shell.find.pins.push(app.shell.find.options.clone())
+        expect_store(.CancelSearch, app.window, .Cancel(.KeepCatalog), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        assert can_run_composing_search(app)
+        expect_store(.CancelSearch, app.window, .Cancel(.KeepCatalog), "")
+        assert dispatch(mut app, body_event(.Mark, 2, 0, u64.MAX), "회의")
+        let query = SearchOptions { term: "회의", document: 2 }
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(query))
+        reply_store("44")
+        assert run_composing_search(mut app) && !run_composing_search(mut app)
+        assert app.shell.find.pending && !can_run_composing_search(app)
+        let page = SearchPage { rows: [PanelRow { title: "주간 회의록", op: .FindResult, b: .Value(44) }],
+                                identities: ["meeting"], more: false, invalid: false, notice: "" }
+        expect_store(.PollSearch, app.window, .Value(44), "")
+        reply_store(std.json.encode(page))
+        assert poll_find(mut app)
+        assert app.shell.find.rows.len() == 1 && app.shell.find.rows[0].title == "주간 회의록"
+        assert app.shell.field == .Search && app.docs[0].input.mark.is_some()
+        assert app.shell.find.target.is_none() && app.shell.find.fetching.is_none()
+        assert !search_row_view(app.shell.find, search_context(app.shell), 0, area(0.0, 0.0, 200.0, 24.0)).selected
+        assert !step_find(mut app, .NextChoice)
+        assert app.shell.find.options.term == "예산" && app.shell.find.recent.is_empty()
+        expect_store(.ValidatePreview, 0, .Value(44), "")
+        expect_store(.PreviewResult, 0, .Value(44), "")
+        assert dispatch(mut app, body_event(.Finish, 0, 0, u64.MAX), "")
+        assert app.shell.find.options.term == "회의" && app.shell.find.composition.is_none()
+        assert app.shell.find.pins[0].occurrence == "second" && app.shell.find.recent.is_empty()
+        assert app.shell.find.fetching == .Some(0) && app.shell.cursor == 0 && !app.shell.find.activate_result
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "cancelling marked search restores the prior occurrence and rejects the late reply" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        app.shell.cursor = 1
+        let initial = app.docs[0].input.saved.selection
+        let rows = app.shell.find.rows.clone()
+        expect_store(.CancelSearch, app.window, .Cancel(.KeepCatalog), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "한")
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(SearchOptions { term: "한", document: 2 }))
+        reply_store("45")
+        assert run_composing_search(mut app)
+        expect_store(.StartSearch, app.window, .Value(2), std.json.encode(app.shell.find.options))
+        reply_store("46")
+        assert dispatch(mut app, body_event(.Mark, 0, 0, u64.MAX), "")
+        assert !can_run_composing_search(app) && !run_composing_search(mut app)
+        assert app.shell.query == "예산" && app.docs[0].input.saved.selection == initial
+        for row in mut rows { row.b = .Value(46) }
+        let page = SearchPage { rows, identities: ["first", "second"], more: false, invalid: false, notice: "" }
+        assert !send_search(mut app, .Page { ticket: 45, page: page.clone() })
+        assert app.shell.find.rows.is_empty() && app.shell.find.pending
+        assert send_search(mut app, .Page { ticket: 46, page: move page })
+        assert app.shell.field == .Search && app.shell.cursor == 1 && app.shell.find.selection == 1
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "marked search keeps the visible preview and never selects a provisional result" {
+    let state = SearchState { ticket: 42 }
+    let ctx = SearchContext { composing: true }
+    state.target = .Some(SearchTarget { ticket: 42, title: "이전", document: 2, matches: [], selected: [],
+                                       folded: Map.new<u64, u64>() })
+    let cancel = search_update(mut state, mut ctx, .Catalog { term: "회", navigate: false })
+    assert cancel == (SearchEffect.Cancel { mode: .KeepPreview, preview: .None })
+    assert search_update(mut state, mut ctx, .CompositionDue) == .Save(.None)
+    let assert .Some(q) = state.composition
+    assert q.preview_ticket == 42 && q.term == "회"
+    assert search_update(mut state, mut ctx, .Started(43)) == .Done
+    let assert .Some(target) = state.target
+    assert target.ticket == 43 && target.title == "이전"
+    let page = SearchPage { rows: [], pending: true, identities: [], more: false, invalid: false, notice: "" }
+    assert search_update(mut state, mut ctx, .Page { ticket: 43, page: move page }) == .Done
+    assert state.notice.is_empty() && state.pending && !state.activate_result && !state.commit
+    assert search_update(mut state, mut ctx, .Submit) == .Ignore
+}
+
+test "marked search keeps only the displayed document's excerpt across provisional pages" {
+    for kind in [1u64, 2u64] {
+        let state = SearchState { ticket: 42, selection: 1, fetching: .Some(0) }
+        let ctx = SearchContext { composing: true }
+        state.target = .Some(SearchTarget { ticket: 42, title: "이전", document: 2, matches: [], selected: [],
+                                           folded: Map.new<u64, u64>() })
+        let other = PanelRow { title: "다른 문서", op: .FindResult, excerpt: FindExcerpt { kind: 4 } }
+        state.rows = [other.clone(), PanelRow { title: "이전", op: .FindResult,
+            excerpt: FindExcerpt { kind, width: 120.0, passage: "이전 구절", marks: [8.0, 16.0] } }]
+        let _ = search_update(mut state, mut ctx, .Catalog { term: "회", navigate: false })
+        assert search_update(mut state, mut ctx, .CompositionDue) == .Save(.None)
+        assert search_update(mut state, mut ctx, .Started(43)) == .Done
+        let page = SearchPage { rows: [other], identities: ["other"], more: false, invalid: false, notice: "" }
+        assert search_update(mut state, mut ctx, .Page { ticket: 43, page: move page }) == .Done
+        for term in ["회", "회의"] {
+            let _ = search_update(mut state, mut ctx, .Catalog { term: term.clone(), navigate: false })
+            let context = find_context_view(state, ctx.cursor)
+            if kind == 1 { assert context.is_none(); continue }
+            let assert .Some(item) = context
+            assert item.icon == "bubble.left" && item.text == "이전 구절" && item.marks == [8.0, 16.0]
+        }
+    }
+}

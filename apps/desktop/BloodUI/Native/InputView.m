@@ -24,6 +24,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     HGCanvas *_canvas;
     NSTimer *_timer;
     NSTimer *_completionTimer;
+    NSTimer *_composingSearchTimer;
     uint64_t _completionVersion;
     uint64_t _completionTab;
     uint64_t _completionDue;
@@ -146,6 +147,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     if (e.op != HGBlink) [self.inputContext invalidateCharacterCoordinates];
     BOOL typed = fromIME || e.op == HGDeleteBackward || e.op == HGDeleteForward ||
                  e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
+    if (ok && fromIME) [self updateComposingSearchAfter:e.op];
     [self scheduleCompletionAfterTyping:ok && typed];
     [self paint];
     [self scheduleBlinkKeepingDeadline:continuing || (viewOnly && e.op != HGBlink) afterInput:!viewOnly];
@@ -165,6 +167,23 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
                e.op == HGMouseUp || e.op == HGNewline) &&
         (hg_query(self.handle, HGLoginWaiting) || hg_query(self.handle, HGOpening))) [self poll];
     return ok;
+}
+
+- (void)updateComposingSearchAfter:(HGAction)op {
+    [_composingSearchTimer invalidate];
+    _composingSearchTimer = nil;
+    if (op != HGMark || !hg_composing_search_waiting(self.handle)) return;
+    __weak HGInputView *weak = self;
+    _composingSearchTimer = [NSTimer scheduledTimerWithTimeInterval:0.120 repeats:NO block:^(NSTimer *timer) {
+        HGInputView *view = weak;
+        if (!view || view->_composingSearchTimer != timer) return;
+        view->_composingSearchTimer = nil;
+        if (!view.window) return;
+        uint64_t handle = view.handle;
+        if (!handle || !hg_composing_search_tick(handle)) return;
+        [view.inputContext invalidateCharacterCoordinates];
+        [view paint];
+    }];
 }
 
 - (void)scheduleCompletionAfterTyping:(BOOL)typed {

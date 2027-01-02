@@ -37,7 +37,7 @@ priv struct SearchRowView {
 priv fn search_row_view(state: SearchState, ctx: SearchContext, index: u64, rect: Box) -> SearchRowView {
     let row: view PanelRow = state.rows[index]
     let cursor = if ctx.field == .Search { ctx.cursor } else { state.selection }
-    let selected = if state.history { state.history_active && ctx.cursor == index } else { !state.lost && cursor == index }
+    let selected = if state.history { state.history_active && ctx.cursor == index } else { state.composition.is_none() && !state.lost && cursor == index }
     let active = selected && (state.history || search_result_active(state, ctx.field))
     let e: view FindExcerpt = row.excerpt
     // Preserve the source and occurrence even when two visible excerpts are identical.

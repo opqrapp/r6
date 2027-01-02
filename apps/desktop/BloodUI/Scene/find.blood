@@ -6,8 +6,33 @@ priv fn field_search_command(op: CommandOp) -> bool {
 
 priv fn search_catalog(mut app: Editor, navigate: bool = false) needs { Store } {
     if app.shell.field != .Search { return }
+    if !navigate && can_confirm_composing_search(app) {
+        cancel_search_read(mut app.shell.find)
+        let _ = send_search(mut app, .ConfirmComposition)
+        return
+    }
     let term = app.shell.query.clone()
     let _ = send_search(mut app, .Catalog { term: move term, navigate })
+}
+
+priv fn can_run_composing_search(app: Editor) -> bool {
+    app.ready && !app.locked && !app.switching && app.shell.field == .Search &&
+        app.shell.find.composition_waiting && !app.docs.is_empty() && app.docs[0].input.mark.is_some()
+}
+
+@export("hg_composing_search_waiting")
+pub fn composing_search_waiting(h: u64) -> bool {
+    std.hot.try_with_box<Editor, bool>(h) { app => can_run_composing_search(app) } ?? false
+}
+
+@export("hg_composing_search_tick")
+pub fn composing_search_tick(h: u64) -> bool needs { Store, GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if !can_run_composing_search(app) { return false }
+        if !run_composing_search(mut app) { return false }
+        reflow(mut app)
+        true
+    } ?? false
 }
 
 // Re-read authorized results only after the destination tab has been selected.

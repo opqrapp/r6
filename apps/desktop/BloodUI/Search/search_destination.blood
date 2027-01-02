@@ -175,6 +175,7 @@ priv fn render_find_result(mut b: Backend, session: Option<u64>, index: Option<u
     }
     let page = find_preview_result(b.finding.windows[i], index, target.now, target.doc, target.handle, move tokens)?
     b.finding.windows[i].viewing = index
+    b.finding.windows[i].view_document = .Some(search_metadata(target.now))
     b.finding.windows[i].assets = document_picture_assets(target.doc)
     b.finding.windows[i].asset_space = target.store.key
     b.finding.windows[i].asset_personal = target.now.personal

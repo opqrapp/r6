@@ -8,7 +8,7 @@ priv fn remember_find_position(mut s: Shell) {
 }
 
 priv fn remember_search_position(mut state: SearchState, ctx: SearchContext) {
-    if state.history || state.lost || ctx.cursor >= state.rows.len() { return }
+    if state.composition.is_some() || state.history || state.lost || ctx.cursor >= state.rows.len() { return }
     let .Some(pin) = search_index(state.pins, state.options) else { return }
     let row: view PanelRow = state.rows[ctx.cursor]
     if row.op != .FindResult || arg_value(row.a) >= state.identities.len() { return }
@@ -27,7 +27,7 @@ priv fn retain_find_position(mut s: Shell) {
 }
 
 priv fn retain_search_position(mut state: SearchState, ctx: SearchContext) {
-    if state.history || state.lost || !state.options.occurrence.is_empty() { return }
+    if state.composition.is_some() || state.history || state.lost || !state.options.occurrence.is_empty() { return }
     let selected = if ctx.field == .Search { ctx.cursor } else { state.selection }
     if selected >= state.rows.len() { return }
     let row: view PanelRow = state.rows[selected]

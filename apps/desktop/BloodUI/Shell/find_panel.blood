@@ -3,6 +3,7 @@ namespace outline
 @derive(std.Json)
 priv struct SearchOptions {
     term: str = ""
+    preview_ticket: u64 = 0
     flags: u64 = 0
     kind: u64 = 0
     limit: u64 = 500
@@ -38,6 +39,9 @@ priv struct SearchState {
     next: Vec<str> = []
     previous_page: bool = false
     options: SearchOptions = SearchOptions {}
+    // The marked text never replaces the committed query or its saved position.
+    composition: Option<SearchOptions> = .None
+    composition_waiting: bool = false
     recent: Vec<SearchOptions> = []
     pins: Vec<SearchOptions> = []
     rows: Vec<PanelRow> = []
@@ -71,7 +75,7 @@ priv fn search_index(items: Vec<SearchOptions>, options: SearchOptions) -> Optio
 }
 
 priv fn remember_query(mut state: SearchState) {
-    if state.options.term.trim().is_empty() || state.invalid { return }
+    if state.composition.is_some() || state.options.term.trim().is_empty() || state.invalid { return }
     if search_index(state.recent, state.options) is .Some(i) { let _ = state.recent.try_remove(i) }
     let query = state.options.clone()
     query.after.clear()
@@ -166,7 +170,11 @@ priv fn find_list(mut f: ShellFrame, s: Shell, r: Box) {
 
 // Only current-document lookups use the catalog. The service resolves all global hits.
 priv fn find_titles(s: Shell) -> Vec<PanelRow> {
-    let q: view SearchOptions = s.find.options
+    if s.find.composition is .Some(q) { return find_title_matches(s, q) }
+    find_title_matches(s, s.find.options)
+}
+
+priv fn find_title_matches(s: Shell, q: SearchOptions) -> Vec<PanelRow> {
     let first = Vec.new<PanelRow>()
     if (q.flags & 1) == 0 || q.kind != 0 || (q.flags & 12) != 0 || q.term.trim().is_empty() { return first }
     let exact = (q.flags & 2) != 0

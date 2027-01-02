@@ -33,8 +33,23 @@ priv fn check_search_service() needs { Disk, SQLite, RankEntropy, FindText, Work
         assert b.documents.is_empty() && b.selected == 0
         assert (try search_service(mut b, .PollSearch, 11, ticket, "")).is_err()
         if pass == 0 {
+            b.finding.windows[0].assets.insert(7, "그림")
+            let previous = ticket
+            for term in ["ㅎ", "한"] {
+                let _ = backend_call(mut b, .CancelSearch, 10, .Cancel(.KeepPreview), "")?
+                assert b.finding.windows[0].worker == 0 && b.finding.windows[0].results.hits.is_empty()
+                assert (try search_service(mut b, .ValidatePreview, 0, previous, "")).is_ok()
+                assert (try search_service(mut b, .PreviewResult, 0, previous, "")).is_err()
+                let marked = std.json.encode(SearchOptions { term: term.clone(), preview_ticket: previous })
+                assert (try search_service(mut b, .StartSearch, 11, preferred, marked)).is_err()
+                let next = find_number(search_service(mut b, .StartSearch, 10, preferred, marked)?)?
+                assert (try search_service(mut b, .ValidatePreview, 0, previous, "")).is_err()
+                assert (try search_service(mut b, .ValidatePreview, 0, next, "")).is_ok()
+                assert b.finding.windows[0].assets.lookup(7) == .Some("그림")
+                previous = next
+            }
             let _ = backend_call(mut b, .CancelSearch, 10, .Cancel(.KeepCatalog), "")?
-            assert (try search_service(mut b, .PreviewResult, 0, ticket, "")).is_err()
+            assert (try search_service(mut b, .ValidatePreview, 0, previous, "")).is_err()
             continue
         }
         let _ = backend_call(mut b, .CancelSearch, 10, .Cancel(.ClosePanel), "")?

@@ -74,16 +74,18 @@ priv fn separate_right_header(s: Shell, body: Box) -> bool {
     title_tabs_end(s, body.w) < TITLE_TABS_START + MIN_TAB_STRIP
 }
 
-priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
+priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool,
+                    enabled: bool = true) {
     let rect = hit.rect
-    let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
+    let state: deskui.Interaction = if enabled { contact(f, rect) } else { .Disabled }
+    let face = deskui.button_face(f.style, .Ghost, state, on)
     draw_face(mut f, inset_box(rect, 1.0), face)
     symbol(mut f, rect, icon, size, if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) })
-    part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true, .IconOnly)
+    part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, enabled, .IconOnly)
 }
 
 priv fn draw_pane_action(mut f: ShellFrame, rect: Box, button: deskui.PanelButton<PanelCommand>, size: f64) {
-    pane_button(mut f, panel_hit(rect, button.command), button.icon, button.label, size, button.selected)
+    pane_button(mut f, panel_hit(rect, button.command), button.icon, button.label, size, button.selected, button.enabled)
 }
 
 priv fn account_rect(width: f64) -> Box {

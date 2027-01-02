@@ -37,9 +37,7 @@ priv fn known_find_documents(b: Backend, session: FindSession) -> Vec<u64> {
 // Moving within a ready preview bypasses the fetch, so recheck the grant
 // even when the selected result still has the same ticket and document.
 priv fn validate_find_view(b: Backend, session: FindSession) fails { Issue } {
-    let .Some(index) = session.viewing else { return }
-    if index >= session.results.hits.len() { fail find_changed() }
-    let doc: view FindDocument = session.results.documents[session.results.hits[index].document]
+    let .Some(doc) = session.view_document else { return }
     let space: view Workspace = b.spaces[visible_find_space(b, session, doc.workspace)?]
     if session.asset_space != space.key || !find_grant_allows(space.grant, doc) { fail find_revoked() }
 }
