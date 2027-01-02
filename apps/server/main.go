@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -48,6 +49,7 @@ type server struct {
 	google                *auth.Google
 	agentModels           *agents.Client
 	developmentLinks      *developmentLinks
+	developmentLog        *log.Logger
 	sendInvitationMail    func(context.Context, catalog.Invitation) error
 	agentWork             chan string
 	agentScan             chan struct{}
@@ -88,9 +90,27 @@ func main() {
 	if *localOnly && !*worktree {
 		log.Fatal("-local-only requires -worktree")
 	}
+	var key string
+	if *worktree {
+		key = os.Getenv("R6_SYNC_TOKEN")
+		if !validToken(key) {
+			log.Fatal("invalid worktree identity")
+		}
+	}
+	diagnostics := developmentLogger(*worktree, *localOnly, key, os.Stderr)
+	if diagnostics != nil {
+		// The embedded helper's stderr is reserved for sanitized records.
+		log.SetOutput(io.Discard)
+	}
+	fatal := func(err error) {
+		if diagnostics != nil {
+			diagnostics.Print("server EVENT 0 failure")
+		}
+		log.Fatal(err)
+	}
 	handler, err := newHandler(*data, *localOnly)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 	if !*worktree {
 		store, err := r2store.Open(handler.traffic.remote)
@@ -108,12 +128,8 @@ func main() {
 			return
 		}
 	}
-	if *worktree {
-		handler.worktreeKey = os.Getenv("R6_SYNC_TOKEN")
-		if !validToken(handler.worktreeKey) {
-			log.Fatal("invalid worktree identity")
-		}
-	}
+	handler.worktreeKey = key
+	handler.developmentLog = diagnostics
 	if *activated {
 		handler.configureInvitationMail()
 		handler.probeKey = os.Getenv("R6_PROBE_TOKEN")
@@ -123,7 +139,7 @@ func main() {
 	}
 	handler.google, err = googleConfig(*config)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 	httpServer := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
@@ -132,7 +148,7 @@ func main() {
 	}
 	if *worktree {
 		if err := handler.serveWorktree(httpServer, os.Stdin, os.Stdout); err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		return
 	}
@@ -279,6 +295,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, http.StatusUnauthorized, "unauthorized")
 		return
+	}
+	if s.developmentLog != nil && !reader {
+		response := &developmentResponse{ResponseWriter: w}
+		w = response
+		// Session authentication replaces r before ServeMux sets its pattern.
+		defer func() { response.report(s.developmentLog, r) }()
 	}
 	if r.URL.Path == "/internal/status" {
 		s.probe(w, r)

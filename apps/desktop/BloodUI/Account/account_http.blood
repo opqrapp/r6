@@ -69,7 +69,11 @@ priv fn account_http(api: AccountAPI, method: str, path: str, body: str,
         roles: path == "me" || path.starts_with("me?"), view: view.clone() ?? "", timeout: timeout
     }
     let reply = http_send(request, std.bytes.of_str(body))?
-    if reply.status < 200 || reply.status > 299 { fail account_http_failure(reply.status, reply.body, path == "archive") }
+    if reply.status < 200 || reply.status > 299 {
+        let issue = account_http_failure(reply.status, reply.body, path == "archive")
+        issue.logID = reply.logID
+        fail issue
+    }
     std.mem.take(mut reply.body)
 }
 

@@ -6,7 +6,7 @@ Package {
         macos: Link {
             libs: ["sqlite3"]
             c_sources: ["Measure.m", "ShortcutStorage.m", "FindText.m", "DocumentImages.m", "Updates.m", "ChannelStorage.m",
-                        "LoginListener.m", "AccountStorage.m", "AccountHTTP.m", "ProfilerCounters.m", "AccountHost.m", "AccountImage.m",
+                        "LoginListener.m", "AccountStorage.m", "AccountHTTP.m", "ProfilerCounters.m", "Diagnostics.m", "AccountHost.m", "AccountImage.m",
                         "Attachments.m", "Files.m", "Helper.m", "Preferences.m", "Standalone.m", "Workers.m", "RowCompare.m",
                         "CaptionFixture.m", "ImageFixture.m", "ServerFixture.m", "AssetRetryFixture.m", "WorktreeFixture.m", "OrganizationMenu.m"]
             c_flags: ["-fobjc-arc", "-DR6_BLOOD_TESTS", "-DR6_BLOOD_UNIT"]

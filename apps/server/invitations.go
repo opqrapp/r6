@@ -132,13 +132,27 @@ func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 func (s *server) deliverInvitation(parent context.Context, invitation *catalog.Invitation) {
 	base := context.WithoutCancel(parent)
 	status := "disabled"
+	var deliveryErr error
 	if s.sendInvitationMail != nil {
 		ctx, cancel := context.WithTimeout(base, 5*time.Second)
 		status = "sent"
-		if err := s.sendInvitationMail(ctx, *invitation); err != nil {
+		deliveryErr = s.sendInvitationMail(ctx, *invitation)
+		if deliveryErr != nil {
 			status = "failed"
 		}
 		cancel()
+	}
+	if s.developmentLog != nil {
+		reason := status
+		switch {
+		case errors.Is(deliveryErr, errDevelopmentMailConfig):
+			reason = "mail-config"
+		case errors.Is(deliveryErr, invitemail.ErrRejected):
+			reason = "mail-rejected"
+		case deliveryErr != nil:
+			reason = "mail-failed"
+		}
+		s.developmentLog.Print("mail EVENT 0 ", reason)
 	}
 	ctx, cancel := context.WithTimeout(base, 5*time.Second)
 	defer cancel()

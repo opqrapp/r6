@@ -26,6 +26,8 @@ const (
 	maxResponse = 64 << 10
 )
 
+var ErrRejected = errors.New("invitation recipient not accepted")
+
 var accountPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 var tokenPattern = regexp.MustCompile(`^[!-~]+$`)
@@ -164,5 +166,5 @@ func (c *Client) Send(ctx context.Context, i catalog.Invitation) error {
 			len(r.Queued) == 1 && strings.EqualFold(r.Queued[0], i.Email)) {
 		return nil
 	}
-	return errors.New("invitation recipient not accepted")
+	return ErrRejected
 }

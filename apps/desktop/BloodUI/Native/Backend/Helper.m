@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "Diagnostics.h"
 #include <poll.h>
 #include <unistd.h>
 
@@ -7,6 +8,21 @@ static NSPipe *input;
 static NSData *credential;
 static NSString *origin;
 static dispatch_group_t finished;
+
+static BOOL hasSyncDiagnostics(void) {
+#ifdef R6_RELEASE
+    return NO;
+#else
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    NSString *prefix = @"com.opqrapp.r6.dev.";
+    NSString *suffix = @".sync";
+    if (![bundle hasPrefix:prefix] || ![bundle hasSuffix:suffix] ||
+        bundle.length != prefix.length + 36 + suffix.length) return NO;
+    NSString *key = [bundle substringWithRange:NSMakeRange(prefix.length, 36)];
+    return [[NSUUID alloc] initWithUUIDString:key] != nil &&
+           [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleURLTypes"] != nil;
+#endif
+}
 
 static NSObject *helperMonitor(void) {
     static NSObject *lock;
@@ -88,7 +104,15 @@ uint64_t dp_helper_start(const uint8_t *dir, size_t n, const uint8_t *key, size_
         helper.executableURL = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/r6-sync-server"];
 #endif
         helper.arguments = local ? @[@"-worktree", @"-data", path, @"-local-only"] : @[@"-worktree", @"-data", path];
-        helper.environment = @{@"R6_SYNC_TOKEN":token, @"HOME":NSFileManager.defaultManager.homeDirectoryForCurrentUser.path};
+        NSMutableDictionary *environment = [@{@"R6_SYNC_TOKEN":token,
+            @"HOME":NSFileManager.defaultManager.homeDirectoryForCurrentUser.path} mutableCopy];
+        NSPipe *diagnostics = nil;
+        if (!local && hasSyncDiagnostics()) {
+            diagnostics = [NSPipe pipe];
+            helper.standardError = diagnostics;
+            environment[@"R6_DEV_LOGS"] = @"1";
+        }
+        helper.environment = environment;
         helper.standardInput = input;
         helper.standardOutput = output;
         dispatch_group_t group = dispatch_group_create();
@@ -99,6 +123,12 @@ uint64_t dp_helper_start(const uint8_t *dir, size_t n, const uint8_t *key, size_
             dispatch_group_leave(group);
             dp_helper_stop();
             return 0;
+        }
+        if (diagnostics) {
+            // Drain even when the log window is closed. EOF belongs to this
+            // particular helper, independent of the next startup or shutdown.
+            NSFileHandle *reader = diagnostics.fileHandleForReading;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ HGReadServerLogs(reader); });
         }
         struct pollfd info = { .fd = output.fileHandleForReading.fileDescriptor, .events = POLLIN };
         ssize_t count = poll(&info, 1, 5000) > 0 && (info.revents & POLLIN) ? read(info.fd, out, 32) : 0;

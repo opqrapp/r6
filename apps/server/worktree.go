@@ -39,6 +39,10 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 	if _, err := fmt.Fprintf(output, "http://%s\n", listener.Addr()); err != nil {
 		return err
 	}
+	if s.developmentLog != nil {
+		s.developmentLog.Print("server EVENT 0 started")
+		defer s.developmentLog.Print("server EVENT 0 stopped")
+	}
 	// Close interrupts incomplete request bodies before their handlers return.
 	// Keep both the database and the directory lock until that work is done.
 	waitForConnections := trackConnections(server)

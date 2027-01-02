@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -19,6 +20,8 @@ import (
 
 // Set only by the development build scripts. No credential is built into the app.
 var developmentScheme, developmentFnox string
+
+var errDevelopmentMailConfig = errors.New("development mail configuration failed")
 
 var worktreeScheme = regexp.MustCompile(`^r6-com\.opqrapp\.r6\.dev\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.sync$`)
 
@@ -53,7 +56,7 @@ func (s *server) configureDevelopmentMail(host, scheme, fnox string) {
 	s.sendInvitationMail = func(ctx context.Context, invitation catalog.Invitation) error {
 		client, err := developmentClient(ctx, fnox, links)
 		if err != nil {
-			return err
+			return errDevelopmentMailConfig
 		}
 		return client.Send(ctx, invitation)
 	}

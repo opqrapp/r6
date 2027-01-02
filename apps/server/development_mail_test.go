@@ -45,7 +45,7 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 	const app = testDevScheme + "://invitations"
 	link := fmt.Sprintf("http://%s/dev/invitations/%x", devHost, sha256.Sum256([]byte(testDevScheme)))
 	var deliveries int
-	recipients := []string{"b@example.invalid", "c@example.invalid", "d@example.invalid"}
+	recipients := []string{"b@example.invalid", "c@example.invalid", "d@example.invalid", "f@example.invalid"}
 	http.DefaultTransport = mailTransport(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
 		var msg map[string]string
@@ -77,6 +77,9 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 			status = http.StatusForbidden
 		}
 		reply := fmt.Sprintf(`{"success":true,"result":{"queued":[%q]}}`, msg["to"])
+		if deliveries == 4 {
+			reply = `{"success":true,"result":{"suppressed_recipients":["f@example.invalid"]}}`
+		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})
 	h := serve(t, t.TempDir())
@@ -87,6 +90,9 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 		t.Fatal("expected prior disabled invitation")
 	}
 	h.worktreeKey = thirdToken
+	t.Setenv("R6_DEV_LOGS", "1")
+	var logs strings.Builder
+	h.developmentLog = developmentLogger(true, false, h.worktreeKey, &logs)
 	h.configureDevelopmentMail(devHost, testDevScheme, fnox)
 	post := func(target, body string) string {
 		req := httptest.NewRequest("POST", target, strings.NewReader(body))
@@ -104,6 +110,28 @@ echo '{"secrets":{"R6_EMAIL_ACCOUNT_ID":"0123456789abcdef0123456789abcdef","R6_E
 	}
 	if post(path, `{"email":"d@example.invalid"}`) != "failed" || deliveries != 3 {
 		t.Fatal("delivery failure not recorded")
+	}
+
+	if post(path, `{"email":"f@example.invalid"}`) != "failed" || deliveries != 4 {
+		t.Fatal("expected rejected recipient")
+	}
+	if err := os.Remove(fnox); err != nil {
+		t.Fatal(err)
+	}
+	if post(path, `{"email":"e@example.invalid"}`) != "failed" || deliveries != 4 {
+		t.Fatal("expected local configuration failure")
+	}
+	h.sendInvitationMail = nil
+	if post(path, `{"email":"g@example.invalid"}`) != "disabled" || deliveries != 4 {
+		t.Fatal("expected disabled mail")
+	}
+	const sent = "R6LOG mail EVENT 0 sent\n"
+	const ok = "R6LOG invite POST 200 ok\n"
+	const want = sent + ok + ok + ok + sent + ok + "R6LOG mail EVENT 0 mail-failed\n" + ok +
+		"R6LOG mail EVENT 0 mail-rejected\n" + ok + "R6LOG mail EVENT 0 mail-config\n" + ok +
+		"R6LOG mail EVENT 0 disabled\n" + ok
+	if logs.String() != want {
+		t.Fatal(logs.String())
 	}
 
 	w := httptest.NewRecorder()
