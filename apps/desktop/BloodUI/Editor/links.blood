@@ -177,6 +177,16 @@ priv fn link_at(s: Input, at: u64) -> str {
     ""
 }
 
+priv fn link_end(runs: Vec<Run>, index: u64) -> u64 {
+    let end = runs[index].start + runs[index].len
+    let right = index + 1
+    while right < runs.len() && runs[right].start == end && runs[right].href == runs[index].href {
+        end += runs[right].len
+        right += 1
+    }
+    end
+}
+
 // A caret inside a link edits its full extent, including adjacent spans
 // whose face or color differs but whose destination is the same.
 priv fn caret_link_span(s: Input, line: Line) -> Span {
@@ -187,17 +197,12 @@ priv fn caret_link_span(s: Input, line: Line) -> Span {
             continue
         }
         let start = runs[i].start
-        let end = start + runs[i].len
+        let end = link_end(runs, i)
         let left = i
         while left > 0 && runs[left - 1].href == runs[i].href &&
               runs[left - 1].start + runs[left - 1].len == start {
             left -= 1
             start = runs[left].start
-        }
-        let right = i + 1
-        while right < runs.len() && runs[right].href == runs[i].href && runs[right].start == end {
-            end += runs[right].len
-            right += 1
         }
         return Span { start, len: end - start }
     }

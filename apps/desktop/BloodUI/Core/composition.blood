@@ -18,7 +18,7 @@ priv fn commit(mut s: Input, target: Span, value: str, live: Page, cursor: Span)
     let .Some(next) = mapped(page, live, tree, cursor, reused) else { return false }
     let .Some(end) = mapped_position(page, live, tree, target.start + units(value), reused)
         else { return false }
-    record_replacement(mut s, move tree, move page, next, target, end)
+    record_replacement(mut s, move tree, move page, next, target, end, value)
     true
 }
 

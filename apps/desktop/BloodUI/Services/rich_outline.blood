@@ -23,18 +23,14 @@ priv fn preserved_ends(before: str, after: str, target: Span) -> (u64, u64) {
 }
 
 priv fn remap_styles(runs: Vec<Run>, before: str, after: str, target: Span) -> Vec<Run> {
+    if runs.is_empty() { return [] }
     let (start, suffix) = preserved_ends(before, after, target)
     let old_end = units(before) - suffix
     let new_end = units(after) - suffix
     let edited = Vec.new<Run>()
     copy_runs(mut edited, runs, 0, start, 0)
-    // Insertion exactly at a boundary does not extend a link.
-    for run in runs {
-        if run.start < start && old_end < run.start + run.len {
-            append_run(mut edited, start, new_end, run.marks, run.href)
-            break
-        }
-    }
+    let inserted = substring(after, Span { start, len: new_end - start })
+    inherit_run(mut edited, runs, start, old_end, new_end, inserted)
     copy_runs(mut edited, runs, old_end, old_end + suffix, new_end)
     edited
 }
