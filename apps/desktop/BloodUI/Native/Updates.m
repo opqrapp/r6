@@ -8,6 +8,15 @@ uint64_t dp_update_bytes(uint64_t amount, uint8_t *out, size_t capacity) {
     return data.length;
 }
 
+#if defined(R6_RELEASE) || defined(R6_DEV_UPDATE_PREVIEW)
+#import "UpdateEvents.h"
+
+typedef NS_ENUM(uint64_t, UpdateReply) {
+    NoAction, Check, Install, Dismiss, Skip, Cancel, Channel, Automatic, Hold, Alert, RetryQuit,
+    DownloadPreview, RestartPreview
+};
+#endif
+
 #if defined(R6_BLOOD_UNIT)
 // Drive the real poll and pointer paths without a live updater or a window.
 static _Thread_local uint64_t fixtureSession, fixtureCommand;
@@ -25,29 +34,88 @@ uint64_t dp_update_session(uint64_t op, bool dirty) {
     return fixtureSession;
 }
 #elif !defined(R6_RELEASE)
+#if defined(R6_DEV_UPDATE_PREVIEW)
+#import "outline.h"
+#import "CommandCodes.h"
+#import "DevUpdatePreview.h"
+
+extern void requestPreviewRestart(void);
+
+static HGDevUpdatePreview *preview;
+static uint64_t previewSession;
+static const uint64_t previewFlag = 1 << 5;
+
+bool canRestartPreview(void) {
+    return previewSession && hg_update_flag(previewSession, 7) && [preview fileForRestart] != nil;
+}
+
+void previewRestartFailed(NSString *reason) {
+    if (!previewSession || !hg_update_flag(previewSession, 7)) return;
+    NSData *data = [reason dataUsingEncoding:NSUTF8StringEncoding];
+    hg_update_event(previewSession, PreviewRestartFailed, 0, data.bytes, data.length, previewFlag);
+}
+
+void dp_updates_start(uint64_t editor) {
+    (void)editor;
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (previewSession || ![[bundle objectForInfoDictionaryKey:@"R6TestBetaUpdates"] boolValue]) return;
+    NSDictionary *settings = @{
+        @"product": @"dotbeam Dev", @"beta": @YES, @"server": @0, @"address": @"",
+        @"version": [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"",
+        @"build": [bundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @""
+    };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:settings options:0 error:NULL];
+    previewSession = hg_update_open(data.bytes, data.length);
+    if (!previewSession) return;
+    hg_update_event(previewSession, Refresh, 0, NULL, 0, previewFlag);
+    uint8_t bytes[128];
+    size_t length = hg_update_feed(previewSession, bytes, sizeof(bytes));
+    if (!length || length > sizeof(bytes)) return;
+    NSString *feed = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    preview = [HGDevUpdatePreview new];
+    preview.cache = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    preview.identifier = bundle.bundleIdentifier;
+    preview.hold = ^BOOL{ return hg_update_flag(previewSession, 6); };
+    preview.publish = ^(UpdateEvent event, uint64_t value, NSData *data) {
+        hg_update_event(previewSession, event, value, data.bytes, data.length, previewFlag);
+    };
+    [preview start:[NSURL URLWithString:feed] configuration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+}
+
+void dp_updates_stop(void) {
+    [preview stop];
+    preview = nil;
+    if (previewSession) hg_update_close(previewSession);
+    previewSession = 0;
+}
+
+uint64_t dp_update_session(uint64_t op, bool dirty) {
+    if (op == Refresh) return previewSession;
+    if (!previewSession || (op != HGDownloadPreview && op != HGRestartPreview && op != HGCancelDownload)) return 0;
+    UpdateReply action = hg_update_event(previewSession, op, 0, NULL, 0, previewFlag | (dirty << 4));
+    switch (action) {
+        case DownloadPreview: [preview download]; break;
+        case Cancel: [preview cancel]; break;
+        case RestartPreview: if (canRestartPreview()) requestPreviewRestart(); break;
+        default: break;
+    }
+    return previewSession;
+}
+#else
 uint64_t dp_update_session(uint64_t op, bool dirty) {
     (void)op;
     (void)dirty;
     return 0;
 }
+#endif
 #else
 #import "InputView.h"
 #import "ProfilerCounters.h"
 #import <Sparkle/Sparkle.h>
+#import "UpdateSchedule.h"
 
 extern uint64_t dp_update_server(uint8_t *address, size_t capacity);
 static NSString *const betaKey = @"r6.updates.includesBeta";
-
-// Shared with Services/update_events.blood. Blood keeps the version, approved
-// action, progress and pending state. Only the native callbacks stay here.
-typedef NS_ENUM(uint64_t, UpdateEvent) {
-    Refresh = 0, Checking, Available, Downloaded, Installing, Scheduled, Recorded,
-    Started, Expected, Received, Extracting, Ready, Failed, Aborted, NotFound, Rejected, Installed, Dismissed,
-    Transfer, RetryTermination
-};
-typedef NS_ENUM(uint64_t, UpdateReply) {
-    NoAction, Check, Install, Dismiss, Skip, Cancel, Channel, Automatic, Hold, Alert, RetryQuit
-};
 
 @interface HGUpdateDriver : NSObject <SPUUserDriver, SPUUpdaterDelegate>
 @property(nonatomic) uint64_t session;
@@ -55,6 +123,7 @@ typedef NS_ENUM(uint64_t, UpdateReply) {
 @property(nonatomic) BOOL dispatching;
 @property(nonatomic) BOOL dirty;
 @property(nonatomic, strong) SPUUpdater *updater;
+@property(nonatomic, strong) NSTimer *checkTimer;
 @property(nonatomic, copy) void (^reply)(SPUUserUpdateChoice);
 @property(nonatomic, copy) void (^cancel)(void);
 @property(nonatomic, copy) void (^retryQuit)(void);
@@ -207,6 +276,7 @@ static NSData *versionData(SUAppcastItem *item) {
 @end
 
 void dp_updates_start(uint64_t editor) {
+    if (driver) return;
     NSBundle *bundle = NSBundle.mainBundle;
     uint8_t address[256] = {0};
     uint64_t server = dp_update_server(address, sizeof(address));
@@ -226,9 +296,13 @@ void dp_updates_start(uint64_t editor) {
     NSError *error = nil;
     if (![driver.updater startUpdater:&error]) {
         [driver event:Failed value:0 data:[error.localizedDescription dataUsingEncoding:NSUTF8StringEncoding]];
-    } else if (driver.updater.automaticallyChecksForUpdates && !driver.updater.sessionInProgress) {
-        // Sparkle schedules its first cycle on the next run loop if still idle.
-        [driver.updater checkForUpdatesInBackground];
+    } else {
+        NSTimeInterval interval = [[bundle objectForInfoDictionaryKey:@"R6UpdateCheckInterval"] doubleValue];
+        driver.checkTimer = HGStartUpdateChecks(driver.updater, interval, ^BOOL{
+            // Refresh the busy flag before checking for a pending installation.
+            [driver event:Refresh];
+            return hg_update_flag(driver.session, 2);
+        });
     }
 }
 
@@ -246,6 +320,7 @@ bool canSwitchUpdateServer(void) {
 }
 
 void dp_updates_stop(void) {
+    [driver.checkTimer invalidate];
     if (driver.session) hg_update_close(driver.session);
     driver = nil;
 }

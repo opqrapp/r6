@@ -3,6 +3,8 @@ namespace outline
 priv fn update_caption(u: UpdateIndicator) -> str {
     match u.phase {
         .Idle => ""
+        .PreviewVerifying => "서명 확인 중"
+        .PreviewSaved => "재시작 대기"
         .Checking => "업데이트 확인 중"
         .Available => "업데이트"
         .Downloading => {
@@ -19,11 +21,44 @@ priv fn update_caption(u: UpdateIndicator) -> str {
     }
 }
 
+@derive(Copy)
+priv struct UpdateMetrics {
+    notice: f64 = 0.0
+    action: f64 = 0.0
+    close: f64 = 0.0
+}
+
+priv fn update_label_width(style: deskui.ThemeStyle, label: str, size: f64, bold: bool) -> f64 needs { GlyphMeasure } {
+    std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), size, caption_weight(style, bold)))
+}
+
+// Polling can change the label without laying out the document. Also refresh
+// these values during reflow when the user changes the current window's theme.
+priv fn prepare_update_metrics(mut s: Shell) needs { GlyphMeasure } {
+    if s.update.phase == .Idle { return }
+    let style = s.theme.style
+    let notice = update_label_width(style, update_caption(s.update), 11.0, true) + 34.0
+    let close = update_label_width(style, "닫기", 12.0, false) + 24.0
+    let action = if update_popover_action(s.update) is .Some(button) {
+        update_label_width(style, button.title, 12.0, false) + 42.0
+    } else { 0.0 }
+    s.update_metrics = UpdateMetrics { notice, action, close }
+}
+
+priv fn update_icon(u: UpdateIndicator) -> str {
+    match u.phase {
+        .Blocked | .Failed | .RetryRestart => "exclamationmark.circle"
+        .Ready | .Scheduled | .Restarting | .PreviewSaved => "arrow.clockwise"
+        _ => "arrow.down.circle"
+    }
+}
+
 priv fn update_button(mut f: ShellFrame, s: Shell, space: Box) -> Box {
     let u: view UpdateIndicator = s.update
     if u.phase == .Idle { return space }
-    let compact = space.w < 162.0 || s.waiting_key.is_some()
-    let width = if compact { 25.0 } else { 110.0 }
+    let fit = s.update_metrics.notice
+    let compact = fit == 0.0 || space.w < fit + 6.0 + 46.0 || s.waiting_key.is_some()
+    let width = if compact { 25.0 } else { fit }
     let r = area(space.x + space.w - width, space.y + 3.0, width, 22.0)
     let warning = u.phase == .Blocked || u.phase == .Failed || u.phase == .RetryRestart
     let color = if warning { BROWSE_ERROR } else { ACCENT }
@@ -31,9 +66,10 @@ priv fn update_button(mut f: ShellFrame, s: Shell, space: Box) -> Box {
     let opacity = if over_control(f, r) || s.update_open { 0.18 } else { 0.09 }
     f.draws.push(Draw { rect: r, color, radius: 5.0, opacity })
     if compact {
-        symbol(mut f, r, if warning { "exclamationmark.circle" } else { "arrow.down.circle" }, 16.0, color)
+        symbol(mut f, r, update_icon(u), 16.0, color)
     } else {
-        caption(mut f, r, label, 11.0, color, true, true)
+        symbol(mut f, area(r.x + 8.0, r.y, 14.0, r.h), update_icon(u), 14.0, color)
+        caption(mut f, area(r.x + 26.0, r.y, r.w - 34.0, r.h), label, 11.0, color, true, false)
     }
     let hit = Hit { rect: r, op: .Updates, a: .UpdateStatus }
     part(mut f, hit, label, BUTTON, s.update_open, true, if compact { .IconOnly } else { .Standard })
@@ -43,14 +79,14 @@ priv fn update_button(mut f: ShellFrame, s: Shell, space: Box) -> Box {
 priv fn update_bounds(width: f64, height: f64, trigger: Option<Box>) -> Box {
     let w = 320.0
     let h = 152.0
-    let center = if trigger is .Some(r) { r.x + r.w * 0.5 } else { width * 0.5 }
+    let center = if trigger is .Some(r) { r.x + r.w } else { width * 0.5 }
     area(std.f64.clamp(center - w * 0.5, 8.0, width - w - 8.0), height - h - 38.0, w, h)
 }
 
 // ActivateControl compares the name of the retained accessibility element with
 // the live button. A new candidate must invalidate even an identical action.
 priv fn update_action_label(op: CommandOp, title: str, version: UpdateVersion) -> Option<str> {
-    if op != .InstallUpdate && op != .CancelDownload && op != .SkipUpdate { return .None }
+    if op != .InstallUpdate && op != .CancelDownload && op != .SkipUpdate && op != .DownloadPreview && op != .RestartPreview { return .None }
     if version.build.is_empty() { return .None }
     .Some("$title, ${update_version_label(version)}")
 }
@@ -68,8 +104,30 @@ priv fn update_popover_action(u: UpdateIndicator) -> Option<ActionButton> {
     .Some(update_action_view(op, move title, u.version, if u.cancel { .Secondary } else { .Primary }, true))
 }
 
-priv fn draw_update_popover(mut f: ShellFrame, u: UpdateIndicator, r: Box) {
+priv fn update_action_control(mut f: ShellFrame, r: Box, button: ActionButton, icon: str, revision: u64) {
+    let primary = button.kind == .Primary
+    let color = if primary { ON_ACCENT } else { INK }
+    paint_button(mut f, r, "", button.kind, false, true)
+    let hit = Hit { rect: r, op: button.command.op, a: value_arg(revision), b: button.command.b }
+    part(mut f, hit, if button.label.is_empty() { button.title.clone() } else { button.label.clone() }, BUTTON, false, true)
+    let start = if icon.is_empty() { 12.0 } else { 30.0 }
+    if !icon.is_empty() { symbol(mut f, area(r.x + 12.0, r.y, 14.0, r.h), icon, 14.0, color) }
+    caption(mut f, area(r.x + start, r.y, r.w - start - 12.0, r.h), button.title, 12.0, color, false, false)
+}
+
+priv fn update_notice(u: UpdateIndicator) -> str {
+    if !u.message.is_empty() || !u.preview { return u.message.clone() }
+    match u.phase {
+        .Available => "개발 앱은 ZIP을 받지만 설치하지 않습니다."
+        .PreviewVerifying => "다운로드한 ZIP의 서명을 확인합니다."
+        .PreviewSaved => "개발 앱은 설치를 건너뛰고 현재 앱만 재시작합니다."
+        _ => ""
+    }
+}
+
+priv fn draw_update_popover(mut f: ShellFrame, u: UpdateIndicator, metrics: UpdateMetrics, r: Box) {
     let title = match u.phase {
+        .PreviewSaved => if u.message.is_empty() { "개발 앱을 재시작할 준비가 됐습니다" } else { "개발 앱 재시작 보류 · 실제 설치 생략" }
         .Available => "새 버전이 있습니다"
         .Ready | .Scheduled => "설치할 준비가 됐습니다"
         .Downloading => if u.percent.is_some() { u.title.clone() } else { "다운로드 중" }
@@ -79,21 +137,29 @@ priv fn draw_update_popover(mut f: ShellFrame, u: UpdateIndicator, r: Box) {
     let w = r.w - 32.0
     caption(mut f, area(x, r.y + 12.0, w, 22.0), title, 13.0, INK, true, false)
     caption(mut f, area(x, r.y + 35.0, w, 18.0), update_version_label(u.version), 12.0, SECONDARY, false, false)
+    let message = update_notice(u)
+    let info = "$title, ${update_version_label(u.version)} $message"
+    part(mut f, Hit { rect: area(x, r.y + 12.0, w, 88.0), op: .Idle }, info, LIST_ITEM, false, false)
     if u.phase == .Downloading && u.percent is .Some(percent) {
         let bar = area(x, r.y + 68.0, w, 5.0)
         fill_shell(mut f, bar, BORDER, 2.5)
         fill_shell(mut f, Box { w: w * percent.to_f64() / 100.0, ..bar }, ACCENT, 2.5)
     } else {
         let y = r.y + 58.0
-        for line in shortcut_error_lines(u.message, w - 12.0) {
-            caption(mut f, area(x, y, w, 19.0), line, 11.0, BROWSE_ERROR, false, false)
+        let color = if u.phase == .Failed || u.phase == .Blocked || !u.preview || (u.phase == .PreviewSaved && !u.message.is_empty()) { BROWSE_ERROR } else { SECONDARY }
+        for line in shortcut_error_lines(message, w - 12.0) {
+            caption(mut f, area(x, y, w, 19.0), line, 11.0, color, false, false)
             y += 19.0
         }
     }
-    let slots: Vec<ActionSlot> = [
-        .{ width: 64.0, button: .{ title: "닫기", command: .{ op: .Dismiss, b: .CloseOverlay } } }
-    ]
-    if update_popover_action(u) is .Some(button) { slots.push(.{ width: 134.0, button: move button }) }
-    let width = action_strip_width(slots, 8.0)
-    draw_action_strip(mut f, slots, area(x + w - width, r.y + r.h - 44.0, width, 30.0), 8.0)
+    let row = r.y + r.h - 44.0
+    let close = ActionButton { title: "닫기", command: .{ op: .Dismiss, b: .CloseOverlay } }
+    update_action_control(mut f, area(x, row, metrics.close, 30.0), close, "", 0)
+    if update_popover_action(u) is .Some(button) {
+        let icon = if u.cancel { "xmark" } else if u.phase == .Failed || u.phase == .Blocked || u.phase == .RetryRestart {
+            "arrow.clockwise"
+        } else { update_icon(u) }
+        let action = area(x + w - metrics.action, row, metrics.action, 30.0)
+        update_action_control(mut f, action, button, icon, u.revision)
+    }
 }

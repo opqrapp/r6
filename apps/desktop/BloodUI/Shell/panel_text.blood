@@ -216,7 +216,8 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
         name = ""
         for i in slice.first..slice.first + slice.count { name.push(row.content.lines[i].value) }
     }
-    part(mut f, hit, name, if row.op == .Idle { LIST_ITEM } else { BUTTON }, false, row.op != .Idle)
+    part(mut f, hit, name, if row.op == .Idle { LIST_ITEM } else { BUTTON }, false, row.op != .Idle,
+         .Standard, selection_target(document_surface(rect)))
 }
 
 
@@ -239,5 +240,6 @@ priv fn reader_card(mut f: ShellFrame, row: PanelRow, rect: Box) {
     }
     caption(mut f, Box { y: label.y + 16.0, ..label }, detail, 11.0, if active { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
     let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
-    part(mut f, hit, "${row.title} · $detail", if row.op == .FollowPeer { BUTTON } else { LIST_ITEM }, active, row.op == .FollowPeer)
+    part(mut f, hit, "${row.title} · $detail", if row.op == .FollowPeer { BUTTON } else { LIST_ITEM }, active, row.op == .FollowPeer,
+         .Standard, selection_target(document_surface(rect)))
 }

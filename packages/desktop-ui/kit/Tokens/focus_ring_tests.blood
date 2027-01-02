@@ -1,0 +1,14 @@
+namespace deskui
+
+test "UI3 focus separates an accent button and fits a rail without spilling into adjacent rows" {
+    for solid in [false, true] {
+        let button = figma_focus_ring(.Open, solid)
+        let rail = figma_focus_ring(.Rail, solid)
+        let row = figma_focus_ring(.Dense, solid)
+        assert button.width == 1.5 && button.outset - button.width == 2.0
+        assert rail.width == button.width && 22.0 + 2.0 * rail.outset == 28.0
+        assert rail.outset - rail.width >= 1.0
+        assert !button.contrast && !rail.contrast
+        assert row.outset == 0.0 && row.width == button.width && row.contrast == solid
+    }
+}

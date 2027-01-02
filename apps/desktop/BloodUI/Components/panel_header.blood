@@ -4,6 +4,7 @@ priv fn draw_panel_button<Msg>(mut f: ShellFrame, r: Box, button: deskui.PanelBu
                             encode: |Msg| -> PanelCommand, parent_enabled: bool = true) {
     let enabled = parent_enabled && button.enabled
     let hit = panel_hit(r, encode(button.command))
+    let plate = r
     match button.style {
         .Text { title, .. } => {
             caption(mut f, r, title, PANEL_META_SIZE, if enabled { BROWSE_NOTE } else { MUTED }, false, true)
@@ -17,7 +18,8 @@ priv fn draw_panel_button<Msg>(mut f: ShellFrame, r: Box, button: deskui.PanelBu
         .Icon { size, inset } => {
             let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
             let face = deskui.button_face(f.style, .Ghost, state, button.selected)
-            draw_face(mut f, inset_box(r, inset), face)
+            plate = inset_box(r, inset)
+            draw_face(mut f, plate, face)
             symbol(mut f, r, button.icon, size, if button.selected { BROWSE_TINT } else { view_tone(face.ink) })
         }
         .Navigation { size } => {
@@ -27,11 +29,12 @@ priv fn draw_panel_button<Msg>(mut f: ShellFrame, r: Box, button: deskui.PanelBu
         .Ghost | .Field => {
             let field = button.style is .Field
             let face = deskui.button_face(f.style, .Ghost, contact(f, r), button.selected)
-            if enabled { draw_face(mut f, if field { control_plate(f.style, r) } else { inset_box(r, 2.0) }, face) }
+            plate = if field { control_plate(f.style, r) } else { inset_box(r, 2.0) }
+            if enabled { draw_face(mut f, plate, face) }
             symbol(mut f, r, button.icon, if field { 14.0 } else { 13.0 }, if enabled { view_tone(face.ink) } else { MUTED })
         }
     }
-    part(mut f, hit, button.label, BUTTON, button.selected, enabled, .IconOnly)
+    part(mut f, hit, button.label, BUTTON, button.selected, enabled, .IconOnly, selection_target(plate))
 }
 
 priv fn draw_panel_toolbar<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton<Msg>>, right: f64, top: f64,

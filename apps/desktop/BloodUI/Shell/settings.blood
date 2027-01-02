@@ -44,10 +44,10 @@ priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let arrow = std.f64.max(10.0, x - 16.0)
     symbol(mut f, area(r.x + arrow - 5.0, r.y, 10.0, r.h), icon, 10.0, BROWSE_NOTE)
     caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, true, false)
-    part(mut f, panel_row_hit(row, r), row.title, BUTTON, open, true)
+    part(mut f, panel_row_hit(row, r), row.title, BUTTON, open, true, .Standard, selection_target(tree_surface(f.style, r)))
 }
 
-priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
+priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow, clip: Option<Box> = .None) {
     let state: Option<bool> = match row.a {
         .ToggleWriting => .Some(s.theme.writing)
         .ToggleMotion => .Some(s.motion)
@@ -65,7 +65,7 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     if state is .Some(checked) {
         if f.style == .Figma {
             let widget = ViewWidget.Switch { selected: checked, placement: .Trailing }
-            f.draws.push(Draw { rect: control, text: row.title.clone(), color: BROWSE_INK, widget })
+            f.draws.push(Draw { rect: control, text: row.title.clone(), color: BROWSE_INK, widget, clip })
         } else {
             let focus = s.controls.stop
             let focused = s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a
@@ -76,7 +76,8 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
         caption(mut f, Box { w: control.w - 16.0, ..control }, row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }
     let hit = panel_row_hit(row, r)
-    part(mut f, hit, row.title, if state.is_some() { SWITCH } else { BUTTON }, state ?? false, true)
+    part(mut f, hit, row.title, if state.is_some() { SWITCH } else { BUTTON }, state ?? false, true,
+         .Standard, selection_target(tree_surface(f.style, r)))
 }
 
 priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
@@ -93,7 +94,7 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
             }
             setting_heading(mut frame, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
-            setting_item(mut frame, s, rect, row)
+            setting_item(mut frame, s, rect, row, .Some(r))
         }
     })
 }

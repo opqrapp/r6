@@ -95,7 +95,8 @@ priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
     let width = if editing { text.x - r.x - PANEL_INSET } else { r.w - 2.0 * PANEL_INSET }
     let target = area(r.x + PANEL_INSET, r.y, width, header)
     let name = if failed { "${item.name} · $path · 복원 실패" } else { "${item.name} · $path" }
-    setting_check(mut f, check, "", selected, t.focus == item.key && enabled)
+    let cursor = f.style != .Figma || (t.list_focus && !s.controls.active && t.popup == .None)
+    setting_check(mut f, check, "", selected, cursor && t.focus == item.key && enabled)
     part(mut f, Hit { rect: target, op: .TrashToggle, a: value_arg(item.key) }, name, SWITCH, selected, enabled)
     if editing {
         trash_draft_input(mut f, s, Box { y: r.y, h: 36.0, ..text }, .TrashName, t.name, "새 이름")

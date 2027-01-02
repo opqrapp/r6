@@ -25,7 +25,11 @@ priv fn over_presented_popover(s: Shell, x: f64, y: f64) -> bool {
 }
 
 @derive(Copy)
-priv struct PartPlacement { before: u64, target_y: f64 }
+priv struct PartPlacement {
+    before: u64
+    target_y: f64
+    focus: FocusTarget = .Hit
+}
 
 priv fn popover_offset(positions: Vec<PopoverPosition>, group: u64, r: Box) -> f64 {
     for p in positions {

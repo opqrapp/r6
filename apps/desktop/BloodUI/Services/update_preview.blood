@@ -1,0 +1,83 @@
+namespace outline
+
+// The preview adapter cannot issue a Sparkle reply, even if fed a release event.
+priv const UPDATE_PREVIEW_DOWNLOAD: u64 = 11
+priv const UPDATE_PREVIEW_RESTART: u64 = 12
+
+priv fn preview_command(mut s: UpdateSession, op: CommandOp, dirty: bool) -> u64 {
+    if s.version.file_id.is_empty() || s.version.channel != "beta" { return 0 }
+    match op {
+        .DownloadPreview => {
+            if s.phase != .Available && s.phase != .Failed { return 0 }
+            clear_update_actions(mut s)
+            s.phase = .Checking
+            UPDATE_PREVIEW_DOWNLOAD
+        }
+        .CancelDownload => {
+            if s.phase != .Downloading || !s.cancel { return 0 }
+            clear_update_actions(mut s)
+            s.phase = .Available
+            s.message = "다운로드를 취소했습니다."
+            UPDATE_CANCEL
+        }
+        .RestartPreview => {
+            if s.phase != .PreviewSaved { return 0 }
+            if dirty {
+                s.message = "변경 사항을 먼저 저장하세요. 개발 앱은 설치 없이 재시작합니다."
+                return 0
+            }
+            s.phase = .Restarting
+            s.message = ""
+            UPDATE_PREVIEW_RESTART
+        }
+        _ => 0
+    }
+}
+
+priv fn preview_event(mut s: UpdateSession, event: u64, value: u64, text: str) -> u64 {
+    if s.phase == .Restarting && event != 22 && event != 12 { return 0 }
+    match event {
+        2 => {
+            if s.phase == .Downloading || s.phase == .PreviewVerifying ||
+               (s.phase == .PreviewSaved && s.preview_open) { return 0 }
+            let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return UPDATE_DISMISS }
+            if item.channel != "beta" || item.file_id.is_empty() || !eligible_update(item, s.host) {
+                reset_update(mut s)
+                return UPDATE_DISMISS
+            }
+            if item == s.version && s.phase != .Checking { return UPDATE_DISMISS }
+            // Even a replacement archive with the same human-readable build
+            // must invalidate retained accessibility actions.
+            s.preview_revision += 1
+            return found_update(mut s, item, .Available, false)
+        }
+        7 => if s.phase == .Checking {
+            s.preview_revision += 1
+            s.phase = .Downloading
+            s.cancel = true
+        }
+        8 => if s.phase == .Downloading { s.expected = value }
+        9 => if s.phase == .Downloading {
+            if value > u64.MAX - s.received { s.expected = 0 }
+            else { s.received += value }
+        }
+        12 => if !s.version.file_id.is_empty() {
+            s.preview_revision += 1
+            update_failure(mut s, text)
+        }
+        14 => if s.phase != .Downloading && s.phase != .PreviewVerifying &&
+                 !(s.phase == .PreviewSaved && s.preview_open) { reset_update(mut s) }
+        20 => if s.phase == .Downloading {
+            s.cancel = false
+            s.phase = .PreviewVerifying
+        }
+        21 => if s.phase == .PreviewVerifying { s.phase = .PreviewSaved }
+        22 => if s.phase == .Restarting {
+            s.phase = .PreviewSaved
+            s.preview_revision += 1
+            s.message = text.clone()
+        }
+        _ => {}
+    }
+    0
+}

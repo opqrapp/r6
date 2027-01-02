@@ -1,0 +1,51 @@
+namespace outline
+
+// Desk UI chooses the visual anchor independently of the label and hit target.
+// A switch focuses its track, while a radio focuses its entire action row.
+priv fn focus_surface(shown: ui.engine.Shown, first: u64, end: u64, cmd: Draw) -> Option<u64> {
+    let owner = control_id(cmd)
+    if owner == ui.Id.none() { return .None }
+    for i in first..end {
+        if shown.style[i].focus_for == owner && shown.alpha[i] > 0.0 { return .Some(i) }
+    }
+    .None
+}
+
+priv fn solid_focus_face(widget: ViewWidget) -> bool {
+    match widget {
+        .Button { kind } => kind == .Primary
+        .Check { selected } | .Switch { selected } => selected
+        _ => false
+    }
+}
+
+// Bounds and clip arrive in logical coordinates. Move both once, after clipping
+// the expanded outline against the parent, never against the label's clip.
+priv fn focus_quad(r: Box, style: ui.Style, cmd: Draw, colors: FrameColors, opacity: f64, dy: f64)
+    -> Option<(Box, ui.engine.QuadInst)> {
+    let .Some(space) = cmd.focus_ring else { return .None }
+    if !colors.figma || opacity <= 0.0 || r.w <= 0.0 || r.h <= 0.0 { return .None }
+    let ring = deskui.figma_focus_ring(space, solid_focus_face(cmd.widget))
+    let pad = ring.outset
+    let clip = widget_clip(inset_box(r, -pad.to_f64()), cmd.clip)
+    if clip.w <= 0.0 || clip.h <= 0.0 { return .None }
+    clip.y += dy
+    let at = ui.Rect.new(r.x.to_f32(), (r.y + dy).to_f32(), r.w.to_f32(), r.h.to_f32())
+    let radii = ui.engine.resolve_corner_radii(style, at)
+    let role = if ring.contrast { ON_ACCENT } else { FOCUS }
+    let ink = ui.Color.from_rgb(frame_rgb(colors, role).to_u32(), 1.0)
+    let squircle = style.corners is .Squircle || (style.corners is .Rounded && style.squircle)
+    let flags = if squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 }
+    let quad = ui.engine.quad(at.inset(-pad), ui.Rect.zero(), ui.engine.QUAD_RECT, flags,
+                              radii[0] + pad, ring.width, ui.Color.clear(), ink, 0.0, 0.0, 0.0, ui.clamp01(opacity.to_f32()))
+    .Some((clip, quad.with_radii(radii[0] + pad, radii[1] + pad, radii[2] + pad, radii[3] + pad)))
+}
+
+priv fn submit_focus_ring(canvas: u64, r: Box, style: ui.Style, cmd: Draw, colors: FrameColors,
+                          opacity: f64, dy: f64) needs { Surface } {
+    let .Some((clip, quad)) = focus_quad(r, style, cmd, colors, opacity, dy) else { return }
+    Surface.clip(canvas, clip.x, clip.y, clip.w, clip.h)
+    Surface.quad(canvas, [quad], cmd.floating)
+    let parent = cmd.clip ?? cmd.rect
+    Surface.clip(canvas, parent.x, parent.y + dy, parent.w, parent.h)
+}

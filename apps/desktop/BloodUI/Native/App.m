@@ -6,9 +6,12 @@ extern int dp_demo_prepare(void);
 extern void dp_demo_present(void *window, uint64_t handle);
 #endif
 
-#ifdef R6_RELEASE
+#if defined(R6_RELEASE) || defined(R6_DEV_UPDATE_PREVIEW)
 extern void dp_updates_start(uint64_t handle);
 extern void dp_updates_stop(void);
+#endif
+
+#ifdef R6_RELEASE
 extern bool canSwitchUpdateServer(void);
 extern bool dp_choose_server(uint64_t selection);
 static uint64_t requestedServer;
@@ -17,6 +20,23 @@ void requestServerRestart(uint64_t selection) {
         requestedServer = selection;
         [NSApp terminate:nil];
         requestedServer = 0;
+    });
+}
+#elif defined(R6_DEV_UPDATE_PREVIEW)
+#import "DevUpdateRestart.h"
+extern bool canRestartPreview(void);
+extern void previewRestartFailed(NSString *reason);
+static BOOL requestingPreviewRestart;
+static NSPipe *previewExitGate;
+
+void requestPreviewRestart(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (requestingPreviewRestart || previewExitGate) return;
+        requestingPreviewRestart = YES;
+        [NSApp terminate:nil];
+        if (requestingPreviewRestart && !previewExitGate)
+            previewRestartFailed(@"저장 상태를 확인한 뒤 다시 시작하세요.");
+        requestingPreviewRestart = NO;
     });
 }
 #endif
@@ -83,7 +103,7 @@ static void stopApplicationLoop(NSApplication *app) {
         [NSApp terminate:nil];
     }
 #endif
-#ifdef R6_RELEASE
+#if defined(R6_RELEASE) || defined(R6_DEV_UPDATE_PREVIEW)
     dp_updates_start(_view.handle);
 #endif
 }
@@ -179,6 +199,17 @@ static void stopApplicationLoop(NSApplication *app) {
         [alert runModal];
         return NSTerminateCancel;
     }
+#elif defined(R6_DEV_UPDATE_PREVIEW)
+    if (requestingPreviewRestart) {
+        // Recheck after any save sheets. Leave all editors intact on failure.
+        NSPipe *gate = [NSPipe pipe];
+        if (!canRestartPreview() || !HGLaunchNextDev(gate)) {
+            requestingPreviewRestart = NO;
+            previewRestartFailed(@"개발 앱을 다시 시작할 수 없습니다. 다시 시도하세요.");
+            return NSTerminateCancel;
+        }
+        previewExitGate = gate;
+    }
 #endif
     closeFileWindows();
     [_view stop];
@@ -222,7 +253,7 @@ uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, do
     [app run];
     [live invalidate];
     HGStopProfiler();
-#ifdef R6_RELEASE
+#if defined(R6_RELEASE) || defined(R6_DEV_UPDATE_PREVIEW)
     dp_updates_stop();
 #endif
     app.delegate = nil;
@@ -243,6 +274,9 @@ int main(void) {
         }
 #else
         if (!identifier || production || [identifier isEqualToString:@"com.opqrapp.r6.beta"]) return EXIT_FAILURE;
+#ifdef R6_DEV_UPDATE_PREVIEW
+        if (!HGWaitForPreviousDev()) return EXIT_FAILURE;
+#endif
 #endif
         if (blood_thread_enter() != 0) return EXIT_FAILURE;
 #if defined(R6_BLOOD_DEMO) && !defined(R6_RELEASE)

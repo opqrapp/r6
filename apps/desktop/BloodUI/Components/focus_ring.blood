@@ -1,0 +1,47 @@
+namespace outline
+
+// A hit can include a label, a drag margin or an entire row. Keep its visible
+// surface in the layout side table, out of the native accessibility payload.
+@derive(Copy)
+priv enum FocusTarget {
+    Hit
+    Widget(u64)
+    Plate { rect: Box, radius: f64 }
+}
+
+priv fn selection_target(rect: Box) -> FocusTarget {
+    let face = deskui.selection_face(.Figma, false, .Idle)
+    .Plate { rect, radius: face.radius.to_f64() }
+}
+
+priv fn widget_focus_space(widget: ViewWidget) -> deskui.FocusSpace {
+    match widget {
+        .Button { kind: .Ghost } | .Radio => .Dense
+        _ => .Open
+    }
+}
+
+priv fn show_figma_focus(mut f: ShellFrame, i: u64) {
+    let p = logical_part(f, i)
+    let target = if i < f.part_order.len() { f.part_order[i].focus } else { FocusTarget.Hit }
+    if target is .Widget(index) {
+        if index >= f.draws.len() { return }
+        let .Some((stop, _)) = f.draws[index].control else { return }
+        if !matches_part(p, stop) { return }
+        let space = widget_focus_space(f.draws[index].widget)
+        f.draws[index].focus_ring = .Some(space)
+        return
+    }
+    let rect = part_rect(p)
+    let radius = deskui.selection_face(.Figma, p.selected, .Idle).radius.to_f64()
+    if target is .Plate { rect: face, radius: corner } {
+        rect = face
+        radius = corner
+    } else if p.content == .IconOnly {
+        rect = control_plate(f.style, rect)
+    }
+    if rect.w <= 0.0 || rect.h <= 0.0 { return }
+    let rail = p.group == 2 && !f.gallery && rect.h == 22.0
+    let space: deskui.FocusSpace = if rail { .Rail } else { .Dense }
+    f.draws.push(Draw { rect, radius, color: FOCUS, focus_ring: .Some(space) })
+}

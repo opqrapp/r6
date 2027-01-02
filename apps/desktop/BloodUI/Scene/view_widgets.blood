@@ -137,4 +137,10 @@ priv fn submit_widget(canvas: u64, d: ui.engine.Decl, shown: ui.engine.Shown, ro
             widget_caption(canvas, r, s, cmd, colors, opacity, d.bytes.items.slice_u8(at, at + d.text_len[i].to_u64()))
         }
     }
+    if cmd.focus_ring.is_none() { return }
+    let .Some(i) = focus_surface(shown, first, end, cmd) else { return }
+    let at = shown.presented[i]
+    let r = area(at.x.to_f64() + std.f64.min(0.0, cmd.rect.x), at.y.to_f64() + std.f64.min(0.0, cmd.rect.y),
+                 at.w.to_f64(), at.h.to_f64())
+    submit_focus_ring(canvas, r, shown.style[i], cmd, colors, cmd.opacity * shown.alpha[i].to_f64(), dy)
 }

@@ -63,13 +63,13 @@ priv fn document_search_heading(mut f: ShellFrame, row: PanelRow, r: Box) {
     caption(mut f, path, row.detail.replace(" › ", " / "), 10.0, BROWSE_NOTE, false, false, .Some(.PinPath))
 }
 
-priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowView) {
+priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowView) -> Box {
     let r = cell.hit.rect
     let e: view FindExcerpt = row.excerpt
     let indent = find_indent(row)
     let body = area(r.x + indent, r.y, r.w - indent, r.h)
+    let card = document_surface(body)
     if cell.selected && !cell.active {
-        let card = area(body.x + PANEL_INSET, r.y, body.w - 2.0 * PANEL_INSET, r.h - 2.0)
         fill_shell(mut f, card, BROWSE_HOVER, 5.0)
     } else { document_card(mut f, body, cell.selected, cell.selected) }
     let text = area(body.x + PANEL_TEXT_X, r.y, body.w - 2.0 * PANEL_TEXT_X, r.h)
@@ -80,4 +80,5 @@ priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowVie
     } else {
         caption(mut f, text, row.title, size, BROWSE_INK, false, false, .Some(.SearchExcerpt))
     }
+    card
 }

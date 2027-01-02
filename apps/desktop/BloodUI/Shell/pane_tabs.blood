@@ -65,7 +65,8 @@ priv fn tab_close(mut f: ShellFrame, command: PanelCommand, r: Box, center: f64)
     let hover = over_control(f, rect)
     if hover { fill_shell(mut f, inset_box(rect, 2.5), TAB_CLOSE_HOVER, 4.0) }
     symbol(mut f, rect, "xmark", 12.0, if hover { INK } else { SECONDARY })
-    part(mut f, panel_hit(rect, command), "탭 닫기", BUTTON, false, true, .IconOnly)
+    part(mut f, panel_hit(rect, command), "탭 닫기", BUTTON, false, true, .IconOnly,
+         .Plate { rect: inset_box(rect, 2.5), radius: 4.0 })
 }
 
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot, center: f64) {
@@ -77,7 +78,8 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot
     let tab_face = deskui.tab_face(f.style, item.state, contact(f, slot.hit))
     if !current || f.style != .MacOS { draw_face(mut f, widget_clip(plate, .Some(slot.hit)), tab_face) }
     let name = move item.title
-    part(mut f, panel_hit(slot.hit, item.select), name, TAB_ITEM, current, true)
+    part(mut f, panel_hit(slot.hit, item.select), name, TAB_ITEM, current, true, .Standard,
+         .Plate { rect: widget_clip(plate, .Some(slot.hit)), radius: tab_face.radius.to_f64() })
     let color = view_tone(tab_face.ink)
     let height = if f.style == .Figma { 16.0 } else { 18.0 }
     let title = area(r.x + 10.0, center - height * 0.5, title_width(r.w), height)

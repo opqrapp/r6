@@ -31,7 +31,7 @@ priv struct Part {
 }
 
 priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, available: bool,
-             content: ControlContent = .Standard) {
+             content: ControlContent = .Standard, focus: FocusTarget = .Hit) {
     assert content != .IconOnly || role == BUTTON || role == SWITCH
     let r = Box { y: hit.rect.y + f.lift, ..hit.rect }
     if r.w <= 0.0 || r.h <= 0.0 { return }
@@ -40,7 +40,7 @@ priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, 
     if enabled { f.hits.push(Hit { rect: r, ..hit }) }
     if name.is_empty() || f.parts.len() >= 1024 { return }
     if f.parts.is_empty() { f.part_order.clear() }
-    f.part_order.push(PartPlacement { before, target_y: hit.rect.y })
+    let target = focus
     // The visible caption can be truncated or empty. Associate the preceding
     // kit control with its native action before either string is transformed.
     if !f.draws.is_empty() {
@@ -50,8 +50,10 @@ priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, 
            f.draws[i].control.is_none() {
             let stop = ControlStop { group: f.group, op: hit.op, a: hit.a, b: hit.b }
             f.draws[i].control = .Some((stop, f.lift))
+            target = .Widget(i)
         }
     }
+    f.part_order.push(PartPlacement { before, target_y: hit.rect.y, focus: target })
     f.parts.push(Part { group: f.group, role, content, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
                         x: r.x, y: r.y, w: r.w, h: r.h, enabled, selected })
 }

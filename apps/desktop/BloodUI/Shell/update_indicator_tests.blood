@@ -11,65 +11,157 @@ priv fn update_test_button(f: ShellFrame, op: CommandOp) -> Part {
     f.parts[0].clone()
 }
 
-test "update notice stays left of save and clear of dock tools at minimum size" {
-    let s = shell_fixture()
-    for p in shell_frame(s, 490.0, 300.0).parts { assert p.a != .UpdateStatus }
-    s.update = UpdateIndicator { phase: .Available, title: "다운로드", action: .InstallUpdate }
-    s.message = "저장 실패"
-    for left in [true, false] {
-        s.left = left
-        for width in [490.0f64, 1120.0] {
-            let f = shell_frame(s, width, 300.0)
-            let notice = update_test_button(f, .Updates)
-            let save = update_test_button(f, .Save)
-            assert notice.label == "업데이트" && notice.x + notice.w < save.x && notice.y == save.y
-            for p in f.parts {
-                if p.op == .DockTool { assert p.x + p.w <= notice.x || p.x >= notice.x + notice.w }
-            }
+test "UI3 focus follows the visible update button from the status bar into the popover and back" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.theme.style = .Figma
+        s.update = UpdateIndicator { phase: .Available, title: "다운로드", action: .InstallUpdate }
+        prepare_update_metrics(mut s)
+        s.update_open = true
+        focus_update_close(mut s)
+        for op in [CommandOp.Dismiss, .InstallUpdate] {
+            let f = shell_frame(s, 1100.0, 600.0)
+            let focused = update_test_button(f, op)
+            assert focused.focused && focused.h == 30.0
+            let rings = 0u64
             for d in f.draws {
-                if d.text == s.message {
-                    let assert .Some(clip) = d.clip
-                    assert clip.x + clip.w <= notice.x
-                }
+                assert !d.floating || d.color != FOCUS
+                if d.focus_ring.is_none() { continue }
+                assert d.floating && d.widget is .Button && d.focus_ring == .Some(.Open)
+                let assert .Some((stop, _)) = d.control
+                assert matches_part(focused, stop)
+                rings += 1
             }
-            s.update_open = true
-            let opened = shell_frame(s, width, 300.0)
-            let assert .Some(r) = opened.side
-            assert r.x > 0.0 && r.x + r.w < width && r.y + r.h < notice.y && r.y > TITLE_BAR_HEIGHT
-            assert opened.parts.len() == 2 && update_test_button(opened, .Dismiss).b == .CloseOverlay
-            assert update_test_button(opened, .InstallUpdate).label == "다운로드"
-            s.update_open = false
+            assert rings == 1
+            if op == .Dismiss { assert move_stop(mut s.controls, f.parts, .ControlNext) }
+        }
+        close_update_popover(mut s)
+        let f = shell_frame(s, 1100.0, 600.0)
+        let trigger = update_test_button(f, .Updates)
+        assert trigger.focused && trigger.h == 22.0
+        let rings = 0u64
+        for d in f.draws {
+            if d.focus_ring.is_none() { continue }
+            assert d.focus_ring == .Some(.Rail) && d.color == FOCUS
+            assert d.rect == part_rect(trigger) && d.radius == 5.0 && !d.floating
+            rings += 1
+        }
+        assert rings == 1
+    }
+}
+
+test "update notice stays left of save and clear of dock tools at minimum size" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        for p in shell_frame(s, 490.0, 300.0).parts { assert p.a != .UpdateStatus }
+        s.update = UpdateIndicator { phase: .Available, title: "다운로드", action: .InstallUpdate }
+        prepare_update_metrics(mut s)
+        s.message = "저장 실패"
+        for left in [true, false] {
+            s.left = left
+            for width in [490.0f64, 1120.0] {
+                let f = shell_frame(s, width, 300.0)
+                let notice = update_test_button(f, .Updates)
+                let save = update_test_button(f, .Save)
+                assert notice.label == "업데이트" && notice.x + notice.w < save.x && notice.y == save.y
+                for p in f.parts {
+                    if p.op == .DockTool { assert p.x + p.w <= notice.x || p.x >= notice.x + notice.w }
+                }
+                for d in f.draws {
+                    if d.text == s.message {
+                        let assert .Some(clip) = d.clip
+                        assert clip.x + clip.w <= notice.x
+                    }
+                }
+                s.update_open = true
+                let opened = shell_frame(s, width, 300.0)
+                let assert .Some(r) = opened.side
+                assert r.x > 0.0 && r.x + r.w < width && r.y + r.h < notice.y && r.y > TITLE_BAR_HEIGHT
+                assert opened.parts.len() == 3 && update_test_button(opened, .Dismiss).b == .CloseOverlay
+                assert update_test_button(opened, .InstallUpdate).label == "다운로드"
+                s.update_open = false
+            }
         }
     }
 }
 
 test "update popover keeps closing separate from cancellation, retries and restart" {
-    let s = shell_fixture()
-    let beta = UpdateVersion { number: "0.1.4", build: "101", channel: "beta" }
-    s.update = UpdateIndicator { phase: .Downloading, version: beta,
-                                 percent: .Some(42), title: "다운로드 42%", cancel: true }
-    assert update_test_button(shell_frame(s, 1100.0, 700.0), .Updates).label == "다운로드 42%"
-    s.update_open = true
-    let running = shell_frame(s, 1100.0, 700.0)
-    assert update_test_button(running, .CancelDownload).label == "다운로드 취소, 베타 0.1.4 · 빌드 101"
-    assert update_test_button(running, .Dismiss).label == "닫기"
-    let version = false
-    let progress = false
-    for d in running.draws {
-        if d.floating && d.text == "베타 0.1.4 · 빌드 101" { version = true }
-        if d.floating && d.color == ACCENT && d.rect.h == 5.0 && d.rect.w == 288.0 * 42.0 / 100.0 { progress = true }
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let beta = UpdateVersion { number: "0.1.4", build: "101", channel: "beta" }
+        s.update = UpdateIndicator { phase: .Downloading, version: beta,
+                                     percent: .Some(42), title: "다운로드 42%", cancel: true }
+        prepare_update_metrics(mut s)
+        assert update_test_button(shell_frame(s, 1100.0, 700.0), .Updates).label == "다운로드 42%"
+        s.update_open = true
+        let running = shell_frame(s, 1100.0, 700.0)
+        assert update_test_button(running, .CancelDownload).label == "다운로드 취소, 베타 0.1.4 · 빌드 101"
+        assert update_test_button(running, .Dismiss).label == "닫기"
+        let version = false
+        let progress = false
+        for d in running.draws {
+            if d.floating && d.text == "베타 0.1.4 · 빌드 101" { version = true }
+            if d.floating && d.color == ACCENT && d.rect.h == 5.0 && d.rect.w == 288.0 * 42.0 / 100.0 { progress = true }
+        }
+        assert version && progress
+        s.update.percent = .None
+        s.update.cancel = false
+        assert update_caption(s.update) == "다운로드 중"
+        let automatic = shell_frame(s, 1100.0, 700.0)
+        assert automatic.parts.len() == 2 && automatic.parts[1].op == .Dismiss
+        for phase in [UpdatePhase.Ready, UpdatePhase.Blocked, UpdatePhase.Failed, UpdatePhase.RetryRestart] {
+            let label = if phase == .Failed { "다시 시도" } else if phase == .RetryRestart { "재시작 다시 시도" } else { "재시작하여 설치" }
+            s.update = UpdateIndicator { phase, title: label.clone(), action: .InstallUpdate }
+            prepare_update_metrics(mut s)
+            let f = shell_frame(s, 490.0, 300.0)
+            assert update_test_button(f, .InstallUpdate).label == label
+            assert update_test_button(f, .Dismiss).label == "닫기"
+        }
     }
-    assert version && progress
-    s.update.percent = .None
-    s.update.cancel = false
-    assert update_caption(s.update) == "다운로드 중"
-    let automatic = shell_frame(s, 1100.0, 700.0)
-    assert automatic.parts.len() == 1 && automatic.parts[0].op == .Dismiss
-    for phase in [UpdatePhase.Ready, UpdatePhase.Blocked, UpdatePhase.Failed, UpdatePhase.RetryRestart] {
-        let label = if phase == .Failed { "다시 시도" } else if phase == .RetryRestart { "재시작 다시 시도" } else { "재시작하여 설치" }
-        s.update = UpdateIndicator { phase, title: label.clone(), action: .InstallUpdate }
-        let f = shell_frame(s, 490.0, 300.0)
-        assert update_test_button(f, .InstallUpdate).label == label
-        assert update_test_button(f, .Dismiss).label == "닫기"
+}
+
+test "update labels use actual font advances and hold both popover edges during transitions" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let item = UpdateVersion { number: "0.1.2", build: "29", channel: "beta", file_id: "archive" }
+        for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+            s.theme.style = style
+            let edge = 0.0
+            let close_x = 0.0
+            for phase in [UpdatePhase.Available, .PreviewSaved] {
+                let ready = phase == .PreviewSaved
+                let title = if ready { "재시작하여 설치" } else { "베타 ZIP 받기" }
+                let op = if ready { CommandOp.RestartPreview } else { CommandOp.DownloadPreview }
+                s.update = UpdateIndicator { phase, title: title.clone(), version: item.clone(), preview: true, action: op }
+                prepare_update_metrics(mut s)
+                let wide = shell_frame(s, 1100.0, 600.0)
+                let p = update_test_button(wide, .Updates)
+                let label = update_caption(s.update)
+                let advance = GlyphMeasure.caption(std.bytes.of_str(label), 11.0, caption_weight(style, true))
+                assert p.w == 34.0 + std.f64.ceil(advance) && p.h == 22.0
+                if ready { assert edge == p.x + p.w }
+                edge = p.x + p.w
+                let narrow = ShellFrame { style }
+                let _ = update_button(mut narrow, s, area(0.0, 0.0, 60.0, 28.0))
+                let icon = update_test_button(narrow, .Updates)
+                assert icon.w == 25.0 && icon.content == .IconOnly && control_help(s, icon) == label
+                assert narrow.draws[1].rect.w == 16.0
+                s.waiting_key = .Some(WaitingKey { key: "k", mods: 0, doc: 1, pane: 1,
+                                                  field: .Idle, context: KeyContext {}, candidates: [] })
+                assert update_test_button(shell_frame(s, 1100.0, 600.0), .Updates).w == 25.0
+                s.waiting_key = .None
+                s.update_open = true
+                let popover = shell_frame(s, 1100.0, 600.0)
+                let assert .Some(bounds) = popover.side
+                let action = update_test_button(popover, op)
+                let close = update_test_button(popover, .Dismiss)
+                let text = GlyphMeasure.caption(std.bytes.of_str(title), 12.0, caption_weight(style, false))
+                assert action.w == 42.0 + std.f64.ceil(text)
+                assert action.x + action.w == bounds.x + bounds.w - 16.0 && close.x == bounds.x + 16.0
+                if ready { assert close_x == close.x }
+                close_x = close.x
+                s.update_open = false
+            }
+        }
     }
 }

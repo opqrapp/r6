@@ -18,7 +18,18 @@ priv fn update_percent(s: UpdateSession) -> Option<u64> {
 }
 
 priv fn update_title(s: UpdateSession) -> (str, CommandOp) needs { Store } {
+    if s.preview {
+        match s.phase {
+            .Available => return ("베타 ZIP 받기", .DownloadPreview)
+            .Failed => return ("다시 받기", .DownloadPreview)
+            .PreviewVerifying => return ("서명 확인 중", .Idle)
+            .PreviewSaved => return ("재시작하여 설치", .RestartPreview)
+            .Checking | .Downloading | .Restarting => {}
+            _ => return ("베타 업데이트 미리보기", .Idle)
+        }
+    }
     match s.phase {
+        .PreviewSaved | .PreviewVerifying => ("", .Idle)
         .Idle => ("업데이트 확인", if s.can_check { .CheckUpdates } else { .Idle })
         .Checking => ("업데이트 확인 중…", .Idle)
         .Available => ("다운로드", .InstallUpdate)
@@ -45,6 +56,7 @@ priv fn update_rows(s: UpdateSession) -> Vec<PanelRow> needs { Store } {
         PanelRow { title: s.host.product.clone(), detail: "버전 ${s.host.version} · 빌드 ${s.host.build}" },
         PanelRow { title, op, detail: update_version_label(s.version) }
     ]
+    if s.preview { rows[1].op = .Idle; return rows }
     if s.host.server != 0 {
         let beta = s.host.server == CHANNEL_BETA
         let server = if beta { "베타" } else { "운영" }
@@ -67,7 +79,7 @@ priv fn update_rows(s: UpdateSession) -> Vec<PanelRow> needs { Store } {
     rows
 }
 
-priv fn updates_panel(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+priv fn updates_panel(mut app: Editor, op: CommandOp) -> bool needs { Store, GlyphMeasure } {
     if app.panel_pending { return false }
     if op != .Updates { return perform_update(mut app, op) }
     if !save_all(mut app) { return false }

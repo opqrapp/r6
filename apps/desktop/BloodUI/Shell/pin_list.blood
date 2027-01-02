@@ -104,7 +104,7 @@ priv fn draw_pin_row(mut f: ShellFrame, s: Shell, pin: PanelRow, rect: Box) {
     caption(mut f, title, pin.title, navigation_size(f.style),
             if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false, .Some(.TitleCell))
     let name = if path.is_empty() { pin.title.clone() } else { "${pin.title} · $path" }
-    part(mut f, panel_row_hit(pin, rect), name, LIST_ITEM, chosen, true)
+    part(mut f, panel_row_hit(pin, rect), name, LIST_ITEM, chosen, true, .Standard, selection_target(tree_surface(f.style, rect)))
     let x = title.x + title.w + 3.0
     if !path.is_empty() {
         let note = if pin.pinLabel is .Some(label) && label.width == rect.w { label.text.clone() } else { move path }

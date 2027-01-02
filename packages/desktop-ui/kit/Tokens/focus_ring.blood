@@ -1,0 +1,23 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum FocusSpace { Open, Rail, Dense }
+
+@derive(Copy)
+pub struct FocusRing {
+    pub outset: f32
+    pub width: f32
+    pub contrast: bool
+}
+
+/// Expand both the visible bounds and their corner radii by the same amount.
+/// A rail has only 3 pt above and below its icons. Adjacent list rows have
+/// no gap, so an inset line on a solid accent needs the foreground color.
+pub fn figma_focus_ring(space: FocusSpace, solid: bool) -> FocusRing {
+    let outset: f32 = match space {
+        .Open => 3.5
+        .Rail => 3.0
+        .Dense => 0.0
+    }
+    FocusRing { outset, width: 1.5, contrast: solid && space == .Dense }
+}

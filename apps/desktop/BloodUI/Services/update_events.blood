@@ -4,6 +4,7 @@ namespace outline
 // carry a one-shot reply or a command, never a closure into borrowed Blood data.
 priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, dirty: bool) -> u64 {
     if command_op(event) is .Some(op) && is_update_op(op) { return update_command(mut s, op, dirty) }
+    if s.preview { return preview_event(mut s, event, value, text) }
     match event {
         1 => {
             if s.phase == .Idle || s.phase == .Available || s.phase == .Failed {
@@ -105,6 +106,9 @@ pub fn update_close(h: u64) -> bool { std.hot.try_box_drop<UpdateSession>(h) }
 pub fn on_update_event(h: u64, event: u64, value: u64, data: [u8], flags: u64) -> u64 {
     let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
     std.hot.try_with_box_mut<UpdateSession, u64>(h) { mut s =>
+        let preview = (flags & 32) != 0
+        if s.preview && !preview { return 0 }
+        s.preview = preview
         s.busy = (flags & 1) != 0
         s.can_check = (flags & 2) != 0
         s.allows_auto = (flags & 4) != 0
@@ -122,6 +126,8 @@ pub fn update_flag(h: u64, key: u64) -> bool {
             3 => s.decision
             4 => s.cancel
             5 => s.automatic
+            6 => s.preview && ((s.preview_open && s.phase == .PreviewSaved) || s.phase == .Restarting)
+            7 => s.preview && s.phase == .Restarting
             _ => false
         }
     } ?? false

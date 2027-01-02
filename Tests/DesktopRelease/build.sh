@@ -4,7 +4,8 @@ cd -P "$(dirname "$0")/../.."
 mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/desktop release.XXXXXXXX")
 trap 'rm -rf "$fixture"' EXIT
-mkdir -p "$fixture"/{script/desktop,apps,.build}
+mkdir -p "$fixture"/{script/desktop,apps,docs,.build}
+cp docs/ui-glossary.md "$fixture/docs/"
 cp script/{build_core,desktop_resources}.sh "$fixture/script/"
 cp script/desktop/{build.sh,sparkle.sh,package.py,verify.py} "$fixture/script/desktop/"
 cp -R apps/desktop "$fixture/apps/"
@@ -88,6 +89,8 @@ PY
   [[ $(plutil -extract CFBundleVersion raw "$info") == 42 ]]
   [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/prod/appcast.xml" ]]
   [[ $(plutil -extract SUPublicEDKey raw "$info") == "$key" ]]
+  [[ $(plutil -extract R6UpdateCheckInterval raw "$info") == 60 ]]
+  if plutil -extract R6TestBetaUpdates raw "$info" >/dev/null 2>&1; then return 1; fi
   [[ $(plutil -extract SUSignedFeedFailureExpirationInterval raw "$info") == 0 ]]
   for setting in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
     [[ $(plutil -extract "$setting" raw "$info") == true ]]

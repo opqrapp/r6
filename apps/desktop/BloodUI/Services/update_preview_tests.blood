@@ -1,0 +1,44 @@
+namespace outline
+
+test "preview accepts signed candidates only and never replies to installation commands" {
+    let s = update_fixture(true)
+    s.preview = true
+    let legacy = r#"{"number":"0.1.4","build":"101","channel":"beta"}"#
+    let .Ok(version) = try std.json.decode<UpdateVersion>(legacy) else { assert false; return }
+    assert version.file_id.is_empty()
+    assert update_event(mut s, 2, 0, legacy, false) == UPDATE_DISMISS && s.phase == .Idle
+    let item = UpdateVersion { file_id: "archive-a", ..version }
+    let text = std.json.encode(item)
+    assert update_event(mut s, 2, 0, text, false) == UPDATE_DISMISS && s.phase == .Available
+    for op in [CommandOp.InstallUpdate, .CheckUpdates, .BetaChannel, .AutomaticUpdates, .RestartPreview] {
+        assert update_command(mut s, op, false) == 0
+    }
+    assert update_command(mut s, .DownloadPreview, false) == UPDATE_PREVIEW_DOWNLOAD
+    assert update_command(mut s, .DownloadPreview, false) == 0 && s.phase == .Checking
+    let replacement = UpdateVersion { file_id: "archive-b", ..item }
+    assert update_event(mut s, 2, 0, std.json.encode(replacement), false) == UPDATE_DISMISS
+    assert s.phase == .Available && s.version == replacement && !s.message.is_empty()
+    assert update_command(mut s, .DownloadPreview, false) == UPDATE_PREVIEW_DOWNLOAD
+    assert update_event(mut s, 7, 0, "", false) == 0 && s.cancel
+    assert update_command(mut s, .CancelDownload, false) == UPDATE_CANCEL
+    assert update_event(mut s, 20, 0, "", false) == 0 && s.phase == .Available
+    assert update_event(mut s, 21, 0, "", false) == 0 && s.phase == .Available
+    assert update_command(mut s, .DownloadPreview, false) == UPDATE_PREVIEW_DOWNLOAD
+    assert update_event(mut s, 7, 0, "", false) == 0
+    assert update_event(mut s, 8, 100, "", false) == 0
+    assert update_event(mut s, 9, 42, "", false) == 0 && update_progress(s) == .Some(0.42)
+    assert update_event(mut s, 2, 0, text, false) == 0 && s.version == replacement
+    assert update_event(mut s, 9, 58, "", false) == 0
+    assert update_event(mut s, 20, 0, "", false) == 0 && s.phase == .PreviewVerifying && !s.cancel
+    assert update_command(mut s, .CancelDownload, false) == 0
+    assert update_event(mut s, 21, 0, "", false) == 0 && s.phase == .PreviewSaved
+    assert update_command(mut s, .InstallUpdate, false) == 0
+    assert update_command(mut s, .RestartPreview, true) == 0 && s.phase == .PreviewSaved && !s.message.is_empty()
+    assert update_command(mut s, .RestartPreview, false) == UPDATE_PREVIEW_RESTART
+    assert update_command(mut s, .RestartPreview, false) == 0 && s.phase == .Restarting
+    assert update_event(mut s, 22, 0, "재시작 실패", false) == 0 && s.phase == .PreviewSaved
+    assert update_event(mut s, 12, 0, "파일을 찾을 수 없습니다.", false) == 0
+    assert update_command(mut s, .RestartPreview, false) == 0 && s.phase == .Failed
+    assert update_command(mut s, .DownloadPreview, false) == UPDATE_PREVIEW_DOWNLOAD
+    assert update_event(mut s, 14, 0, "", false) == 0 && s.phase == .Idle
+}

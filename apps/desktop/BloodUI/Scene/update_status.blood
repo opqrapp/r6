@@ -10,35 +10,41 @@ priv struct UpdateIndicator {
     title: str = ""
     action: CommandOp = .Idle
     cancel: bool = false
+    preview: bool = false
+    revision: u64 = 0
 }
 
 priv fn update_indicator(s: UpdateSession) -> UpdateIndicator needs { Store } {
     if s.phase == .Idle { return UpdateIndicator {} }
     let (title, action) = update_title(s)
     UpdateIndicator { phase: s.phase, version: s.version.clone(), message: s.message.clone(),
-                      percent: update_percent(s), title, action, cancel: s.cancel }
+                      percent: update_percent(s), title, action, cancel: s.cancel,
+                      preview: s.preview, revision: s.preview_revision }
 }
 
 priv fn close_update_popover(mut s: Shell) {
     s.update_open = false
     s.held = .None
-    s.controls.active = false
+    s.controls.active = s.update.phase != .Idle
+    s.controls.stop = ControlStop { group: 2, op: .Updates, a: .UpdateStatus }
     s.pointer = ControlPointer {}
 }
 
 priv fn same_update(a: UpdateIndicator, b: UpdateIndicator) -> bool {
-    a.phase == b.phase && a.version == b.version
+    a.phase == b.phase && a.version == b.version && a.action == b.action && a.cancel == b.cancel && a.revision == b.revision
 }
 
-priv fn show_update(mut s: Shell, next: UpdateIndicator, h: u64) -> bool needs { Store } {
+priv fn show_update(mut s: Shell, next: UpdateIndicator, h: u64) -> bool needs { Store, GlyphMeasure } {
     let changed = s.update != next
     if changed {
         if !same_update(s.update, next) {
             if s.held is .Some(p) && is_update_op(p.op) { s.held = .None }
-            if is_update_op(s.controls.stop.op) { s.controls.active = false }
+            if s.update_open { focus_update_close(mut s) }
+            else if is_update_op(s.controls.stop.op) { s.controls.active = false }
         }
-        if next.phase == .Idle && s.update_open { close_update_popover(mut s) }
         s.update = next.clone()
+        if next.phase == .Idle && s.update_open { close_update_popover(mut s) }
+        prepare_update_metrics(mut s)
     }
     if s.update_settings.is_some() && refresh_update_settings(mut s, h) { changed = true }
     if s.sidebar != UPDATE_PANEL { return changed }
@@ -48,32 +54,45 @@ priv fn show_update(mut s: Shell, next: UpdateIndicator, h: u64) -> bool needs {
     true
 }
 
-priv fn present_updates(mut app: Editor, h: u64) -> bool needs { Store } {
+priv fn remember_preview_open(app: Editor, h: u64) {
+    if h == 0 || !app.shell.update.preview { return }
+    let opened = app.shell.update_open
+    for window in app.windows { if window.shell.update_open { opened = true; break } }
+    let _ = std.hot.try_with_box_mut<UpdateSession, bool>(h) { mut s =>
+        s.preview_open = opened
+        true
+    }
+}
+
+priv fn present_updates(mut app: Editor, h: u64) -> bool needs { Store, GlyphMeasure } {
     let .Some(next) = std.hot.try_with_box<UpdateSession, UpdateIndicator>(h) { s => update_indicator(s) } else { return false }
     let changed = show_update(mut app.shell, next, h)
     for window in mut app.windows {
         if show_update(mut window.shell, next, h) { changed = true }
     }
+    remember_preview_open(app, h)
     changed
 }
 
-priv fn refresh_updates(mut app: Editor) -> bool needs { Store } {
+priv fn refresh_updates(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     let h = Store.update_session(command_code(.Idle), false)
     h != 0 && present_updates(mut app, h)
 }
 
-priv fn perform_update(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+priv fn perform_update(mut app: Editor, op: CommandOp) -> bool needs { Store, GlyphMeasure } {
     assert is_update_op(op)
     // A callback can change the meaning of InstallUpdate between two polls.
     let h = Store.update_session(command_code(.Idle), false)
     if h == 0 { return false }
+    if app.shell.update.preview && !app.shell.update_open { return false }
     let current = std.hot.try_with_box<UpdateSession, bool>(h) { s =>
         s.phase == app.shell.update.phase && s.version == app.shell.update.version &&
-            current_update_setting(app.shell, s, op)
+            s.preview_revision == app.shell.update.revision && current_update_setting(app.shell, s, op)
     } ?? false
     if !current { return present_updates(mut app, h) }
     let restarting = match app.shell.update.phase {
         .Ready | .Blocked | .Scheduled | .RetryRestart => op == .InstallUpdate
+        .PreviewSaved => op == .RestartPreview
         _ => false
     }
     let unsaved = restarting && (!save_all(mut app) || dirty(app) || app.writing.is_some())
@@ -83,21 +102,31 @@ priv fn perform_update(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     true
 }
 
-priv fn update_invocation(mut app: Editor, op: CommandOp, a: CommandArg) -> Option<bool> needs { Store } {
-    if app.shell.update_settings.is_some() && app.docs[app.active].input.mark.is_some() { return .Some(false) }
+priv fn update_invocation(mut app: Editor, op: CommandOp, a: CommandArg) -> Option<bool> needs { Store, GlyphMeasure } {
+    if (app.shell.update_open || app.shell.update_settings.is_some()) && app.docs[app.active].input.mark.is_some() { return .Some(false) }
     if op == .Updates && a == .UpdateStatus {
         if app.docs[app.active].input.mark.is_some() || overlay_mode(app.shell) { return .Some(false) }
         let _ = refresh_updates(mut app)
         app.shell.update_open = app.shell.update.phase != .Idle
+        if app.shell.update_open { focus_update_close(mut app.shell) }
+        if app.shell.update.preview { remember_preview_open(app, Store.update_session(command_code(.Idle), false)) }
         return .Some(true)
     }
     if !app.shell.update_open { return .None }
-    if op == .InstallUpdate || op == .CancelDownload {
-        return .Some(perform_update(mut app, op))
+    if op == .InstallUpdate || op == .CancelDownload || op == .DownloadPreview || op == .RestartPreview {
+        if a != value_arg(app.shell.update.revision) { return .Some(false) }
+        let ok = perform_update(mut app, op)
+        if app.shell.update_open && !app.shell.controls.active { focus_update_close(mut app.shell) }
+        return .Some(ok)
     }
-    close_update_popover(mut app.shell)
+    dismiss_update(mut app)
     if op == .Dismiss { return .Some(true) }
     .None
+}
+
+priv fn dismiss_update(mut app: Editor) needs { Store } {
+    close_update_popover(mut app.shell)
+    if app.shell.update.preview { remember_preview_open(app, Store.update_session(command_code(.Idle), false)) }
 }
 
 // The popover overlays the current sidebar. An outside click or Escape must
@@ -106,16 +135,29 @@ priv fn update_popover_event(mut app: Editor, e: Event) -> Option<bool> needs { 
     if app.shell.update_settings.is_some() { return update_settings_event(mut app, e) }
     if !app.shell.update_open { return .None }
     if !app.ready || app.locked || app.switching || (e.op == .Focus && e.arg != .Focused) {
-        close_update_popover(mut app.shell)
+        dismiss_update(mut app)
         return .None
     }
+    if e.op == .ControlKey && e.arg == .ControlCancel && e.option == .ReleaseFocus { return .Some(true) }
     if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
-        close_update_popover(mut app.shell)
+        dismiss_update(mut app)
         return .Some(true)
     }
     if e.op == .Scroll { return .Some(true) }
-    if is_text_input_op(e.op) || (is_keyboard_edit_op(e.op) && e.op != .Tab) { return .Some(false) }
-    if is_pointer_op(e.op) || e.op == .ContextMenu || e.op == .Tab {
+    if (e.op == .MouseDown || e.op == .MouseUp) && e.a > 1 {
+        app.shell.held = .None
+        return .Some(true)
+    }
+    if e.op == .Tab || (e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup)) {
+        let back = e.arg == .BackTab || e.arg == .ControlPreviousGroup
+        let frame = shell_frame(app.shell, app.width, app.height)
+        return .Some(move_stop(mut app.shell.controls, frame.parts, if back { .ControlPrevious } else { .ControlNext }))
+    }
+    if e.op == .Newline {
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg: .ControlActivate, ..e }, ""))
+    }
+    if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(false) }
+    if is_pointer_op(e.op) || e.op == .ContextMenu {
         if button_event(mut app, e) is .Some(done) { return .Some(done) }
         return modal_event(mut app, e)
     }

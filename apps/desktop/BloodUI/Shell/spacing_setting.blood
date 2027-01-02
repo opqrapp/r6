@@ -21,7 +21,8 @@ priv fn spacing_setting(mut f: ShellFrame, theme: Theme, row: PanelRow, rect: Bo
     caption(mut f, title, row.title, navigation_size(f.style), BROWSE_INK, false, false)
     caption(mut f, hint, status, PANEL_META_SIZE, BROWSE_NOTE, false, false)
     symbol(mut f, area(control.x + control.w - 12.0, control.y, 12.0, control.h), "chevron.right", 10.0, BROWSE_META)
-    part(mut f, panel_row_hit(row, rect), "${row.title} · $status", BUTTON, false, true)
+    part(mut f, panel_row_hit(row, rect), "${row.title} · $status", BUTTON, false, true,
+         .Standard, selection_target(tree_surface(f.style, rect)))
 }
 
 priv fn spacing_menu(theme: Theme) -> Vec<SidebarItem> {

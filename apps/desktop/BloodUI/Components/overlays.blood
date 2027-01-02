@@ -189,7 +189,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, page: OverlayPage, width: f64, h
     popover_surface(mut f, rect, 12.0)
     match page {
         .Wizard => draw_organization_wizard(mut f, s, rect)
-        .Update => draw_update_popover(mut f, s.update, rect)
+        .Update => draw_update_popover(mut f, s.update, s.update_metrics, rect)
         .UpdateSettings => {
             let assert .Some(session) = s.update_settings
             draw_update_settings(mut f, s, session, rect)

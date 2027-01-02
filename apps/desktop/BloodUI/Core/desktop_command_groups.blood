@@ -176,7 +176,7 @@ priv fn is_panel_op(op: CommandOp) -> bool {
         .RefreshAgent | .RequestAgent | .ApplyProposal | .RejectProposal | .MoveBranch | .CopyBranch |
         .OpenToken | .AttachFile | .ReloadFile | .ConfirmCopy | .ConfirmMove | .CopySpace | .MoveSpace |
         .Updates | .EditReplacement | .CheckUpdates | .InstallUpdate | .CancelDownload | .SkipUpdate |
-        .BetaChannel | .AutomaticUpdates | .AcceptInvite | .RejectInvite | .ResendInvite |
+        .DownloadPreview | .RestartPreview | .BetaChannel | .AutomaticUpdates | .AcceptInvite | .RejectInvite | .ResendInvite |
         .RevokeInvite | .ChangeMemberRole | .RemoveMember | .LeaveOrganization | .DeleteOrganization | .InviteMessage |
         .SendInvite | .AddAgent | .AgentName | .AgentHost | .AgentModel | .AgentInstructions |
         .SaveAgent | .DeleteAgent | .TestAgent | .AgentToken | .Unshare | .ChangeAccess | .OpenLink |
