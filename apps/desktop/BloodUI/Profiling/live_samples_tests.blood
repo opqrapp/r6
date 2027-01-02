@@ -1,0 +1,54 @@
+namespace outline
+
+test "live monitor keeps thirty seconds including gaps without repainting a closed monitor" {
+    let live = LivePerformance {}
+    let sample = LiveSample { memory: 312000000.0, cpu: 120.0, idle: true }
+    assert !record_live_sample(mut live, 100.0, LiveSample { cpu: 4.0 })
+    assert !record_live_sample(mut live, 101.0, sample) && live.samples.len() == 2
+    assert live.samples[0].cpu == 4.0 && latest_live(live).cpu == 120.0
+    live.open = true
+    assert !record_live_sample(mut live, 101.0, sample)
+    assert record_live_sample(mut live, 104.0, sample)
+    assert live.samples.len() == 5 && live.samples[1].idle
+    assert !live.samples[2].idle && live.samples[2].memory == -1.0 && live.samples[3].cpu == -1.0
+    for i in 0..40 {
+        assert record_live_sample(mut live, 105.0 + i.to_f64(), LiveSample { cpu: i.to_f64() })
+    }
+    assert live.samples.len() == 30 && live.samples[0].cpu == 10.0 && latest_live(live).cpu == 39.0
+    assert record_live_sample(mut live, 1000.0, sample)
+    assert live.open && live.samples.len() == 1 && latest_live(live).idle
+}
+
+test "live monitor delivering a sample never switches the current editor or shares windows" {
+    let app = organization_app()
+    let other = create_window(mut app)
+    assert other != 0
+    app.shell.live.open = true
+    let h = std.hot.box_new(move app)
+    defer { assert std.hot.try_box_drop<Editor>(h) }
+    let data = [312000000.0f64, 120.0, 84000000.0, 58.0, 3.4, 8.0, 1.9]
+    assert !live_sample(h, other, 10.0, data, false)
+    assert !live_sample(h, 0, 10.0, [], false)
+    assert !live_sample(h, 0, 10.0, [1.0, -2.0, 0.0, 1.0, 1.0, 1.0, 1.0], false)
+    assert live_sample(h, 0, 11.0, [1.0, 0.0, -1.0, -1.0, -1.0, -1.0, -1.0], true)
+    assert !live_sample(h, u64.MAX, 12.0, data, false)
+    let kept = std.hot.try_with_box<Editor, bool>(h) { state =>
+        let sample = latest_live(state.windows[0].shell.live)
+        state.window == 0 && state.shell.live.open && state.shell.live.samples.len() == 1 &&
+            latest_live(state.shell.live).idle && !state.windows[0].shell.live.open &&
+            sample.memory == data[0] && sample.cpu == data[1] && sample.metal == data[2] &&
+            sample.fps == data[3] && sample.render == data[4] && sample.peak == data[5] && sample.gpu == data[6]
+    } ?? false
+    assert kept
+}
+
+test "live monitor stays pinned across organization layouts and never reopens from an old layout" {
+    let app = organization_app()
+    app.shell.live.open = true
+    assert record_live_sample(mut app.shell.live, 10.0, LiveSample { cpu: 12.0 })
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    assert app.shell.live.open && !app.stashes[0].shell.live.open
+    app.shell.live.open = false
+    assert install_organization(mut app, organization_catalog(8, 11, 0))
+    assert !app.shell.live.open && latest_live(app.shell.live).cpu == 12.0
+}

@@ -97,6 +97,8 @@ priv fn restore_shell(move stashed: Shell, move catalog: Catalog) -> Shell {
 // Device-wide values follow the live window, as in show_window. The unread
 // count belongs to a workspace; install_organization sets it.
 priv fn carry_device_settings(mut next: Shell, mut previous: Shell) {
+    // A pinned monitor follows this window, never a stashed layout.
+    next.live = std.mem.replace(mut previous.live, LivePerformance {})
     next.next_id = std.num.max(next.next_id, previous.next_id)
     std.mem.swap(mut next.replacements, mut previous.replacements)
     next.invitation_count = previous.invitation_count

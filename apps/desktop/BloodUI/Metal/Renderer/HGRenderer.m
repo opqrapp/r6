@@ -1,7 +1,8 @@
 #import "HGRenderer.h"
 #import "CaptionFaces.h"
 #import "../HGFontSmoothing.h"
-#include "metal_mac.m"
+#import "LiveFrames.h"
+#include "HGMetalObserved.inc"
 
 // Blood's public API accepts only names and paths. Use its descriptor setter
 // so a matrix-bearing face gets the same ownership and cache invalidation.

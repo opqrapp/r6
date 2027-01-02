@@ -5,6 +5,7 @@ priv const INSERTION_ORANGE: u64 = SYNTAX_PAIR | (0xff9230u64 << 24) | 0xff8d28
 
 // The text rect starts at the left baseline. Its width limits the visible run.
 priv struct Draw {
+    live: LiveSlot = .Static
     widget: ViewWidget = .Plain
     view_key: u64 = 0
     control: Option<(ControlStop, f64)> = .None

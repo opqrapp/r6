@@ -3,6 +3,10 @@ namespace outline
 priv fn arg_code(arg: CommandArg) -> u64 {
     match arg {
         .Profile(action) => profile_action_code(action)
+        .ToggleLive => 8
+        .CloseLive => 9
+        .LiveBody => 10
+        .OpenProfiler => 11
         .None => 0
         .Value(value) => value
         .Invalid(raw) => raw

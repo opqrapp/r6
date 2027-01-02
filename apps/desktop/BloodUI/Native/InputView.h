@@ -56,6 +56,9 @@ static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL re
 - (BOOL)predatesInputTarget:(NSEvent *)event;
 - (void)refreshFocus;
 - (void)paint;
+- (void)paintLiveSample;
+- (void)updateLiveVisibility;
+@property(nonatomic, readonly) BOOL measuresFrames;
 @property(nonatomic, strong) CADisplayLink *motionDisplay;
 @property(nonatomic, strong) NSTimer *dragTimer;
 @property(nonatomic) BOOL trackingControlHint;
@@ -141,6 +144,7 @@ void finishAttachment(NSURL *file, NSURL *target);
 
 void updateLoginProgress(HGInputView *view, BOOL running);
 void registerWorkspace(HGInputView *view);
+NSTimer *HGStartLivePerformance(HGInputView *primary);
 HGInputView *explorerDestination(HGInputView *source, HGEvent *event, NSPoint press);
 HGInputView *pollTarget(HGInputView *view);
 BOOL flushWorkspaceWindows(void);

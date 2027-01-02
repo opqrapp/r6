@@ -1,0 +1,117 @@
+namespace outline
+
+priv const LIVE_CONTROLS: u64 = 96
+
+@derive(Copy, Eq)
+priv enum LiveMetric { Memory, CPU, Metal, FPS, Render, GPU }
+
+priv fn live_value(sample: LiveSample, metric: LiveMetric) -> f64 {
+    match metric {
+        .Memory => sample.memory
+        .CPU => sample.cpu
+        .Metal => sample.metal
+        .FPS => if sample.idle { -1.0 } else { sample.fps }
+        .Render => if sample.idle { -1.0 } else { sample.render }
+        .GPU => if sample.idle { -1.0 } else { sample.gpu }
+    }
+}
+
+priv fn live_ms(value: f64) -> str {
+    if value < 0.0 { return "—" }
+    if value > 99999.0 { return ">99999" }
+    profile_decimal(value, "")
+}
+
+priv fn live_readout(sample: LiveSample, metric: LiveMetric) -> str {
+    let value = live_value(sample, metric)
+    if sample.idle && (metric == .FPS || metric == .Render || metric == .GPU) { return "대기" }
+    if value < 0.0 { return "—" }
+    match metric {
+        .Memory | .Metal => profile_label(.Footprint, value)
+        .CPU => profile_label(.CPU, value)
+        .FPS => live_number(value, " FPS")
+        .Render => "${live_ms(value)} / ${live_ms(sample.peak)} ms"
+        .GPU => "${live_ms(value)} ms"
+    }
+}
+
+// One invisible plot box followed by fixed slots. A parked frame can gain
+// or lose samples without shifting any of the retained controls or media.
+priv fn update_live_chart(mut draws: Vec<Draw>, plot: u64, live: LivePerformance, metric: LiveMetric) {
+    assert plot + LIVE_SECONDS < draws.len() && live.samples.len() <= LIVE_SECONDS
+    let r = draws[plot].rect
+    let peak = 0.0
+    for sample in live.samples { peak = std.f64.max(peak, live_value(sample, metric)) }
+    let step = r.w / LIVE_SECONDS.to_f64()
+    let start = LIVE_SECONDS - live.samples.len()
+    for i in 0..LIVE_SECONDS {
+        let value = if i < start { -1.0 } else { live_value(live.samples[i - start], metric) }
+        let slot = plot + 1 + i
+        draws[slot].opacity = if value < 0.0 { 0.0 } else { 1.0 }
+        if value < 0.0 { continue }
+        let h = if peak > 0.0 { std.f64.max(1.0, value / peak * r.h) } else { 1.0 }
+        draws[slot].rect = area(r.x + i.to_f64() * step, r.y + r.h - h, step - 1.0, h)
+    }
+}
+
+priv fn live_row(mut f: ShellFrame, live: LivePerformance, r: Box, name: str, metric: LiveMetric, color: u64) {
+    caption(mut f, area(r.x, r.y, 110.0, r.h), name, 11.0, INK, false, false)
+    let plot = area(r.x + 112.0, r.y + 4.0, r.w - 236.0, r.h - 8.0)
+    let first = f.draws.len()
+    f.draws.push(Draw { rect: plot, color, opacity: 0.0, live: .Chart(metric) })
+    for _ in 0..LIVE_SECONDS { f.draws.push(Draw { rect: plot, color, radius: 0.75 }) }
+    update_live_chart(mut f.draws, first, live, metric)
+    let value = live_readout(latest_live(live), metric)
+    caption(mut f, area(r.x + r.w - 120.0, r.y, 120.0, r.h), value, 11.0, INK, true, true)
+    f.draws[f.draws.len() - 1].live = .Reading(metric)
+}
+
+priv fn live_bounds(f: ShellFrame, width: f64, height: f64) -> Box {
+    let w = 392.0
+    let h = std.f64.min(312.0, height - 78.0)
+    let center = width - w * 0.5 - 8.0
+    for hit in f.hits {
+        if hit.a == .ToggleLive { center = hit.rect.x + hit.rect.w * 0.5; break }
+    }
+    let right = width - w - 8.0
+    let x = if width < 780.0 { right } else { std.f64.clamp(center - w * 0.5, 8.0, right) }
+    area(x, height - h - 37.0, w, h)
+}
+
+priv fn live_popover(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let r = live_bounds(f, width, height)
+    let before = f.draws.len()
+    let group = f.group
+    f.group = LIVE_CONTROLS
+    popover_surface(mut f, r, 10.0)
+    let surface = displayed_popover(s, LIVE_CONTROLS, r)
+    f.hits.push(Hit { rect: surface, op: .Profiler, a: .LiveBody })
+    let x = r.x + 14.0
+    let w = r.w - 28.0
+    let h = (r.h - 112.0) / 6.0
+    let blue = SYNTAX_PAIR | (0x82aef7u64 << 24) | 0x4978be
+    let green = SYNTAX_PAIR | (0x49cbabu64 << 24) | 0x118371
+    fill_shell(mut f, area(x, r.y + 15.0, 7.0, 7.0), green, 3.5)
+    caption(mut f, area(x + 14.0, r.y + 5.0, 106.0, 26.0), "실시간 성능", 13.0, INK, true, false)
+    caption(mut f, area(x + 134.0, r.y + 5.0, 190.0, 26.0), "최근 30초  ·  1초마다 갱신", 11.0, SECONDARY, false, true)
+    icon_button(mut f, area(r.x + r.w - 34.0, r.y + 5.0, 26.0, 26.0), "xmark", .Profiler, .CloseLive, false)
+    caption(mut f, area(x, r.y + 33.0, w, 20.0), "앱 전체", 11.0, SECONDARY, true, false)
+    let a = r.y + 53.0
+    live_row(mut f, s.live, area(x, a, w, h), "물리 메모리", .Memory, blue)
+    live_row(mut f, s.live, area(x, a + h, w, h), "CPU", .CPU, blue)
+    live_row(mut f, s.live, area(x, a + 2.0 * h, w, h), "GPU 메모리 · Metal", .Metal, blue)
+    let b = a + 3.0 * h + 24.0
+    fill_shell(mut f, area(x, b - 23.0, w, 1.0), BORDER, 0.0)
+    caption(mut f, area(x, b - 21.0, w, 20.0), "이 창  ·  렌더 시간은 1초 평균 / 최대", 11.0, SECONDARY, true, false)
+    live_row(mut f, s.live, area(x, b, w, h), "표시 프레임률", .FPS, green)
+    live_row(mut f, s.live, area(x, b + h, w, h), "렌더 준비 → 제출", .Render, green)
+    live_row(mut f, s.live, area(x, b + 2.0 * h, w, h), "GPU 실행", .GPU, green)
+    let foot = r.y + r.h - 31.0
+    caption(mut f, area(x, foot, w - 152.0, 24.0), "대기  그릴 내용 없음       —  측정 불가", 10.0, SECONDARY, false, false)
+    draw_action_button(mut f, area(x + w - 144.0, foot, 144.0, 24.0), .{
+        title: "성능 프로파일러 열기", command: .{ op: .Profiler, a: .OpenProfiler }, kind: .Ghost
+    })
+    for i in before..f.draws.len() { f.draws[i].floating = true }
+    f.group = group
+    f.lift = 0.0
+}

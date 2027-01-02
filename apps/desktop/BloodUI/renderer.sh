@@ -42,3 +42,27 @@ stage_ui_packages() {
         printf ']\n    toolchain: "0.0.27"\n}\n'
     } > "$stage/workspace.blood"
 }
+
+# The post-pass API changes framebufferOnly. Observe the main drawable just
+# before both on-screen commit paths, without editing the shared package cache.
+stage_observed_renderer() {
+    local source=$1 target=$2
+    if ! LC_ALL=C awk '
+        $0 == "            if (sync_transaction) {" &&
+            previous == "            release_windowed_offscreen(m, false);" {
+            print "            HGObserveFrame(m->layer, drawable, cb);"
+            matches++
+        }
+        { previous = $0; print }
+        END { if (matches != 1) exit 1 }
+    ' "$source" > "$target.next"; then
+        rm -f "$target.next"
+        echo "Metal 렌더러의 화면 제출 지점을 확인하지 못했습니다." >&2
+        return 1
+    fi
+    if cmp -s "$target.next" "$target"; then
+        rm "$target.next"
+    else
+        mv "$target.next" "$target"
+    fi
+}

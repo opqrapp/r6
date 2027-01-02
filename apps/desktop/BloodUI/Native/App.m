@@ -95,7 +95,10 @@ static void stopApplicationLoop(NSApplication *app) {
 
 - (void)windowDidBecomeKey:(NSNotification *)notification { [_view refreshFocus]; }
 - (void)windowDidResignKey:(NSNotification *)notification { [_view refreshFocus]; }
-- (void)windowDidChangeOcclusionState:(NSNotification *)notification { [_view paint]; }
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification {
+    [_view updateLiveVisibility];
+    [_view paint];
+}
 - (void)windowDidDeminiaturize:(NSNotification *)notification { [_view paint]; }
 - (void)windowDidMove:(NSNotification *)notification { [_view.inputContext invalidateCharacterCoordinates]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
@@ -215,7 +218,9 @@ uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, do
     }
     app.delegate = delegate;
     HGStartProfiler();
+    NSTimer *live = HGStartLivePerformance(delegate.view);
     [app run];
+    [live invalidate];
     HGStopProfiler();
 #ifdef R6_RELEASE
     dp_updates_stop();

@@ -63,7 +63,7 @@ priv fn dock_rail(mut f: ShellFrame, s: Shell, icons: Vec<u64>, x: f64, y: f64) 
     }
 }
 
-priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool) -> f64 {
+priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool) -> (f64, f64) {
     let left = s.left != other
     let icons = rail_icons(s, other)
     let x = rail_origin(icons.len(), width, left)
@@ -82,7 +82,7 @@ priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool)
         f.draws.push(Draw { rect: area(edge, y + 7.0, 1.0, 16.0), color: SECONDARY, opacity: 0.28 })
     }
     dock_rail(mut f, s, icons, x, y + 1.0)
-    std.f64.max(strip, side)
+    (std.f64.max(strip, side), strip)
 }
 
 priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
@@ -90,8 +90,14 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     let edge = SYNTAX_PAIR | (0x403e3du64 << 24) | scene_rgb(BORDER, false)
     fill_shell(mut f, area(0.0, y, width, 29.0), if f.style == .Desk { paper } else { MATERIAL }, 0.0)
     fill_shell(mut f, area(0.0, y, width, 1.0), if s.theme.contrast || f.style != .Desk { BORDER } else { edge }, 0.0)
-    let left = dock_strip(mut f, s, width, y, !s.left)
-    let right = dock_strip(mut f, s, width, y, s.left)
+    let (left, left_icons) = dock_strip(mut f, s, width, y, !s.left)
+    let (right, right_icons) = dock_strip(mut f, s, width, y, s.left)
+    // Keep room for both the gauge and compact update button even before
+    // an update arrives. Borrow unused sidebar space, never an icon slot.
+    if width - left - right - 59.0 - 12.0 < 2.0 * 31.0 {
+        left = left_icons
+        right = right_icons
+    }
     let save = area(width - right - 59.0, y + 4.0, 25.0, 22.0)
     let sync = area(width - right - 31.0, y + 4.0, 25.0, 22.0)
     save_button(mut f, s.save, save)

@@ -52,6 +52,7 @@ priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
     // Only an enabled IconOnly part supplies pointer help, including inside overlays.
     if !app.shell.pointer.help.is_empty() { return 1 }
     if overlay_mode(app.shell) { return 0 }
+    if hit.op == .Profiler && live_action(hit.a) { return 1 }
     if hit.op == .CreateEntryMenu || space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
     match hit.op {
         .OpenDocument | .ToggleCollection | .NewCollection | .OpenFile | .FindResult | .RecallSearch | .OpenBranchPin | .OpenPin | .SpaceGroup | .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace | .SpaceNewDocument | .SpaceNewCollection => 1
@@ -77,6 +78,7 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     let chrome = shell_pointer_cursor(app, x, y)
     if chrome != 0 { return chrome }
     if format_hit(app, x, y).is_some() { return 1 }
+    if over_live_popover(app.shell, x, y) && !modal_surface(app.shell) { return 3 }
     if page_hit(app, x, y).is_some() { return 1 }
     // Popup padding and disabled items cover document text and its controls.
     // An active field has its own input bounds and keeps AppKit's text hit test.

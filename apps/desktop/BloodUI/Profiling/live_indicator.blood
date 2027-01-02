@@ -1,0 +1,22 @@
+namespace outline
+
+priv fn latest_live(live: LivePerformance) -> LiveSample {
+    if live.samples.is_empty() { return LiveSample {} }
+    live.samples[live.samples.len() - 1]
+}
+
+priv fn live_number(value: f64, suffix: str) -> str {
+    if value < 0.0 { return "—" }
+    if value > 99999.0 { return ">99999${suffix}" }
+    if value > 0.0 && value < 0.5 { return "<1${suffix}" }
+    "${std.f64.floor(value + 0.5).to_u64()}${suffix}"
+}
+
+priv fn live_button(mut f: ShellFrame, s: Shell, space: Box) -> Box {
+    let width = 25.0
+    let gap = 6.0
+    if space.w < width + gap { return space }
+    let r = area(space.x + space.w - width, space.y + 3.0, width, 22.0)
+    icon_button(mut f, r, "gauge", .Profiler, .ToggleLive, s.live.open)
+    Box { w: space.w - width - gap, ..space }
+}

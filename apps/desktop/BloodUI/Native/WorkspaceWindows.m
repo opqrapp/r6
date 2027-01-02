@@ -15,7 +15,10 @@ static BOOL refreshing;
 @implementation HGWorkspaceWindow
 - (void)windowDidBecomeKey:(NSNotification *)note { [_view refreshFocus]; }
 - (void)windowDidResignKey:(NSNotification *)note { [_view refreshFocus]; }
-- (void)windowDidChangeOcclusionState:(NSNotification *)note { [_view paint]; }
+- (void)windowDidChangeOcclusionState:(NSNotification *)note {
+    [_view updateLiveVisibility];
+    [_view paint];
+}
 - (void)windowDidMove:(NSNotification *)note { [_view.inputContext invalidateCharacterCoordinates]; }
 - (BOOL)windowShouldClose:(NSWindow *)window {
     if (_removing) return YES;
