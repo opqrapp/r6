@@ -27,7 +27,8 @@ static NSTask *spawnFixture(DPServerFixture *fixture, NSString *name, NSArray *a
     if (!bin.isAbsolutePath) return nil;
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:[bin stringByAppendingPathComponent:name]];
-    task.environment = @{@"HOME": fixture.root.path, @"R6_AGENT_ENCRYPTION_KEY": fixture.agentKey};
+    task.environment = @{@"HOME": fixture.root.path, @"R6_AGENT_ENCRYPTION_KEY": fixture.agentKey,
+                         @"R6_ADMIN_EMAILS": @"fixture-operator@example.invalid"};
     task.arguments = arguments;
     task.standardOutput = [NSPipe pipe];
     if (![task launchAndReturnError:NULL]) return nil;

@@ -1,17 +1,24 @@
 namespace outline
 
+priv fn invitation_target(invite: OrganizationInvitation) -> str {
+    if invite.workspaceName is .Some(name) { return "워크스페이스 · $name" }
+    invite.organizationName.clone()
+}
+
 priv fn invitation_rows(mut result: OrganizationResult, invitations: Vec<OrganizationInvitation>) {
     result.invitations = .Some(invitations.len())
     for invite in invitations {
         let key = organization_key(mut result, OrganizationAction { kind: .Incoming, invitation: .Some(invite.clone()) })
-        let name = invite.organizationName
-        let role = invite_role_label(invitation_role(invite))
+        let name = invitation_target(invite)
+        let role = if invite.workspaceID.is_some() { "공간 전체 ${access_label(invite.role)} 권한" }
+                   else { invite_role_label(invitation_role(invite)) }
         result.rows.push(PanelRow { title: name.clone(), detail: "$role · 초대자 · ${invite.inviterEmail}" })
         if invite.message is .Some(note) { result.rows.push(PanelRow { title: "초대 메시지", detail: note.clone() }) }
         if invite.replacesShares {
             result.rows.push(PanelRow { title: "기존 개별 공유가 조직 권한으로 바뀝니다.", detail: "탈퇴해도 복구되지 않습니다." })
         }
-        result.rows.push(PanelRow { title: "${role}로 참여…", detail: name.clone(), op: .AcceptInvite, a: value_arg(key) })
+        let title = if invite.workspaceID.is_some() { "${role}으로 참여…" } else { "${role}로 참여…" }
+        result.rows.push(PanelRow { title, detail: name.clone(), op: .AcceptInvite, a: value_arg(key) })
         result.rows.push(PanelRow { title: "$name 초대 거절…", detail: "참여하려면 다시 초대받아야 합니다.", op: .RejectInvite, a: value_arg(key) })
     }
 }
@@ -143,12 +150,22 @@ priv fn organization_agent_rows(mut result: OrganizationResult, group: AccountOr
     }
 }
 
-priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
+priv fn organization_directory(key: u64, api: AccountAPI, server: bool = false)
+        -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
     let profile = account_me(api)?
     let result = OrganizationResult {}
     let create = organization_key(mut result, OrganizationAction { kind: .Create })
     let row = PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: value_arg(create) }
     directory_row(mut result, OrganizationNode {}, .Create, move row)
+    if profile.serverAdmin == .Some(true) && !api.local {
+        let node = OrganizationNode { kind: .ServerAdmin, accountKey: account_badge_key(api) }
+        if server {
+            result.serverPage = .Some(server_admin_page(api)?)
+            result.profile = .Some(move profile)
+            return result
+        }
+        directory_row(mut result, node, .ServerAdmin, PanelRow { title: "서버 관리" })
+    }
     for group in directory_groups(profile) {
         require_organization(key)?
         directory_group(mut result, key, api, profile, group)?

@@ -77,7 +77,11 @@ priv fn install_directory(mut app: Editor) {
     }
     let invitations = std.mem.replace(mut app.shell.orgTree.revealInvitations, false)
     if !ready { return }
-    reconcile_invite_drafts(mut app.shell)
+    if app.shell.orgTree.filter == .Server && (!server_admin_available(app.shell) || mutating) {
+        app.shell.orgTree.filter = .All
+    }
+    // The server tab omits organization roles. Invitation links request the full directory.
+    if app.shell.orgTree.filter != .Server || invitations { reconcile_invite_drafts(mut app.shell) }
     app.shell.orgTree.initialized = true
     if invitations { reveal_invitations(mut app.shell); return }
     if !mutating { return }

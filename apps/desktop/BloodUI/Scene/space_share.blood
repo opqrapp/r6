@@ -151,6 +151,7 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
     reconcile_space_share(mut app.shell)
     let .Some(page) = std.mem.replace(mut app.shell.space_share, .None) else { return true }
     if page.space != target { return true }
+    if !reply.notice.is_empty() { app.shell.message = move reply.notice }
     page.pending = reply.pending
     page.rows = move reply.rows
     if !page.pending && reply.requestError.is_some() && reply.requestLogID is .Some(id) && id != 0 {

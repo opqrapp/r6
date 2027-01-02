@@ -171,5 +171,5 @@ priv fn manage_space(task: OrganizationTask, profile: AccountProfile, current: S
         action: if cancel { "cancel" } else { "request" }, organizationID: target.clone(), revision: edit.cancelID.clone() ?? current.revision.clone(),
         preview: edit.preview.clone() ?? ""
     })?
-    space_access_rows(task, profile, read_space_sharing(task.api, task.workspace)?)
+    space_access_rows(task, profile, read_space_sharing(task.api, task.workspace)?)?
 }

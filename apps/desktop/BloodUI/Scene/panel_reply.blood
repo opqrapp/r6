@@ -138,7 +138,10 @@ priv fn update_panel_reply(mut app: Editor, move reply: PanelReply) -> PanelRepl
 priv fn install_panel_rows(mut app: Editor, move result: PanelState, side: Option<PanelKind>) {
     app.shell.rows = move result.rows
     cache_tools(mut app.shell)
-    if side == .Some(.Organizations) && !result.pending { install_directory(mut app) }
+    if side == .Some(.Organizations) && !result.pending {
+        install_directory(mut app)
+        if !result.notice.is_empty() { show_directory_notice(mut app, result.notice) }
+    }
     app.shell.offset = 0
     if !result.pending { present_transfer_sheet(mut app.shell) }
 }

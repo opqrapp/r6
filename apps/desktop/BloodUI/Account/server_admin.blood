@@ -1,0 +1,56 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ServerAdminPage {
+    total: u64
+    accounts: Vec<str>
+    mailConfigured: bool
+    serverLogs: bool
+}
+
+// Fetch the directory only when the administrator opens the server tab.
+// The server checks its startup allowlist independently of the profile flag.
+priv fn server_admin_page(api: AccountAPI) -> ServerAdminPage needs { HTTP } fails { Issue } {
+    let data = account_http(api, "GET", "admin", "")?
+    let page = account_decode<ServerAdminPage>(data)?
+    if page.total == 0 || page.accounts.len() != std.num.min(512u64, page.total) { fail invalid_account() }
+    for email in page.accounts {
+        if directory_email(email).is_empty() { fail invalid_account() }
+    }
+    page
+}
+
+priv fn server_admin_available(s: Shell) -> bool {
+    if s.catalog.badge.key.is_empty() { return false }
+    for row in s.organizations {
+        if row.organization is .Some(node) && node.kind == .ServerAdmin &&
+           node.accountKey == s.catalog.badge.key { return true }
+    }
+    false
+}
+
+// Only the ordinary sharing flow can create or change a workspace invitation.
+// Keep the local handle in the same command argument used by the space tree.
+priv fn server_admin_rows(mut result: OrganizationResult, node: OrganizationNode,
+                          page: ServerAdminPage, spaces: Vec<ExplorerSpace>) {
+    let mail = if page.mailConfigured { "초대 메일 발송 설정됨" } else { "초대 메일 발송 설정 필요" }
+    directory_row(mut result, node, .ServerAdmin, PanelRow { title: "서버 관리", detail: mail })
+    let logs = if page.serverLogs { "앱 및 개발 서버 로그" } else { "앱 로그" }
+    directory_row(mut result, node, .ServerAdmin, PanelRow { title: logs, op: .Logs })
+    let start = result.rows.len()
+    for space in spaces {
+        if !space.canShare { continue }
+        let row = PanelRow {
+            title: "${space.name} · 공유 및 초대", detail: space.group.clone(), op: .ShareSpace, b: value_arg(space.id)
+        }
+        directory_row(mut result, node, .ServerAdmin, move row)
+    }
+    if start == result.rows.len() {
+        directory_row(mut result, node, .ServerAdmin, PanelRow { title: "초대할 수 있는 워크스페이스가 없습니다." })
+    }
+    let detail = if page.total > page.accounts.len() { "이메일순으로 처음 512개 표시" } else { "Google 인증 완료" }
+    directory_row(mut result, node, .ServerAdmin, PanelRow { title: "등록 계정 ${page.total}개", detail })
+    for email in page.accounts {
+        directory_row(mut result, node, .ServerAdmin, PanelRow { title: email.clone() })
+    }
+}

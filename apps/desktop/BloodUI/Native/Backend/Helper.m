@@ -111,6 +111,13 @@ uint64_t dp_helper_start(const uint8_t *dir, size_t n, const uint8_t *key, size_
             diagnostics = [NSPipe pipe];
             helper.standardError = diagnostics;
             environment[@"R6_DEV_LOGS"] = @"1";
+            // Keep the allowlist outside the backed-up Server directory and
+            // scoped to this Dev Sync installation, even when opened in Finder.
+            NSString *file = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"AdminEmails"];
+            NSString *admins = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
+            if (admins.length && admins.length <= 32768 && ![admins containsString:@"\0"]) {
+                environment[@"R6_ADMIN_EMAILS"] = admins;
+            }
         }
         helper.environment = environment;
         helper.standardInput = input;

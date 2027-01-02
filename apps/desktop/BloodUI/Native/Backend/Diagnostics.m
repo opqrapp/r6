@@ -50,7 +50,7 @@ NSData *HGLogSnapshot(uint64_t *revision, BOOL force) {
 // Never forward URLs, query parameters, headers, request bodies or error text.
 // All labels are chosen from the fixed vocabulary below.
 static NSString *areaName(NSString *key) {
-    return @{@"access":@"공간 공유", @"invite":@"조직 초대", @"mail":@"초대 메일",
+    return @{@"access":@"공간 공유", @"invite":@"초대", @"mail":@"초대 메일",
              @"organization":@"조직 관리", @"auth":@"계정", @"sync":@"동기화",
              @"document":@"문서", @"workspace":@"워크스페이스", @"server":@"서버"}[key];
 }
@@ -58,7 +58,7 @@ static NSString *areaName(NSString *key) {
 static NSString *requestArea(NSString *address) {
     NSArray *path = [NSURL URLWithString:address].pathComponents;
     if ([path containsObject:@"access"]) return @"access";
-    if ([path containsObject:@"invitations"]) return @"invite";
+    if ([path containsObject:@"invitations"] || [path containsObject:@"workspace-invitations"]) return @"invite";
     if ([path containsObject:@"organizations"]) return @"organization";
     if ([path containsObject:@"auth"] || [path containsObject:@"session"] ||
         [path containsObject:@"me"]) return @"auth";

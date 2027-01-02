@@ -26,6 +26,7 @@ priv struct AccountOrganization {
 
 @derive(std.Json, Eq)
 priv struct AccountProfile {
+    serverAdmin: Option<bool> = .None
     @std.Json(rename: "userID")
     user: str = ""
     email: str = ""

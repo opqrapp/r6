@@ -148,6 +148,17 @@ priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: Comma
         .OrganizationMore => .Menu(a)
         _ => .Edit { op, target: a }
     }
+    if msg is .Filter(filter) && (filter == .Server || app.shell.orgTree.filter == .Server) {
+        if filter == .Server && !server_admin_available(app.shell) { return .Some(false) }
+        let previous = app.shell.orgTree.filter
+        app.shell.orgTree.filter = filter
+        if !panel_action(mut app, .Idle, 0, "") {
+            app.shell.orgTree.filter = previous
+            return .Some(false)
+        }
+        app.shell.dock_offsets[panel_code(.Organizations)] = 0
+        return .Some(true)
+    }
     match directory_update(mut app.shell, msg) {
         .Finish(ok) => .Some(ok)
         .Menu(root) => .Some(open_directory_menu(mut app, root))
@@ -169,6 +180,7 @@ priv fn directory_update(mut s: Shell, msg: DirectoryMsg) -> DirectoryEffect {
     match msg {
         .Edit { op, target } => .Finish(organization_field(op) && begin_organization_edit(mut s, op, target))
         .Filter(filter) => {
+            if filter == .Server && !server_admin_available(s) { return .Finish(false) }
             s.orgTree.filter = filter
             s.dock_offsets[panel_code(.Organizations)] = 0
             .Finish(true)

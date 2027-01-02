@@ -22,6 +22,7 @@ priv fn directory_matches(filter: OrganizationFilter, role: OrganizationRole) ->
         .Admin => role == .Admin
         .Member => role == .Member
         .Guest => role == .Guest
+        .Server => false
     }
 }
 
@@ -118,6 +119,11 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
         }
         match node.kind {
             .Create | .Menu => {}
+            .ServerAdmin => {
+                if s.orgTree.filter == .Server && !node.accountKey.is_empty() && directory_account_matches(s, node) {
+                    lines.push(DirectoryLine { kind: .Leaf, index: i })
+                }
+            }
             .Root => {
                 heading = .None
                 root = i + 1

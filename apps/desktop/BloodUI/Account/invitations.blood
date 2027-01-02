@@ -5,6 +5,10 @@ priv struct OrganizationInvitation {
     id: str
     organizationID: str
     organizationName: str
+    @std.Json(omit_empty)
+    workspaceID: Option<str> = .None
+    @std.Json(omit_empty)
+    workspaceName: Option<str> = .None
     email: str
     inviterEmail: str
     role: str = "member"
@@ -15,7 +19,10 @@ priv struct OrganizationInvitation {
 }
 
 @derive(std.Json)
-priv struct InvitationDirectory { invitations: Vec<OrganizationInvitation> }
+priv struct InvitationDirectory {
+    invitations: Vec<OrganizationInvitation>
+    workspaceInvitations: Option<Vec<OrganizationInvitation>> = .None
+}
 
 @derive(std.Json)
 priv struct InvitationInput {
@@ -50,7 +57,13 @@ priv fn check_invitation(invite: OrganizationInvitation, group: str) fails { Iss
        (!group.is_empty() && group != invite.organizationID) || !account_name_valid(invite.organizationName) ||
        invite.inviterEmail.is_empty() || invite.inviterEmail.len() > 512 || invite.expiresAt <= 0 { fail invalid_account() }
     for c in invite.inviterEmail.chars() { if account_control(c) { fail invalid_account() } }
-    if invite.role != "member" && invite.role != "admin" { fail invalid_account() }
+    if invite.workspaceID is .Some(id) {
+        let .Some(name) = invite.workspaceName else { fail invalid_account() }
+        if !is_uuid(id) || !workspace_valid_name(name) || invite.replacesShares ||
+           (invite.role != "viewer" && invite.role != "editor") { fail invalid_account() }
+    } else if invite.workspaceName.is_some() || (invite.role != "member" && invite.role != "admin") {
+        fail invalid_account()
+    }
     let status = invite.mailStatus
     if status != "sending" && status != "sent" && status != "failed" && status != "disabled" { fail invalid_account() }
     let message = invite.message.clone() ?? ""
@@ -70,11 +83,23 @@ priv fn organization_invitations(api: AccountAPI, group: str) -> Vec<Organizatio
         }
     }
     let directory = account_decode<InvitationDirectory>(bytes)?
+    received_invitations(move directory, group)?
+}
+
+priv fn received_invitations(move directory: InvitationDirectory, group: str) -> Vec<OrganizationInvitation> fails { Issue } {
     if directory.invitations.len() > 128 { fail invalid_account() }
     let seen = Set.new<str>()
     for invite in directory.invitations {
         check_invitation(invite, group)?
-        if !seen.insert(invite.id.clone()) { fail invalid_account() }
+        if invite.workspaceID.is_some() || !seen.insert(invite.id.clone()) { fail invalid_account() }
+    }
+    if directory.workspaceInvitations is .Some(items) {
+        if items.len() > 128 || (!group.is_empty() && !items.is_empty()) { fail invalid_account() }
+        for invite in items {
+            check_invitation(invite, group)?
+            if invite.workspaceID.is_none() || !seen.insert(invite.id.clone()) { fail invalid_account() }
+            directory.invitations.push(invite.clone())
+        }
     }
     std.mem.take(mut directory.invitations)
 }
@@ -84,17 +109,20 @@ priv fn invitation_request(api: AccountAPI, method: str, path: str, body: str) -
         .Ok(bytes) => bytes
         .Err(issue) => {
             let sending = path.ends_with("/invitations")
+            let workspace = path.starts_with("workspaces/") || path.starts_with("workspace-invitations/")
             let reason = match issue.code {
                 400 => "이메일 주소와 서버가 지원하는 초대 권한을 확인하세요."
                 403 => "이 계정으로는 초대를 처리할 수 없습니다."
-                404 => if sending { "이 조직에서 초대할 수 없습니다. 조직과 서버 버전을 확인하세요." }
+                404 => if workspace && sending { "워크스페이스와 초대 권한을 확인하세요." }
+                       else if sending { "이 조직에서 초대할 수 없습니다. 조직과 서버 버전을 확인하세요." }
                        else { "초대가 만료되었거나 취소되었습니다. 초대받은 계정인지 확인하세요." }
-                409 => if sending { "기존 초대 권한이나 조직 참여 여부를 확인하세요." }
+                409 => if workspace { "초대나 공유 상태가 변경됐습니다. 다시 읽고 대상과 권한을 확인하세요." }
+                       else if sending { "기존 초대 권한이나 조직 참여 여부를 확인하세요." }
                        else { "초대나 공유 권한이 바뀌었습니다. 새로 고친 뒤 다시 확인하세요." }
                 507 => "조직, 멤버 또는 대기 중인 초대 수가 한도에 도달했습니다."
                 _ => { fail issue }
             }
-            fail Issue { message: reason, code: issue.code }
+            fail Issue { message: reason, code: issue.code, logID: issue.logID }
         }
     }
 }
@@ -119,7 +147,7 @@ priv fn organization_invite(api: AccountAPI, group: str, email: str, message: st
     if !text.is_empty() { request.message = .Some(text.clone()) }
     let bytes = invitation_request(api, "POST", "$path/invitations", std.json.encode(request))?
     let result = sent_invitation(bytes, group, request.email)?
-    if invitation_role(result) != role {
+    if result.workspaceID.is_some() || invitation_role(result) != role {
         fail Issue { message: "등록된 초대 권한이 다릅니다. 조직 목록에서 확인하세요." }
     }
     if (result.message.clone() ?? "") != text {
@@ -130,6 +158,12 @@ priv fn organization_invite(api: AccountAPI, group: str, email: str, message: st
 
 priv fn organization_respond(api: AccountAPI, invite: OrganizationInvitation, accept: bool) needs { HTTP } fails { Issue } {
     check_invitation(invite, "")?
+    if invite.workspaceID.is_some() {
+        let path = "workspace-invitations/${invite.id}"
+        if accept { let _ = invitation_request(api, "POST", "$path/accept", "")? }
+        else { let _ = invitation_request(api, "DELETE", path, "")? }
+        return
+    }
     let path = "invitations/${invite.id}"
     if accept {
         let body = std.json.encode(InvitationDecision { replaceShares: invite.replacesShares })

@@ -59,6 +59,7 @@ priv fn directory_subject_title(row: PanelRow, title: str, width: f64) -> str ne
 // Align the text, leaving the preceding column for the action icon.
 priv fn directory_leaf_inset(row: PanelRow, width: f64) -> f64 {
     let .Some(node) = row.organization else { return 0.0 }
+    if node.kind == .ServerAdmin { return 0.0 }
     let account = node.kind == .Invitation || node.kind == .Transfer
     let column = directory_subject_x(width) - (if account { 16.0 } else { 0.0 })
     let icon = if organization_form_icon(row.op).is_empty() { 0.0 } else { PANEL_ICON_WIDTH }

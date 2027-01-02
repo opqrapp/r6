@@ -3,7 +3,8 @@ namespace outline
 priv fn directory_filters(mut f: ShellFrame, s: Shell, r: Box) {
     let track = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, 24.0)
     fill_shell(mut f, track, BROWSE_LINE, 5.0)
-    let filters = [OrganizationFilter.All, .Admin, .Member, .Guest]
+    let filters: Vec<OrganizationFilter> = [.All, .Admin, .Member, .Guest]
+    if server_admin_available(s) { filters.push(.Server) }
     let selected = for i in 0..filters.len() {
         if s.orgTree.filter == filters[i] { break i }
     } else { 0u64 }
@@ -16,6 +17,7 @@ priv fn directory_filters(mut f: ShellFrame, s: Shell, r: Box) {
             .Admin => "관리자"
             .Member => "멤버"
             .Guest => "게스트"
+            .Server => "서버"
         }
         let hit = Hit { rect: cells[i], op: .OrganizationFilter, a: .OrgFilter(filter) }
         segment(mut f, cells[i], text, hit, selected == i)

@@ -55,6 +55,7 @@ priv struct FindBodyRow { revision: i64, index: u64 }
 
 @derive(std.Json)
 priv struct PanelRequest {
+    serverAdmin: bool = false
     @std.Json(omit_empty)
     findBody: Option<FindBodyRow> = .None
     window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange>
@@ -141,6 +142,8 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     if op == .FindResult && app.search_click is .Some(click) { findBody = .Some(click.source.clone()) }
     let input = PanelRequest { window: app.window, panel: side, command: op, target: item, findBody,
                                text: text.clone(), ranges, initialAccess }
+    input.serverAdmin = side == .Organizations && op == .Idle && app.shell.orgTree.filter == .Server &&
+                        !app.shell.orgTree.revealInvitations && app.shell.orgTree.reveal.is_empty()
     if side == .Organizations && op == .AgentToken && agent_wizard(app.shell.orgTree.wizard) {
         let w: view OrganizationWizard = app.shell.orgTree.wizard
         input.agentCreation = .Some(AgentCreation {

@@ -21,6 +21,10 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
         reflow(mut app)
         return .Some(true)
     }
+    if !input && (e.op == .MouseDown || e.op == .MouseUp) && e.a > 1 {
+        app.shell.held = .None
+        return .Some(true)
+    }
     if e.op == .Drag {
         if app.shell.held.is_none() && input { return .None }
         let _ = track_controls(mut app, e.x, e.y, true)

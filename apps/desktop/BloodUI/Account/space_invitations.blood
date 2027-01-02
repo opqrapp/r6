@@ -1,0 +1,119 @@
+namespace outline
+
+@derive(std.Json)
+priv enum SpaceInvitation {
+    Send
+    Resend(OrganizationInvitation)
+    Revoke(OrganizationInvitation)
+}
+
+@derive(std.Json)
+priv struct SpaceInvitationInput { email: str, role: str, revision: str }
+
+priv fn space_invitations(task: OrganizationTask) -> Vec<OrganizationInvitation> needs { HTTP } fails { Issue } {
+    if !is_uuid(task.workspace) { fail invalid_account() }
+    let bytes = account_http(task.api, "GET", "workspaces/${task.workspace}/invitations", "")?
+    let directory = account_decode<InvitationDirectory>(bytes)?
+    if directory.invitations.len() > 128 { fail invalid_account() }
+    let seen = Set.new<str>()
+    for invite in directory.invitations {
+        check_invitation(invite, task.org)?
+        if invite.workspaceID != .Some(task.workspace.clone()) || !seen.insert(invite.id.clone()) { fail invalid_account() }
+    }
+    std.mem.take(mut directory.invitations)
+}
+
+priv fn pending_space_rows(mut result: OrganizationResult, task: OrganizationTask, revision: str) needs { HTTP } fails { Issue } {
+    let pending = match try space_invitations(task) {
+        .Ok(items) => items
+        .Err(issue) => {
+            if issue.code == 401 { fail issue }
+            // Earlier servers support direct grants only.
+            if issue.code != 404 {
+                result.rows.push(PanelRow { title: "대기 중인 초대 다시 읽기", detail: issue.message.clone(),
+                                           op: .WorkspaceAccess, a: value_arg(task.document) })
+            }
+            return
+        }
+    }
+    for invite in pending {
+        let role = access_label(invite.role)
+        result.rows.push(PanelRow { title: "${invite.email} · $role 초대 대기", detail: invitation_mail_result(invite) })
+        space_edit_row(mut result, "초대 메일 다시 보내기…", "", SpaceEdit {
+            revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Resend(invite.clone()))
+        })
+        space_edit_row(mut result, "초대 취소…", "", SpaceEdit {
+            revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Revoke(invite.clone()))
+        })
+    }
+}
+
+priv fn review_space_invitation(task: OrganizationTask, move edit: SpaceEdit) -> OrganizationResult fails { Issue } {
+    let .Some(action) = edit.invitation else { fail invalid_account() }
+    let result = OrganizationResult {}
+    result.rows.push(PanelRow { title: task.space_name.clone(), detail: "공간 전체 · 이전 기록 포함" })
+    let (title, email, role, impact) = match action {
+        .Send => {
+            let .Some(entry) = edit.after else { fail invalid_account() }
+            let .Some(address) = entry.email else { fail invalid_account() }
+            if edit.before.is_some() || entry.grantID.is_some() { fail invalid_account() }
+            ("초대 메일 보내기", address.clone(), entry.role.clone(),
+             "아직 가입하지 않았습니다. 이 이메일로 로그인하고 초대를 수락하면 권한이 생깁니다.")
+        }
+        .Resend(invite) => ("초대 메일 다시 보내기", invite.email.clone(), invite.role.clone(),
+                            "기존 초대를 새 초대로 바꿉니다. 수락하면 권한이 생깁니다.")
+        .Revoke(invite) => ("초대 취소", invite.email.clone(), invite.role.clone(),
+                            "이 초대로는 더 이상 공간에 참여할 수 없습니다.")
+    }
+    result.rows.push(PanelRow { title: "$email · ${access_label(role)}", detail: impact })
+    edit.command = .CommitGrant
+    space_edit_row(mut result, title, "", move edit)
+    result.rows.push(PanelRow { title: "돌아가기", op: .WorkspaceAccess, a: value_arg(task.document) })
+    result
+}
+
+priv fn commit_space_invitation(key: u64, task: OrganizationTask, edit: SpaceEdit, action: SpaceInvitation)
+        -> str needs { HTTP, Workers } fails { Issue } {
+    let path = "workspaces/${task.workspace}/invitations"
+    let live = account_workspace(task.api, task.workspace)?
+    if !live.published || live.manage != .Some(true) || live.org != task.org || live.name != task.space_name {
+        fail stale_share_target()
+    }
+    let pending = space_invitations(task)?
+    require_organization(key)?
+    match action {
+        .Send => {
+            let .Some(entry) = edit.after else { fail invalid_account() }
+            let .Some(email) = entry.email else { fail invalid_account() }
+            if edit.before.is_some() || entry.grantID.is_some() ||
+               (entry.role != "editor" && entry.role != "viewer") { fail invalid_account() }
+            for invite in pending {
+                if std.text.lower(invite.email) == std.text.lower(email) {
+                    fail Issue { message: "이미 보낸 초대가 있습니다. 대기 중인 초대를 다시 읽어 주세요." }
+                }
+            }
+            let request = SpaceInvitationInput { email: invitation_email(email)?, role: entry.role.clone(), revision: edit.revision.clone() }
+            let bytes = invitation_request(task.api, "POST", path, std.json.encode(request))?
+            let sent = sent_invitation(bytes, task.org, email)?
+            if sent.workspaceID != .Some(task.workspace.clone()) || sent.role != entry.role { fail invalid_account() }
+            invitation_mail_result(sent)
+        }
+        .Resend(invite) => {
+            if !pending.contains(invite) { fail stale_space_invitation() }
+            let bytes = invitation_request(task.api, "POST", "$path/${invite.id}/resend", "")?
+            let sent = sent_invitation(bytes, task.org, invite.email)?
+            if sent.workspaceID != invite.workspaceID || sent.role != invite.role ||
+               sent.id == invite.id || sent.message != invite.message { fail invalid_account() }
+            invitation_mail_result(sent)
+        }
+        .Revoke(invite) => {
+            if !pending.contains(invite) { fail stale_space_invitation() }
+            let _ = invitation_request(task.api, "DELETE", "$path/${invite.id}", "")?
+            "초대를 취소했습니다."
+        }
+    }
+}
+
+priv fn stale_space_invitation() -> Issue {
+    Issue { message: "초대가 변경되었거나 만료되었습니다. 목록을 다시 읽어 주세요." }
+}

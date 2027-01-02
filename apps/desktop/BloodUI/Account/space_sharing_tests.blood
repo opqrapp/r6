@@ -35,3 +35,24 @@ test "only a newly addressed recipient gets the Google sign-in hint" {
     let conflict = space_sharing_error(issue.clone(), .Some(.Email))
     assert conflict.code == 0 && conflict.logID == 733 && !conflict.message.contains("Google")
 }
+
+test "workspace invites are distinct from organization memberships and ordinary missing targets" {
+    let body = std.bytes.of_str("{\"error\":\"recipient-not-registered\"}")
+    assert account_http_failure(404, body).recipientUnregistered
+    assert !account_http_failure(404, []).recipientUnregistered && !account_http_failure(409, body).recipientUnregistered
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: "기획",
+        workspaceID: .Some(ACCOUNT_SPACE), workspaceName: .Some("발표"), role: "viewer",
+        email: "guest@example.invalid", inviterEmail: "owner@example.invalid",
+        mailStatus: "sent", expiresAt: 10, replacesShares: false
+    }
+    let directory = InvitationDirectory { invitations: [], workspaceInvitations: .Some([invite.clone()]) }
+    assert (try received_invitations(directory.clone(), "")) is .Ok(items) && items == [invite.clone()]
+    assert (try received_invitations(directory, ACCOUNT_TEAM)) is .Err(_)
+    assert (try received_invitations(InvitationDirectory { invitations: [invite.clone()] }, "")) is .Err(_)
+    invite.replacesShares = true
+    assert (try check_invitation(invite, "")) is .Err(_)
+    invite.replacesShares = false
+    invite.role = "admin"
+    assert (try check_invitation(invite, "")) is .Err(_)
+}

@@ -6,7 +6,7 @@ priv enum OrganizationRole { Personal, Admin, Member, Guest }
 @derive(Copy, Eq, std.Json)
 priv enum OrganizationNodeKind {
     Create, Root, Menu, Members, Member, Agents, Agent, NewAgent, Spaces, Space,
-    Invitations, Invitation, Transfers, Transfer
+    Invitations, Invitation, Transfers, Transfer, ServerAdmin
 }
 
 // Expansion and drafts follow the server ID. Mutation commands still use the

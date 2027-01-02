@@ -45,6 +45,7 @@ priv struct SpaceSharing {
 priv struct SpaceEdit {
     revision: str
     command: CommandOp
+    invitation: Option<SpaceInvitation> = .None
     before: Option<SpaceRecipient> = .None
     after: Option<SpaceRecipient> = .None
     manager: Option<AccountOrganization> = .None
@@ -77,7 +78,10 @@ priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bo
     let method = if body.is_empty() { "GET" } else if preview { "POST" } else { "PUT" }
     let bytes = match try account_http(api, method, "workspaces/$id/access", body) {
         .Ok(value) => value
-        .Err(issue) => { fail space_sharing_error(move issue, if body.is_empty() { .None } else { .Some(change) }) }
+        .Err(issue) => {
+            if preview && change == .Email && issue.recipientUnregistered { fail issue }
+            fail space_sharing_error(move issue, if body.is_empty() { .None } else { .Some(change) })
+        }
     }
     let current = account_decode<SpaceSharing>(bytes)?
     if current.revision.len() != 64 || current.access.len() > 160 { fail invalid_account() }
@@ -119,11 +123,13 @@ priv fn access_label(role: str) -> str {
     if role == "editor" { "편집" } else { "보기" }
 }
 
-priv fn space_access_rows(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing) -> OrganizationResult {
+priv fn space_access_rows(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing, notice: str = "")
+        -> OrganizationResult needs { HTTP } fails { Issue } {
     let result = OrganizationResult {}
     let name = if task.org == profile.personal { "나" }
                else if org_member(profile, task.org) is .Some(owner) { organization_title(profile, owner) } else { "" }
     result.rows.push(PanelRow { title: task.space_name.clone(), detail: "관리 · $name", shareKind: .Some(.Workspace) })
+    result.invitationNotice = notice.clone()
     if task.item.is_some() { result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh }) }
     if current.access.is_empty() {
         result.rows.push(PanelRow { title: "추가로 공유한 대상이 없습니다." })
@@ -134,6 +140,7 @@ priv fn space_access_rows(task: OrganizationTask, profile: AccountProfile, curre
         let detail = if entry.organizationID.is_some() { "조직 전체 · $role" } else { "개인 · $role" }
         space_edit_row(mut result, recipient_name(profile, current, entry), detail, move edit)
     }
+    pending_space_rows(mut result, task, current.revision)?
     for op in [CommandOp.WorkspaceRead, CommandOp.WorkspaceWrite] {
         let role = if op == .WorkspaceRead { "보기" } else { "편집" }
         result.rows.push(PanelRow { title: "이메일로 추가 · $role", op, a: value_arg(task.document) })
@@ -249,7 +256,7 @@ priv fn workspace_sharing_panel(key: u64, task: OrganizationTask) -> Organizatio
     }
     let current = read_space_sharing(task.api, task.workspace)?
     require_organization(key)?
-    if op == .WorkspaceAccess || op == .Idle { return space_access_rows(task, profile, current) }
+    if op == .WorkspaceAccess || op == .Idle { return space_access_rows(task, profile, current)? }
     let edit = SpaceEdit { command: op, revision: current.revision.clone() }
     if op == .WorkspaceRead || op == .WorkspaceWrite {
         if task.document != task.query.target { fail invalid_account() }
@@ -275,6 +282,12 @@ priv fn workspace_sharing_panel(key: u64, task: OrganizationTask) -> Organizatio
             edit.command = .ReviewGrant
         }
     }
+    if edit.invitation is .Some(action) {
+        if op == .ReviewGrant { return review_space_invitation(task, move edit)? }
+        if op != .CommitGrant { fail invalid_account() }
+        let notice = commit_space_invitation(key, task, edit, action)?
+        return space_access_rows(task, profile, current, notice)?
+    }
     match edit.command {
         .InspectGrant => inspect_grant(task, profile, current, edit)?
         .ChooseGrant | .ChooseManager => choose_share_group(task, profile, current, edit)
@@ -283,7 +296,7 @@ priv fn workspace_sharing_panel(key: u64, task: OrganizationTask) -> Organizatio
             if edit.preview.is_none() { fail invalid_account() }
             let changes = SpaceSharing { revision: current.revision.clone(), access: space_changes(current, edit)?, preview: edit.preview.clone() }
             let updated = read_space_sharing(task.api, task.workspace, std.json.encode(changes), false, share_change(edit))?
-            space_access_rows(task, profile, updated)
+            space_access_rows(task, profile, updated)?
         }
         .ReviewManager | .CommitManager => manage_space(task, profile, current, move edit)?
         _ => { fail invalid_account() }

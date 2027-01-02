@@ -1,7 +1,7 @@
 namespace outline
 
 @derive(Copy, Eq)
-priv enum OrganizationFilter { All, Admin, Member, Guest }
+priv enum OrganizationFilter { All, Admin, Member, Guest, Server }
 
 // Directory actions expire at refresh. Keep view state by organization UUID only.
 priv struct OrganizationTree {

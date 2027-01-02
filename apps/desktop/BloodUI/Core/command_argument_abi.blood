@@ -47,6 +47,7 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             1 => .OrgFilter(.Admin)
             2 => .OrgFilter(.Member)
             3 => .OrgFilter(.Guest)
+            4 => .OrgFilter(.Server)
             _ => .Invalid(raw)
         }
         .Refresh => optional_flag(raw, .Spaces)

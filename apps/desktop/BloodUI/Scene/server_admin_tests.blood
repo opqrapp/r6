@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn open_server_admin_tab(mut app: Editor, node: OrganizationNode) needs { Store, GlyphMeasure, StoreScript } {
+    let request = PanelRequest { window: app.window, panel: .Organizations, command: .Idle, target: 0,
+                                 text: "", ranges: [], serverAdmin: true }
+    expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(request))
+    reply_store(r#"{"pending":true}"#)
+    assert click_directory(mut app, .OrganizationFilter, .OrgFilter(.Server))
+    assert app.panel_pending && app.shell.orgTree.filter == .Server
+    let data = OrganizationResult {}
+    directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "조직 만들기", op: .NewOrganization, a: .Value(9) })
+    let page = ServerAdminPage { accounts: ["other@example.invalid"], total: 1, mailConfigured: true, serverLogs: true }
+    server_admin_rows(mut data, node, page, app.shell.catalog.spaces)
+    expect_store(.PollPanel, 2, .Panel(.Organizations), "")
+    reply_store(std.json.encode(PanelState { rows: move data.rows }))
+    assert poll_panel(mut app) && !app.panel_pending
+    reflow(mut app)
+}
+
+test "server admin tab checks the account and uses only the ordinary manageable space targets" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert !server_admin_available(app.shell)
+        assert !invoke(mut app, .OrganizationFilter, .OrgFilter(.Server), .None, "")
+        let node = OrganizationNode { kind: .ServerAdmin, accountKey: "account-1" }
+        app.shell.organizations.push(PanelRow { title: "서버 관리", organization: .Some(node.clone()) })
+        app.shell.catalog.spaces = tree_shell_fixture().catalog.spaces.clone()
+        for i in 0..app.shell.catalog.spaces.len() {
+            app.shell.catalog.spaces[i].canShare = app.shell.catalog.spaces[i].id == 12
+        }
+        assert server_admin_available(app.shell)
+        open_server_admin_tab(mut app, node)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame_hits(frame, .Logs) && frame_hits(frame, .ShareSpace)
+        let targets = 0u64
+        for hit in frame.hits {
+            if hit.op == .ShareSpace {
+                assert hit.b == .Value(12) && hit.a == .None
+                targets += 1
+            }
+        }
+        assert targets == 1
+        app.shell.catalog.badge.key = "account-2"
+        assert !server_admin_available(app.shell) && directory_lines(app.shell).is_empty()
+        app.shell.catalog.badge.key = "account-1"
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(r#"{"pending":true}"#)
+        assert click_directory(mut app, .ShareSpace, .None)
+        assert app.shell.space_share is .Some(sheet) && sheet.space == 12 && sheet.mode == .Manage
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "server admin tab retains stopped invites until the full directory checks account and role" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for role in [OrganizationRole.Admin, OrganizationRole.Member] {
+            let app = directory_editor_fixture()
+            let node = OrganizationNode { kind: .ServerAdmin, accountKey: "account-1" }
+            app.shell.organizations.push(PanelRow { title: "서버 관리", organization: .Some(node.clone()) })
+            let pending = WizardRecipient { email: "pending@example.com", role: .Admin, state: .Waiting }
+            let draft = OrganizationWizard { step: .Result, account: "account-1", organization: "4c81e2",
+                                             recipients: [pending], message: "함께해요" }
+            app.shell.orgTree.savedInvites.insert("4c81e2", move draft)
+            open_server_admin_tab(mut app, node)
+            assert app.shell.orgTree.savedInvites.contains("4c81e2")
+            assert !invoke(mut app, .Wizard, .Wizard(.Resume), .Value(3), "")
+
+            expect_directory_write(app, .Idle, 0, "")
+            assert click_directory(mut app, .OrganizationFilter, .OrgFilter(.All))
+            let data = OrganizationResult {}
+            directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "새 조직", op: .NewOrganization, a: .Value(7) })
+            directory_row(mut data, node, .ServerAdmin, PanelRow { title: "서버 관리" })
+            let root = OrganizationNode { id: "4c81e2", role, name: "여백" }
+            directory_row(mut data, root, .Root, PanelRow { title: "여백" })
+            expect_wizard_poll(std.json.encode(PanelState { rows: move data.rows }))
+            assert poll_panel(mut app) && !app.panel_pending
+            reflow(mut app)
+            if role == .Member {
+                assert app.shell.orgTree.savedInvites.is_empty()
+                assert !invoke(mut app, .Wizard, .Wizard(.Resume), .Value(3), "")
+                continue
+            }
+            app.shell.catalog.badge.key = "account-2"
+            assert !invoke(mut app, .Wizard, .Wizard(.Resume), .Value(3), "")
+            app.shell.catalog.badge.key = "account-1"
+            assert click_directory(mut app, .Wizard, .Wizard(.Resume))
+            let w: view OrganizationWizard = app.shell.orgTree.wizard
+            assert w.message == "함께해요" && w.recipients.len() == 1
+            assert w.recipients[0].email == "pending@example.com"
+            assert w.recipients[0].role == .Admin && w.recipients[0].state == .Waiting
+        }
+        assert StoreScript.finish() == 0
+    }
+}

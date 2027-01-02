@@ -82,7 +82,16 @@ priv fn review_space_grant(key: u64, task: OrganizationTask, profile: AccountPro
         result.rows.push(PanelRow { title: recipient_name(profile, current, entry), detail })
     }
     let proposed = SpaceSharing { revision: current.revision.clone(), access: move updated }
-    let preview = read_space_sharing(task.api, task.workspace, std.json.encode(proposed), true, share_change(edit))?
+    let preview = match try read_space_sharing(task.api, task.workspace, std.json.encode(proposed), true, share_change(edit)) {
+        .Ok(value) => value
+        .Err(issue) => {
+            if !issue.recipientUnregistered { fail issue }
+            if edit.before.is_some() { fail space_sharing_error(move issue, .Some(.Email)) }
+            require_organization(key)?
+            edit.invitation = .Some(.Send)
+            return review_space_invitation(task, move edit)?
+        }
+    }
     require_organization(key)?
     let .Some(token) = preview.preview else { fail invalid_account() }
     if token.len() != 64 || preview.revision != current.revision { fail invalid_account() }

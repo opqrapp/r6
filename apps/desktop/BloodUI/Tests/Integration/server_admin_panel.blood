@@ -1,0 +1,47 @@
+namespace outline
+
+priv fn check_server_admin_panel()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let name = "fixture-operator"
+    let _ = fixture_seed(f, f.token, "", name)?
+    fixture_start(mut f)?
+    let api = fixture_account(f, f.token, name)?
+    let peer = fixture_account(f, uuid(), "peer")?
+    assert account_me(peer)?.serverAdmin.is_none()
+    assert (try server_admin_page(peer)) is .Err(issue) && issue.code == 403
+    let profile = account_me(api)?
+    assert profile.serverAdmin == .Some(true)
+    let space = account_default_workspace(api, profile.personal)?
+    let suite = "r6.desktop-tests.server-admin.${uuid()}"
+    defer WorktreeFixture.clear(std.bytes.of_str(suite))
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { api: api.clone(), profile: profile.clone(), suite: suite.clone(), organization: profile.personal.clone(),
+                      phase: "ready", next_id: fixture_worker(), library: load_library(app, api, suite)? }
+    defer release_spaces(mut b)
+    defer organization_cancel(mut b)
+    let directory = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    assert (try fixture_command(directory, .Logs)) is .Err(_)
+    for row in directory.rows { assert row.title != "peer@example.invalid" }
+    let page = fixture_panel(mut b, .Organizations, .Idle, .None, "", 0, .None, true)?
+    assert fixture_command(page, .Logs)?.title == "앱 로그"
+    let account = false
+    for row in page.rows {
+        if row.title == "peer@example.invalid" { account = true }
+    }
+    assert account
+    let target = fixture_command(page, .ShareSpace)?
+    let key = arg_value(target.b)
+    assert key != 0 && b.spaces[space_index(b, key)?].remote == space.id
+    let sharing = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert fixture_command(sharing, .WorkspaceWrite)?.title.contains("이메일로 추가")
+}
+
+test "server admin page loads its live account directory and opens a managed workspace" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+              ChannelStorage, DocumentImages, FindText } {
+        if (try check_server_admin_panel()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

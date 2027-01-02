@@ -59,6 +59,13 @@ test "sharing an unopened workspace keeps the sidebar, selected tab and document
         reply_store(r#"{"rows":[{"title":"확인","op":773,"a":51}]}"#)
         assert invoke(mut app, .Submit, .None, .None, "")
         assert !invoke(mut app, .CommitGrant, .Value(52), .None, "")
+        let confirm = tree_row(shell_frame(app.shell, app.width, app.height), .CommitGrant, 51)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            let repeat = list_event(op, confirm)
+            repeat.a = 2
+            assert dispatch(mut app, repeat, "")
+        }
+        assert !app.panel_pending && app.shell.controls.stop.op == .Dismiss
         expect_share_space(app, 12, .CommitGrant, 51, "")
         reply_store(r#"{"rows":[{"title":"완료"}]}"#)
         assert invoke(mut app, .CommitGrant, .Value(51), .None, "")

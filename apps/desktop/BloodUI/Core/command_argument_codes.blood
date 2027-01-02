@@ -243,6 +243,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
             .Admin => 1
             .Member => 2
             .Guest => 3
+            .Server => 4
         }
         .OrgMembers => 1
         .OrgAgents => 2
