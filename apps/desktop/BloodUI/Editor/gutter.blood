@@ -92,10 +92,23 @@ priv fn draw_guides(mut out: Vec<Draw>, line: Fragment, last: bool, font: f64, d
     }
 }
 
-priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
+priv fn gutter_icon_rect(bullet_x: f64, mid: f64) -> Box {
+    area(bullet_x - 21.0, mid - 6.0, 12.0, 12.0)
+}
+
+priv fn zoom_button_rect(line: Fragment, origin: f64, y: f64) -> Box {
+    let icon = gutter_icon_rect(origin + line.gutter.left - 18.0, y + line.h * 0.5)
+    inset_box(icon, -3.0)
+}
+
+priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool, root: bool = false) {
     let x = line.gutter.left - 18.0
     let mid = y + line.h * 0.5
-    if line.row.folded {
+    if root {
+        out.push(Draw {
+            rect: gutter_icon_rect(x, mid), color: INK, symbol: "arrow.up.left", body: true
+        })
+    } else if line.row.folded {
         let r = 9.0
         out.push(Draw { rect: area(x - r, mid - r, r * 2.0, r * 2.0), color: EDITOR_SECONDARY, radius: r, body: true })
         let inner = 7.0
@@ -103,17 +116,17 @@ priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
             rect: area(x - inner, mid - inner, inner * 2.0, inner * 2.0), color: CANVAS, radius: inner, body: true
         })
     }
-    if hovered {
+    if !root && hovered {
         out.push(Draw { rect: area(x - 9.0, mid - 9.0, 18.0, 18.0), color: INK, opacity: 0.14, radius: 9.0, body: true })
         if line.gutter.expanded || line.row.folded {
             out.push(Draw {
-                rect: area(x - 21.0, mid - 6.0, 12.0, 12.0), color: SECONDARY, body: true,
+                rect: gutter_icon_rect(x, mid), color: SECONDARY, body: true,
                 symbol: if line.row.folded { "plus" } else { "minus" }
             })
         }
     }
     out.push(Draw {
-        rect: area(x - 3.5, mid - 3.5, 7.0, 7.0), color: if line.row.folded { INK } else { SECONDARY },
+        rect: area(x - 3.5, mid - 3.5, 7.0, 7.0), color: if !root && line.row.folded { INK } else { SECONDARY },
         radius: 3.5, body: true
     })
     if line.style == 9 || line.style == 10 {

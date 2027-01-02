@@ -13,7 +13,7 @@ test "editor View grips keep disclosure precedence and the task checkbox on the 
         let left = line.gutter.left
         assert row_grip(line, 0, left - 28.0, mid) == DISCLOSURE_GRIP
         assert row_grip(line, 0, left - 27.0, mid) == BULLET_GRIP
-        assert row_grip(line, line.row.id, left - 18.0, mid) == DISCLOSURE_GRIP
+        assert row_grip(line, line.row.id, left - 18.0, mid) == 0
         assert row_grip(line, line.row.id, left + 9.0, mid) == CHECKBOX_GRIP
         assert row_grip(line, 0, left + 20.0, mid) == 0
     }

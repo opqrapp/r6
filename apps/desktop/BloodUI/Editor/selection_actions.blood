@@ -153,19 +153,26 @@ priv fn format_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
     .Some(f.parts[i].clone())
 }
 
+priv fn append_editor_parts(mut f: ShellFrame, tools: ShellFrame) {
+    let before = f.hits.len()
+    for offset in tools.part_order { f.part_order.push(PartPlacement { before: before + offset.before, ..offset }) }
+    for hit in tools.hits { f.hits.push(hit.clone()) }
+    for p in tools.parts { f.parts.push(p.clone()) }
+}
+
 priv fn editor_controls(app: Editor) -> Option<ShellFrame> {
     if app.shell.space_share.is_some() { return .None }
-    if format_bar(app) is .Some(bar) { return .Some(format_frame(app, bar)) }
-    page_frame(app)
+    let popup: Option<ShellFrame> = if format_bar(app) is .Some(bar) { .Some(format_frame(app, bar)) } else { page_frame(app) }
+    let .Some(f) = zoom_frame(app) else { return move popup }
+    if popup is .Some(tools) {
+        append_editor_parts(mut f, tools)
+        for draw in tools.draws { f.draws.push(draw.clone()) }
+    }
+    .Some(move f)
 }
 
 priv fn interactive_frame(app: Editor) -> ShellFrame {
     let f = shell_frame(app.shell, app.width, app.height)
-    if editor_controls(app) is .Some(tools) {
-        let before = f.hits.len()
-        for offset in tools.part_order { f.part_order.push(PartPlacement { before: before + offset.before, ..offset }) }
-        for hit in tools.hits { f.hits.push(hit.clone()) }
-        for p in tools.parts { f.parts.push(p.clone()) }
-    }
+    if editor_controls(app) is .Some(tools) { append_editor_parts(mut f, tools) }
     f
 }

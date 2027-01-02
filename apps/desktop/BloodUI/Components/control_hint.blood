@@ -41,7 +41,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
         if (button.content != .IconOnly && !is_pin_open(button.op)) || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
            button.x != hit.rect.x || button.y != hit.rect.y || button.w != hit.rect.w || button.h != hit.rect.h { return }
         if (is_navigation_button(button.op) || is_pin_open(button.op)) && (!button.enabled || button.label != p.help) { return }
-        draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
+        draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width, hit.op == .FocusOut)
         return
     }
     let focus: view FocusScope = app.shell.controls
@@ -56,7 +56,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     draw_hint_box(mut out, app, part_rect(button), button.label, width)
 }
 
-priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64) {
+priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64, above: bool = false) {
     let w = std.f64.min(width, app.width - 8.0)
     let style = app.shell.theme.style
     let pad = hint_padding(style)
@@ -64,7 +64,8 @@ priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width
     if w <= pad * 2.0 || app.height < h + 8.0 { return }
     let x = std.f64.max(4.0, std.f64.min(r.x + (r.w - w) * 0.5, app.width - w - 4.0))
     let below = r.y + r.h + 5.0
-    let y = if below + h + 4.0 <= app.height { below } else { std.f64.max(4.0, r.y - h - 5.0) }
+    let y = if (above && r.y >= h + 9.0) || below + h + 4.0 > app.height { std.f64.max(4.0, r.y - h - 5.0) }
+            else { below }
     let rect = area(x, y, w, h)
     if style == .Figma {
         out.push(Draw { rect, radius: 5.0, color: UI3_MENU_SURFACE, floating: true })

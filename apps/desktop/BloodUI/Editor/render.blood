@@ -106,7 +106,7 @@ priv fn draw_run(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, wid
 }
 
 priv fn draw_fragment(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool,
-                      theme: deskui.ThemeStyle = .Desk) {
+                      theme: deskui.ThemeStyle = .Desk, root: bool = false) {
     let style = line.style
     if style == CODE_STYLE {
         if line.first { draw_code_header(mut out, line, width, y, theme) }
@@ -127,7 +127,7 @@ priv fn draw_fragment(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment
             color: SECONDARY, radius: 1.5, body: true
         })
     }
-    if line.first { draw_marker(mut out, line, y, hovered) }
+    if line.first { draw_marker(mut out, line, y, hovered, root) }
     draw_link_buttons(mut out, line, y)
     if line.completed_badge is .Some(box) {
         out.push(Draw {

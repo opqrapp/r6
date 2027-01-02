@@ -17,6 +17,13 @@ priv fn over_control(f: ShellFrame, r: Box) -> bool {
 
 priv fn control_help(s: Shell, p: Part) -> str {
     if !p.enabled || (p.content != .IconOnly && !is_pin_open(p.op)) { return "" }
+    if p.op == .FocusOut {
+        let keys = effective_keys(s)
+        let .Some(i) = binding_index(keys, .FocusOut, .None) else { return p.label.clone() }
+        let key = if keys[i].display.is_empty() { shortcut_label(binding_stroke(keys[i]), true) }
+                  else { binding_label(keys, .FocusOut, .None) }
+        return "줌아웃  $key"
+    }
     if p.op == .Palette { return "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}" }
     p.label.clone()
 }
@@ -51,6 +58,10 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         help = control_help(app.shell, p)
     } else if !entry && page_hit(app, x, y) is .Some(p) {
+        target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
+        help = control_help(app.shell, p)
+    }
+    if !entry && target.is_none() && zoom_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         help = control_help(app.shell, p)
     }

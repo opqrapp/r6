@@ -4,8 +4,8 @@ priv fn inspect_grip(mut path: Inspection, line: Fragment, focus: u64, hover: u6
                     scroll: f64, x: f64, y: f64) -> bool {
     let grip = row_grip(line, focus, x - bounds.x, y - bounds.y + scroll)
     let left = bounds.x + line.gutter.left
-    let top = bounds.y + line.y + line.h * 0.5 - 11.0 - scroll
-    let box = area(left - 29.0, top, 22.0, 22.0)
+    let mid = line.y + (bounds.y - scroll) + line.h * 0.5
+    let box = area(left - 29.0, mid - 11.0, 22.0, 22.0)
     let term = UITerm.Bullet
     if grip == CHECKBOX_GRIP {
         term = .Checkbox
@@ -14,20 +14,26 @@ priv fn inspect_grip(mut path: Inspection, line: Fragment, focus: u64, hover: u6
         if hover != line.row.id { return false }
         term = .Disclosure
         box.x = left - 39.0
-        box.w = if line.row.id == focus { 32.0 } else { 12.0 }
-    } else if grip != BULLET_GRIP { return false }
+        box.w = 12.0
+    } else if grip != BULLET_GRIP {
+        // The focused bullet has no gesture. Inspect only the painted dot.
+        if !line.first || line.row.id != focus { return false }
+        let center = left - 18.0
+        box = area(center - 3.5, mid - 3.5, 7.0, 7.0)
+        if !within(box, x, y) { return false }
+    }
     inspect_add(mut path, term, widget_clip(box, .Some(bounds)))
     true
 }
 
 priv fn inspect_row(mut path: Inspection, layout: Layout, input: Input, bounds: Box,
-                   scroll: f64, x: f64, y: f64) {
+                   scroll: f64, x: f64, y: f64, zoom: Option<Part> = .None) {
     path.detail_missing = true
     if input.base.filtered_empty || layout.lines.is_empty() { return }
-    let i = fragment_at_y(layout, y - bounds.y + scroll)
+    let i = if zoom.is_some() { 0u64 } else { fragment_at_y(layout, y - bounds.y + scroll) }
     let line: view Fragment = layout.lines[i]
     let top = bounds.y + line.y - scroll
-    if !line.header.is_empty() && y < top {
+    if zoom.is_none() && !line.header.is_empty() && y < top {
         let width = std.f64.max(1.0, bounds.w - EDITOR_INSET - line.gutter.left)
         let header = area(bounds.x + line.gutter.left, top - CODE_HEADER, width, CODE_HEADER)
         if within(header, x, y) {
@@ -36,7 +42,7 @@ priv fn inspect_row(mut path: Inspection, layout: Layout, input: Input, bounds: 
         }
         return
     }
-    if y < top || y >= top + line.h { return }
+    if zoom.is_none() && (y < top || y >= top + line.h) { return }
     // Count only the visible rows. Wrapped fragments share a single ordinal.
     let first = fragment_at_y(layout, scroll)
     let ordinal = 1u64
@@ -53,8 +59,19 @@ priv fn inspect_row(mut path: Inspection, layout: Layout, input: Input, bounds: 
         if next.row.id != line.row.id || next.y >= scroll + bounds.h { break }
         bottom = bounds.y + next.y + next.h - scroll
     }
+    // At small text sizes the button can extend beyond the line box.
+    if zoom is .Some(button) {
+        start = std.f64.min(start, button.y)
+        bottom = std.f64.max(bottom, button.y + button.h)
+    }
     let row = area(bounds.x, start, bounds.w, bottom - start)
     inspect_add(mut path, .OutlineRow, widget_clip(row, .Some(bounds)), ordinal)
+    if zoom is .Some(button) {
+        inspect_add(mut path, .ZoomOut, part_rect(button))
+        if !button.enabled { inspect_add(mut path, .Disabled, part_rect(button)) }
+        path.detail_missing = false
+        return
+    }
     if inspect_grip(mut path, line, input.saved.focus, layout.hover_row, bounds, scroll, x, y) {
         path.detail_missing = false
         return
@@ -113,17 +130,18 @@ priv fn inspect_body(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y
                 return
             }
         }
-        inspect_row(mut path, app.layout, app.docs[app.active].input, app.bounds, app.scroll, x, y)
+        inspect_row(mut path, app.layout, app.docs[app.active].input, app.bounds, app.scroll, x, y, zoom_hit(app, x, y))
         return
     }
     for sheet in app.others {
         if !within(sheet.bounds, x, y) { continue }
+        let zoom = zoom_hit(app, x, y)
         if sheet.local is .Some(input) {
-            inspect_row(mut path, sheet.layout, input, sheet.bounds, sheet.scroll, x, y)
+            inspect_row(mut path, sheet.layout, input, sheet.bounds, sheet.scroll, x, y, zoom)
         } else if sheet.index is .Some(index) {
-            inspect_row(mut path, sheet.layout, app.docs[index].input, sheet.bounds, sheet.scroll, x, y)
+            inspect_row(mut path, sheet.layout, app.docs[index].input, sheet.bounds, sheet.scroll, x, y, zoom)
         } else if app.shell.find.target is .Some(target) && target.detached is .Some(doc) {
-            inspect_row(mut path, sheet.layout, doc.input, sheet.bounds, sheet.scroll, x, y)
+            inspect_row(mut path, sheet.layout, doc.input, sheet.bounds, sheet.scroll, x, y, zoom)
         }
         return
     }

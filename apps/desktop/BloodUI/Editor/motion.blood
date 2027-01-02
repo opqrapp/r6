@@ -61,7 +61,11 @@ pub fn motion_clock(h: u64, now: u64, enabled: bool) -> bool {
 
 priv fn change_may_move_rows(app: Editor, e: Event) -> bool {
     if e.op == .CompletionTick { return e.d == 1 && app.completion_fade.is_none() }
-    if e.op == .MouseUp { return app.row_drag.is_some() }
+    if e.op == .FocusOut { return true }
+    if e.op == .MouseUp {
+        if app.shell.held is .Some(button) { return button.op == .FocusOut }
+        return app.row_drag.is_some()
+    }
     if e.op == .Tab || e.op == .KeyStroke { return true }
     if horizontal_move(e) && branch_mode(app.docs[app.active].input) { return true }
     if e.op == .DeleteBackward || e.op == .DeleteForward {
@@ -94,6 +98,9 @@ priv fn immediate_row_edit(doc: Buffer, e: Event) -> bool {
 priv fn animated_dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
     if e.op == .DragTick || e.op == .Blink || e.op == .Autosave || e.op == .ClearEffect { return dispatch(mut app, e, text) }
     if e.op != .Poll { app.motion.recent = .None }
+    // A background button captures its own pane only after the release is validated.
+    if e.op == .MouseUp && app.shell.held is .Some(button) && button.op == .FocusOut &&
+       button.a != value_arg(app.view_tab) { return dispatch(mut app, e, text) }
     if !motion_allowed(app) || immediate_row_edit(app.docs[app.active], e) {
         clear_motion(mut app.motion)
         return dispatch(mut app, e, text)

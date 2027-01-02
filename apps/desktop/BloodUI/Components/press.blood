@@ -32,6 +32,10 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
             app.shell.held = .Some(move p)
             return .Some(true)
         }
+        if !entry && zoom_hit(app, e.x, e.y) is .Some(p) {
+            app.shell.held = .Some(move p)
+            return .Some(true)
+        }
         if !entry && within(displayed_input(app), e.x, e.y) && app.shell.account_menu == .Closed &&
            !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
         let f = if entry { entry_frame(app) } else { shell_frame(app.shell, app.width, app.height) }
@@ -60,6 +64,11 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     if e.op != .MouseUp { return .None }
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return .Some(false) }
     if !held.enabled { return .Some(true) }
+    if held.op == .FocusOut {
+        let .Some(p) = zoom_hit(app, e.x, e.y) else { return .Some(true) }
+        if !release_inside(held, p) { return .Some(true) }
+        return .Some(activate_part(mut app, p))
+    }
     if held.op == .NewPage {
         let .Some(page) = page_frame(app) else { return .Some(true) }
         let .Some(p) = button_at(page, e.x, e.y) else { return .Some(true) }

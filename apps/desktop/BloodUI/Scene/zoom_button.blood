@@ -1,0 +1,78 @@
+namespace outline
+
+// A visit belongs to one tab. Two panes may show the same document and row.
+priv fn zoom_button(mut f: ShellFrame, doc: Buffer, input: Input, layout: Layout, bounds: Box,
+                    scroll: f64, tab: u64, pane: u64, enabled: bool) {
+    let root = input.saved.focus
+    if root == 0 || input.base.filtered_empty || layout.lines.is_empty() { return }
+    let line: view Fragment = layout.lines[0]
+    if !line.first || line.row.id != root { return }
+    let r = zoom_button_rect(line, bounds.x, line.y + (bounds.y - scroll))
+    let visible = widget_clip(r, .Some(bounds))
+    if visible.w <= 0.0 || visible.h <= 0.0 { return }
+    // The icon travels with its row in draw_marker. Only the hover plate is an overlay.
+    if enabled && over_control(f, visible) {
+        f.draws.push(Draw { rect: r, clip: .Some(bounds), color: INK, opacity: if f.pointer.down { 0.18 } else { 0.10 }, radius: 5.0 })
+    }
+    f.group = ui.key("zoom-out").index(doc.id).index(doc.input.version).index(pane).bits
+    let hit = Hit { rect: visible, op: .FocusOut, a: value_arg(tab), b: value_arg(root) }
+    part(mut f, hit, "줌아웃", BUTTON, false, enabled, .IconOnly)
+}
+
+priv fn zoom_frame(app: Editor) -> Option<ShellFrame> {
+    let s: view Shell = app.shell
+    if app.active == 0 || !editable_area(app) || s.field != .Idle || s.menu.mode != .Idle ||
+       s.account_menu != .Closed || s.gallery.active || overlay_mode(s) || s.space_share.is_some() ||
+       shortcut_has_focus(s) || s.attachment_form.is_some() { return .None }
+    let doc: view Buffer = app.docs[app.active]
+    if doc.input.saved.focus == 0 && app.others.is_empty() { return .None }
+    let f = control_frame(s)
+    let enabled = doc.input.mark.is_none()
+    zoom_button(mut f, doc, doc.input, app.layout, app.bounds, app.scroll, app.view_tab, s.active, enabled)
+    for sheet in app.others {
+        if sheet.search { continue }
+        let .Some(i) = sheet.index else { continue }
+        let other: view Buffer = app.docs[i]
+        if sheet.local is .Some(input) {
+            zoom_button(mut f, other, input, sheet.layout, sheet.bounds, sheet.scroll, sheet.tab, sheet.pane, enabled)
+        } else {
+            zoom_button(mut f, other, other.input, sheet.layout, sheet.bounds, sheet.scroll, sheet.tab, sheet.pane, enabled)
+        }
+    }
+    if f.parts.is_empty() { return .None }
+    show_focus(mut f, s.controls)
+    .Some(move f)
+}
+
+priv fn zoom_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
+    let f = zoom_frame(app)?
+    let index = part_at(f.parts, x, y)?
+    if over_presented_popover(app.shell, x, y) { return .None }
+    if format_bar(app) is .Some(bar) && on_format_surface(app, bar, x, y) { return .None }
+    if image_tools(app) is .Some(tools) && within(tools.toolbar, x, y) { return .None }
+    .Some(f.parts[index].clone())
+}
+
+priv fn zoom_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    let tab = arg_value(p.a)
+    let switched = tab != app.view_tab
+    if switched {
+        let .Some((i, _)) = tab_location(app.shell, tab) else { return false }
+        let pane = app.shell.panes[i].id
+        let scroll = for sheet in app.others { if sheet.tab == tab { break sheet.scroll } } else { 0.0 }
+        if !invoke(mut app, .FocusPane, value_arg(pane), .None, "") { return false }
+        restore_clicked_scroll(mut app, tab, scroll)
+        clear_motion(mut app.motion)
+    }
+    if app.active == 0 || app.view_tab != tab || app.docs[app.active].input.saved.focus != arg_value(p.b) {
+        return false
+    }
+    if !switched || !motion_allowed(app) { return invoke(mut app, .FocusOut, .None, .None, "") }
+    let old = capture_rows(app, caret_target(app))
+    if !invoke(mut app, .FocusOut, .None, .None, "") { return false }
+    if motion_allowed(app) && tab == app.view_tab {
+        let event = Event { op: .FocusOut, a: 0, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+        app.motion.rows = plan_rows(app, old, event)
+    }
+    true
+}
