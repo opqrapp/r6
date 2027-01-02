@@ -1,0 +1,261 @@
+namespace outline
+
+priv fn inspect_test_surface(f: ShellFrame, r: Box, x: f64, y: f64) -> Inspection {
+    let path = Inspection {}
+    inspect_add(mut path, .ListRow, r, 1)
+    path.detail_missing = true
+    inspect_elements(mut path, f, InspectSurface { end: f.draws.len() }, x, y)
+    path
+}
+
+test "inspection automatically distinguishes new captions, clipped icons, decoration and empty space" {
+    let f = ShellFrame {}
+    let row = area(10.0, 20.0, 280.0, 32.0)
+    let title = area(16.0, 20.0, 96.0, 32.0)
+    let other = area(120.0, 20.0, 100.0, 32.0)
+    caption(mut f, other, "private metadata", 12.0, INK, false, false)
+    caption(mut f, title, "private title", 12.0, INK, false, false)
+    let clipped = area(120.0, 26.0, 7.0, 16.0)
+    f.draws.push(Draw { rect: area(116.0, 26.0, 16.0, 16.0), clip: .Some(clipped), color: INK, symbol: "lock" })
+    caption(mut f, row, "", 12.0, INK, false, false)
+    f.draws.push(Draw { rect: row, opacity: 0.0, color: INK, picture: 42 })
+    fill_shell(mut f, row, FOCUS, 4.0)
+    let left = inspect_test_surface(f, row, 18.0, 26.0)
+    let right = inspect_test_surface(f, row, 127.0, 26.0)
+    assert left.items[1].rect == title && right.items[1].rect == other
+    assert inspect_name(left.items[1]) == "텍스트 칸 (왼쪽에서 1번째)"
+    assert inspect_name(right.items[1]) == "텍스트 칸 (왼쪽에서 2번째)"
+    let icon = inspect_test_surface(f, row, 126.0, 26.0)
+    assert icon.items[1].term == .Icon && icon.items[1].rect == clipped
+    let gap = inspect_test_surface(f, row, 119.0, 26.0)
+    assert gap.items.len() == 1 && gap.detail_missing && f.parts.is_empty() && f.hits.is_empty()
+}
+
+test "inspection isolates each moving menu from siblings and underlying controls" {
+    let app = sidebar_inspection_editor()
+    let anchor = area(28.0, 160.0, 1.0, 0.0)
+    app.shell.menu = PaneMenu {
+        mode: .PaneChoices, context: .Some(anchor)
+        main: PaneList { index: 0, rows: [
+            PaneItem { title: "private parent", child: true, detail: "private source" }
+        ] }
+        child: PaneList { rows: [PaneItem { title: "private child", op: .NewTab }] }
+    }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let positions = Vec.new<PopoverPosition>()
+    let titles = Vec.new<Box>()
+    for d in frame.draws {
+        if d.inspect == .Some(.MenuTitle) && d.clip is .Some(title) { titles.push(title) }
+        if d.widget is .Popover { group } {
+            positions.push(PopoverPosition { group, rect: d.rect, dy: if positions.is_empty() { -6.0 } else { 5.0 } })
+        }
+    }
+    assert positions.len() == 2 && titles.len() == 2 && frame.parts.len() == 2
+    let first = positions[0]
+    let second = positions[1]
+    present_popovers(mut app.shell, move positions)
+    let detail = sidebar_element(frame, .MenuDetail)
+    let point = Box { y: detail.y + first.dy, ..detail }
+    let path = inspect_point(app, point.x + 10.0, point.y + 1.0)
+    assert path.items.len() == 4 && path.items[1].term == .PaneMenu && path.items[2].term == .MenuItem
+    assert path.items[3].term == .MenuDetail && path.items[3].rect == point
+    assert inspect_gesture(mut app, .Pin, point.x + 10.0, point.y + 1.0) == .None
+    assert inspection_rect(app) == .Some(point) && inspection_crop(app) == .Some(detail)
+    let menus = [first, second]
+    for i in 0..menus.len() {
+        let menu = menus[i]
+        let title = titles[i]
+        let x = title.x + title.w * 0.5
+        let y = title.y + title.h * 0.5 + menu.dy
+        assert inspect_gesture(mut app, .Pin, x, y) == .None
+        let surface = if i == 0 { "작업 창 → 패널 메뉴" } else { "작업 창 → 하위 메뉴" }
+        let row = "${surface} → 메뉴 항목 (위에서 1번째)"
+        assert inspect_copy_text(app.shell.inspector) == "${row} → 메뉴 항목 이름"
+        assert inspection_rect(app) == .Some(Box { y: title.y + menu.dy, ..title })
+        assert inspection_crop(app) == .Some(title)
+        assert inspect_gesture(mut app, .Parent, x, y) == .None
+        let item = part_rect(frame.parts[i])
+        assert inspect_copy_text(app.shell.inspector) == row
+        assert inspection_rect(app) == .Some(Box { y: item.y + menu.dy, ..item })
+        assert inspection_crop(app) == .Some(item)
+        assert inspect_gesture(mut app, .Parent, x, y) == .None
+        assert inspect_copy_text(app.shell.inspector) == surface
+        assert inspection_rect(app) == .Some(displayed_popover(app.shell, menu.group, menu.rect))
+        assert inspection_crop(app) == .Some(menu.rect)
+    }
+    let pad = inspect_point(app, first.rect.x + 2.0, first.rect.y + first.dy + 2.0)
+    assert pad.items.len() == 2 && pad.detail_missing
+    assert !inspection_contains(pad, .TreeRow)
+}
+
+test "inspection identifies both the switch and label of a settings row without toggling" {
+    let app = sidebar_inspection_editor()
+    app.shell.theme.style = .Figma
+    focus_tool(mut app.shell, sidebar_tool(.Settings))
+    let old = app.shell.motion
+    let f = shell_frame(app.shell, app.width, app.height)
+    let count = 0u64
+    for d in f.draws {
+        if !(d.widget is .Switch { placement: .Trailing }) { continue }
+        let r = d.rect
+        let y = r.y + r.h * 0.5
+        let label = inspect_point(app, r.x + 4.0, y)
+        let mark = inspect_point(app, r.x + r.w - 6.0, y)
+        assert inspection_contains(label, .ChoiceLabel) && !inspection_contains(label, .Switch)
+        assert inspection_contains(mark, .Switch) && !inspection_contains(mark, .ChoiceLabel)
+        assert mark.items[mark.items.len() - 1].rect.w == deskui.switch_size(.Figma).w.to_f64()
+        count += 1
+    }
+    assert count == 3 && old == app.shell.motion
+}
+
+test "inspection commands work in the component and profiler windows without activating a control" {
+    provide { Store, GlyphMeasure } {
+        for h in [gallery_open(), profile_open()] {
+            assert editor_action(h, command_code(.Resize), 0, 0, 0, 0, 960.0, 638.0, [])
+            assert editor_action(h, command_code(.InspectUI), 0, 0, 0, 0, 0.0, 0.0, [])
+            assert editor_query(h, 12) == command_code(.InspectUI)
+            assert editor_action(h, command_code(.ClearEffect), 0, 0, 0, 0, 0.0, 0.0, [])
+            let ok = std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+                let profile = app.shell.profile.active
+                let parent: UITerm = if profile { .Profiler } else { .Gallery }
+                let x = if profile { 96.0f64 } else { 132.0f64 }
+                let y = if profile { 70.0f64 } else { 24.0f64 }
+                assert inspect_gesture(mut app, .Pin, x, y) == .None
+                let path: view Inspection = app.shell.inspector.pick
+                inspection_contains(path, parent) && inspection_contains(path, if profile { .ButtonLabel } else { .Caption }) &&
+                    app.shell.profile.span == .Minutes && app.shell.gallery.actions == 0
+            } ?? false
+            assert ok && gallery_close(h)
+        }
+    }
+}
+
+test "inspection tracks the palette title, category and its own input field" {
+    provide { GlyphMeasure } {
+        let app = sidebar_inspection_editor()
+        assert shell_command(mut app.shell, .Palette, .None, .None)
+        let initial = shell_frame(app.shell, app.width, app.height)
+        prepare_palette_labels(mut app.shell, initial)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for term in [UITerm.CommandName, .CommandGroup] {
+            let box = sidebar_element(frame, term)
+            let path = inspect_point(app, box.x + 1.0, box.y + 6.0)
+            assert inspection_contains(path, .Palette) && inspection_contains(path, .ListRow)
+            assert inspection_contains(path, term) && !path.detail_missing
+        }
+        reflow(mut app)
+        let input = inspection_center(app, displayed_input(app))
+        assert inspection_contains(input, .Palette) && inspection_contains(input, .InputField)
+    }
+}
+
+test "inspection follows the toast above a moving live monitor and ignores the search field underneath" {
+    provide { GlyphMeasure } {
+        let app = searching_organization_app()
+        app.shell.left = false
+        app.width = 630.0
+        app.height = 340.0
+        app.shell.live.open = true
+        app.shell.orgTree.notice = "private account details"
+        reflow(mut app)
+        let monitor = live_test_hit(app, .LiveBody)
+        let input = displayed_input(app)
+        let x = input.x + input.w * 0.5
+        let y = input.y + input.h * 0.5
+        assert within(monitor, x, y) && kept_search(app)
+        let covered = inspect_point(app, x, y)
+        assert inspection_contains(covered, .Popover) && !inspection_contains(covered, .InputField)
+        let center = app.width * 0.5
+        let toast = inspect_point(app, center, app.height - 33.0)
+        assert toast.items.len() == 3 && toast.items[1].term == .Toast && toast.items[2].term == .Caption
+        let overlap = app.height - 45.0
+        assert within(monitor, center, overlap)
+        assert inspect_gesture(mut app, .Pin, center, overlap) == .None
+        assert inspection_crop(app) == .Some(toast.items[2].rect)
+        present_popovers(mut app.shell, [PopoverPosition { group: LIVE_CONTROLS, rect: monitor, dy: 3.0 }])
+        assert inspect_gesture(mut app, .Pin, center, overlap + 3.0) == .None
+        let caption = toast.items[2].rect
+        assert inspection_rect(app) == .Some(Box { y: caption.y + 3.0, ..caption })
+        assert inspection_crop(app) == .Some(caption) && kept_search(app)
+    }
+}
+
+test "document find and replace fields copy distinct glossary names and share the find box" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["private term"], 0)
+        find_fixture(mut app, "private term")
+        app.shell.doc_find.expanded = true
+        app.shell.doc_find.replacement = "private draft"
+        reflow(mut app)
+        let f = shell_frame(app.shell, app.width, app.height)
+        let parent = "작업 창 → 편집 패널 → 문서 찾기 상자"
+        let box = tree_row(f, .DocumentFindBackground, 0)
+        let seen = Vec.new<CommandArg>()
+        for p in f.parts {
+            if p.op != .FocusDocumentFind { continue }
+            let x = p.x + p.w * 0.5
+            let y = p.y + p.h * 0.5
+            assert inspect_gesture(mut app, .Pin, x, y) == .None
+            let name = if p.a == .FindField { "찾기 칸" } else { "바꾸기 칸" }
+            assert inspect_copy_text(app.shell.inspector) == "${parent} → ${name}"
+            assert inspection_rect(app) == .Some(part_rect(p)) && inspection_crop(app) == .Some(part_rect(p))
+            assert inspect_gesture(mut app, .Parent, x, y) == .None
+            assert inspect_copy_text(app.shell.inspector) == parent && inspection_crop(app) == .Some(box)
+            seen.push(p.a)
+        }
+        assert seen == [CommandArg.FindField, .ReplaceField]
+    }
+}
+
+test "gallery tab titles and close buttons belong to their visible tab" {
+    provide { GlyphMeasure } {
+        let app = sidebar_inspection_editor()
+        gallery_reset(mut app)
+        let f = shell_frame(app.shell, app.width, app.height)
+        let seen = 0u64
+        for d in f.draws {
+            if d.inspect != .Some(.TabTitle) { continue }
+            let assert .Some(r) = d.clip
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let assert .Some(tab) = shell_hit(f, x, y)
+            assert tab.op == .SelectTab
+            assert inspect_gesture(mut app, .Pin, x, y) == .None
+            seen += 1
+            let parent = "작업 창 → UI 컴포넌트 둘러보기 → 탭 줄 → 탭 (왼쪽에서 ${seen}번째)"
+            assert inspect_copy_text(app.shell.inspector) == "${parent} → 탭 제목"
+            assert inspection_crop(app) == .Some(widget_clip(r, .Some(tab.rect)))
+            assert inspect_gesture(mut app, .Parent, x, y) == .None
+            assert inspect_copy_text(app.shell.inspector) == parent && inspection_crop(app) == .Some(tab.rect)
+        }
+        assert seen == 2
+        let closed = false
+        for p in f.parts {
+            if p.op != .CloseTab { continue }
+            let path = inspection_center(app, part_rect(p))
+            assert inspection_contains(path, .Tab) && inspection_contains(path, .TabClose)
+            closed = true
+        }
+        assert closed
+    }
+}
+
+test "named peer controls use visible order within their parent and popover" {
+    let f = ShellFrame {}
+    let box = area(30.0, 40.0, 300.0, 80.0)
+    let right = area(200.0, 48.0, 24.0, 24.0)
+    let left = area(100.0, 48.0, 24.0, 24.0)
+    part(mut f, Hit { rect: area(40.0, 48.0, 24.0, 24.0), op: .Save }, "behind", BUTTON, false, true)
+    f.group = PAGE_CHOICE
+    part(mut f, Hit { rect: area(60.0, 4.0, 24.0, 24.0), op: .Save }, "outside", BUTTON, false, true)
+    part(mut f, Hit { rect: right, op: .Save }, "private", BUTTON, false, true)
+    part(mut f, Hit { rect: left, op: .Save }, "another", BUTTON, false, true)
+    for r in [left, right] {
+        let path = Inspection {}
+        inspect_add(mut path, .Popover, box)
+        inspect_control(mut path, f, shell_pick(f, r.x + 3.0, r.y + 3.0))
+        assert path.items.len() == 2 && path.items[1].term == .Save
+        assert path.items[1].horizontal && path.items[1].ordinal == (if r == left { 1 } else { 2 })
+    }
+}

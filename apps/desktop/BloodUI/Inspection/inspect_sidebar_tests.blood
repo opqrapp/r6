@@ -1,0 +1,138 @@
+namespace outline
+
+priv fn sidebar_inspection_editor() -> Editor {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.left = true
+    app.width = 1120.0
+    app.height = 744.0
+    app
+}
+
+priv fn sidebar_element(frame: ShellFrame, term: UITerm) -> Box {
+    for draw in frame.draws {
+        if draw.inspect != .Some(term) { continue }
+        if draw.text.is_empty() { return draw.rect }
+        let assert .Some(box) = draw.clip
+        return box
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+test "favorite source inspection follows the drawn cell, preserves its row and never copies private labels" {
+    provide { GlyphMeasure } {
+        let app = sidebar_inspection_editor()
+        focus_tool(mut app.shell, sidebar_tool(.Favorites))
+        app.shell.pins = [
+            PanelRow { title: "비공개", op: .OpenPin, a: .Value(2), b: .Value(41) },
+            PanelRow { title: "색상 결정", op: .OpenBranchPin, a: .Value(2), b: .Value(42),
+                       pinSource: "디자인", pinOwner: "회의록", detail: "노트 › 회의록" }
+        ]
+        let initial = shell_frame(app.shell, app.width, app.height)
+        prepare_pin_labels(mut app.shell, initial)
+        let icon = sidebar_element(initial, .BranchIcon)
+        app.shell.pointer = ControlPointer { x: icon.x, y: icon.y }
+        let f = shell_frame(app.shell, app.width, app.height)
+        let path = sidebar_element(f, .PinPath)
+        let x = path.x + path.w * 0.5
+        let y = path.y + path.h * 0.5
+        let assert .Some(row) = shell_hit(f, x, y)
+        assert row.op == .OpenBranchPin && row.b == .Value(42)
+        assert inspection_contains(inspection_center(app, icon), .BranchIcon)
+        assert inspection_contains(inspect_point(app, path.x - 4.0, y), .TitleCell)
+        let gap = inspect_point(app, path.x - 1.5, y)
+        assert gap.items[gap.items.len() - 1].term == .ListRow
+        assert inspect_gesture(mut app, .Pin, x, y) == .None
+        assert inspection_rect(app) == .Some(path) && !app.shell.inspector.pick.detail_missing
+        let parent = "작업 창 → 왼쪽 사이드바 → 즐겨찾기 패널 → 목록 행 (위에서 2번째)"
+        assert inspect_copy_text(app.shell.inspector) == "${parent} → 출처 경로"
+        assert inspect_gesture(mut app, .Parent, x, y) == .None
+        assert inspection_rect(app) == .Some(row.rect) && inspect_copy_text(app.shell.inspector) == parent
+        assert inspect_gesture(mut app, .Child, x, y) == .None
+        assert inspection_rect(app) == .Some(path)
+        let button = tree_row(f, .RemovePin, 42)
+        let remove = inspection_center(app, button)
+        assert inspection_contains(remove, .RemovePin) && !inspection_contains(remove, .PinPath)
+        assert remove.items[3].term == .ListRow && remove.items[3].ordinal == 2
+        assert remove.items[4].rect == button && !remove.detail_missing
+        assert app.shell.pins.len() == 2
+    }
+}
+
+test "space tree and legacy favorites distinguish item names and icons without a phantom path" {
+    let app = sidebar_inspection_editor()
+    let tree = shell_frame(app.shell, app.width, app.height)
+    for term in [UITerm.CollectionIcon, .DocumentIcon, .FileIcon, .EntryName] {
+        let path = inspection_center(app, sidebar_element(tree, term))
+        assert inspection_contains(path, .TreeRow) && inspection_contains(path, term)
+    }
+    assert shell_command(mut app.shell, .ToggleFavorite, .None, .None)
+    focus_tool(mut app.shell, sidebar_tool(.Favorites))
+    let legacy = shell_frame(app.shell, app.width, app.height)
+    for draw in legacy.draws { assert draw.inspect != .Some(.PinPath) }
+    for term in [UITerm.DocumentIcon, .TitleCell] {
+        let path = inspection_center(app, sidebar_element(legacy, term))
+        assert inspection_contains(path, .FavoritesPanel) && inspection_contains(path, term)
+    }
+}
+
+test "search history, result headings and shortcut rows expose separate display cells" {
+    let app = sidebar_inspection_editor()
+    focus_tool(mut app.shell, sidebar_tool(.Search))
+    app.shell.find.recent = [SearchOptions { term: "비공개", flags: 1 }]
+    search_history(mut app.shell.find)
+    let history = shell_frame(app.shell, app.width, app.height)
+    for term in [UITerm.GroupName, .SearchHistoryIcon, .SearchQuery, .SearchDetail] {
+        let path = inspection_center(app, sidebar_element(history, term))
+        assert inspection_contains(path, .SearchPanel) && inspection_contains(path, term)
+    }
+    app.shell.find = SearchState {
+        options: SearchOptions { term: "본문" }
+        rows: [PanelRow { title: "본문 일부", detail: "상위 폴더", op: .FindResult, b: .Value(9),
+                          excerpt: FindExcerpt { heading: "문서 이름" } }]
+    }
+    let results = shell_frame(app.shell, app.width, app.height)
+    for term in [UITerm.DocumentIcon, .TitleCell, .PinPath, .SearchExcerpt] {
+        let path = inspection_center(app, sidebar_element(results, term))
+        assert inspection_contains(path, .SearchPanel) && inspection_contains(path, term)
+    }
+    app.shell.find.rows[0].excerpt.icon = "lock"
+    let personal = shell_frame(app.shell, app.width, app.height)
+    assert inspection_contains(inspection_center(app, sidebar_element(personal, .PrivateIcon)), .PrivateIcon)
+    app.shell = shortcut_table_fixture()
+    app.shell.key_items[0].fixed = true
+    let shortcuts = shell_frame(app.shell, app.width, app.height)
+    for term in [UITerm.GroupName, .ItemCount, .CommandName, .ShortcutKey, .ShortcutState] {
+        let path = inspection_center(app, sidebar_element(shortcuts, term))
+        assert inspection_contains(path, .Shortcuts) && inspection_contains(path, term)
+    }
+}
+
+test "workspace and folder creation and action menus copy distinct paths under the same tree row" {
+    let app = sidebar_inspection_editor()
+    app.shell = tree_shell_fixture()
+    app.shell.left = true
+    let initial = shell_frame(app.shell, app.width, app.height)
+    let tree = "작업 창 → 왼쪽 사이드바 → 공간 패널 → 공간 트리 → 공간 트리 행"
+    for root in [true, false] {
+        let row = if root { tree_row(initial, .SpaceHeader, 11) } else { tree_row(initial, .ToggleCollection, 1) }
+        app.shell.pointer = ControlPointer { x: row.x + row.w * 0.5, y: row.y + row.h * 0.5 }
+        let f = shell_frame(app.shell, app.width, app.height)
+        let create = creation_button(f, if root { 0 } else { 1 }, 11)
+        let menu = if root { tree_row(f, .SpaceMenu, 11) } else { tree_row(f, .ExplorerMenu, 1) }
+        assert create != menu
+        let parent = if root { "${tree} (위에서 1번째) → 워크스페이스 행" } else { "${tree} (위에서 2번째) → 폴더" }
+        for r in [create, menu] {
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            assert inspect_gesture(mut app, .Pin, x, y) == .None
+            let name = if r == create { "문서·폴더 만들기 메뉴" } else { "공간 트리 행 메뉴" }
+            assert inspect_copy_text(app.shell.inspector) == "${parent} → ${name}"
+            assert inspection_rect(app) == .Some(r) && inspection_crop(app) == .Some(r)
+            assert inspect_gesture(mut app, .Parent, x, y) == .None
+            assert inspect_copy_text(app.shell.inspector) == parent && inspection_crop(app) == .Some(row)
+        }
+    }
+}
