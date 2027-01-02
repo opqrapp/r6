@@ -1,0 +1,44 @@
+namespace outline
+
+@derive(std.Json)
+priv struct BodyMentionRequest { pick: MentionPick, range: CommentRange }
+
+priv fn backend_mention_people(mut b: Backend, document: u64, value: str)
+    -> str needs { Workers, SQLite, AuthHost, RankEntropy } fails { Issue } {
+    let space = current_space(b)?
+    if space.db == 0 { fail invalid_entry() }
+    discussion_source(mut b, space)
+    let item = discussion_item(b, space, document)?
+    if item.personal || item.log.local || !item.writable {
+        if value.is_empty() { return "[]" }
+        fail Issue { message: "이 문서에서는 멘션할 수 없습니다." }
+    }
+    // The regular discussion poll fills the directory after a document switch.
+    discussion_document(mut b.discussions, item.document)
+    let people = discussion_recipients(b.discussions, item)
+    if value.is_empty() { return std.json.encode(people) }
+    let .Ok(request) = try std.json.decode<BodyMentionRequest>(value) else { fail invalid_entry() }
+    if !people.contains(request.pick) { fail Issue { message: "멘션 대상을 다시 선택하세요." } }
+    let mark = request.range
+    if mark.len > u64.MAX - mark.start { fail selection_changed() }
+    let caret = CommentRange { row: mark.row, start: mark.start + mark.len, len: 0 }
+    let action = DiscussionAction {
+        command: .AddComment, document: item.document.clone(), revision: item.revision,
+        row: selected_row(b, document, mark.row), ranges: [caret], pick: .Some(request.pick.clone()),
+        body_mention: .Some(Span { start: mark.start, len: mark.len })
+    }
+    let agent = request.pick.member.agentRevision.is_some()
+    if agent {
+        // Validate before opening the prompt and again in the submission transaction.
+        assert_discussion_write(b, item)?
+        let _ = discussion_capture(b, item, action)?
+    }
+    if b.discussions.actions.len() >= 512 { b.discussions.actions = Map.new<u64, DiscussionAction>() }
+    let key = discussion_key(mut b, move action)
+    if agent { return std.json.encode(key) }
+    errdefer { let _ = b.discussions.actions.remove(key) }
+    let query = PanelRequest { window: 0, panel: .Comments, command: .AssignComment,
+                               target: key, text: "할당", ranges: [caret] }
+    let _ = write_discussion(mut b, item, query, "")?
+    std.json.encode(0u64)
+}
