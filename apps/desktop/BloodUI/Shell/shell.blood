@@ -3,6 +3,8 @@ namespace outline
 @derive(std.Json, Eq)
 priv struct Entry {
     id: u64, parent: u64, kind: u64, name: str, heading: str = ""
+    tabName: str = ""
+    tabPath: str = ""
     excerpt: str = ""
     personal: bool = false
 }

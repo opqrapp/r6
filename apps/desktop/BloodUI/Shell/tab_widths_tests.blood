@@ -9,16 +9,32 @@ test "tab widths preserve short labels and award whole-point remainders from the
     assert fit_tab_widths([166.0, 110.0, 166.0, 110.0], 461.0) == [120.0, 110.0, 121.0, 110.0]
 }
 
-test "overflow clips at 110 points even when a single tab cannot fit" {
+test "three Hangul syllables define the minimum before compression and clipping" {
+    provide { GlyphMeasure } {
+        for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+            let minimum = min_tab_width(style)
+            let s = shell_fixture()
+            s.theme.style = style
+            let frame = control_frame(s)
+            pane_tabs(mut frame, s, s.panes[0], area(0.0, 0.0, 480.0, 40.0))
+            for name in ["글", "한글", "세글자", "네글자다"] {
+                frame.parts[0].label = name.clone()
+                prepare_tab_titles(mut s, frame)
+                let assert .Some(title) = s.tab_titles.lookup(current_tab(s))
+                assert title.visible == name
+                if name == "네글자다" { assert title.ideal > minimum }
+                else { assert title.ideal == minimum }
+            }
+            assert fit_tab_widths([166.0, 130.0], 2.0 * minimum, style) == [minimum, minimum]
+            assert fit_tab_widths([166.0], minimum - 0.5, style) == [minimum]
+            let slots = tab_slots(s, s.panes[0], area(0.0, 0.0, minimum - 2.0, 40.0))
+            assert slots.len() == 1 && slots[0].rect.w == minimum && slots[0].hit.w == minimum - 10.0
+        }
+    }
     assert fit_tab_widths([], 0.0).is_empty()
-    assert fit_tab_widths([166.0, 130.0], 220.0) == [110.0, 110.0]
-    assert fit_tab_widths([166.0, 130.0], 190.0) == [110.0, 110.0]
-    assert fit_tab_widths([166.0], 109.5) == [110.0]
-    let s = shell_fixture()
-    let slots = tab_slots(s, s.panes[0], area(0.0, 0.0, 108.0, 40.0))
-    assert slots.len() == 1 && slots[0].rect.w == 110.0 && slots[0].hit.w == 100.0
-    assert title_width(110.0) == 67.0 && title_width(166.0) == 123.0
-    assert title_width(42.0) == 0.0
+    assert fit_tab_widths([166.0, 130.0], 190.0) == [95.0, 95.0]
+    assert title_width(75.0) == 32.0 && title_width(80.0) == 37.0
+    assert title_width(166.0) == 123.0 && title_width(42.0) == 0.0
 }
 
 test "tab measurement uses both weights independently of selection and clipped hit width" {
@@ -34,7 +50,7 @@ test "tab measurement uses both weights independently of selection and clipped h
         let size = frame.style.font_size().to_f64()
         let regular = GlyphMeasure.caption(std.bytes.of_str(name), size, caption_weight(frame.style, false))
         let selected = GlyphMeasure.caption(std.bytes.of_str(name), size, caption_weight(frame.style, true))
-        let ideal = std.f64.clamp(std.f64.ceil(std.f64.max(regular, selected)) + 43.0, 110.0, 166.0)
+        let ideal = std.f64.clamp(std.f64.ceil(std.f64.max(regular, selected)) + 43.0, MIN_TAB_WIDTH, 166.0)
         for current in [true, false, true] {
             frame.parts[0].selected = current
             prepare_tab_titles(mut s, frame)
@@ -45,7 +61,7 @@ test "tab measurement uses both weights independently of selection and clipped h
         frame.parts[0].label = "A"
         prepare_tab_titles(mut s, frame)
         let assert .Some(short) = s.tab_titles.lookup(id)
-        assert short.ideal == 110.0 && short.visible == "A"
+        assert short.ideal == MIN_TAB_WIDTH && short.visible == "A"
     }
 }
 
@@ -53,7 +69,7 @@ test "selecting a fully visible tab keeps its position at the end of an overflow
     provide { GlyphMeasure } {
         let s = shell_fixture()
         for _ in 0..3 { assert open_tab(mut s, 3, 1, true) }
-        let strip = area(40.0, 0.0, 356.0, 40.0)
+        let strip = area(40.0, 0.0, TAB_ACTION_SPACE + 30.0 + 2.0 * MIN_TAB_WIDTH + 50.0, 40.0)
         let frame = control_frame(s)
         pane_tabs(mut frame, s, s.panes[0], strip)
         prepare_tab_titles(mut s, frame)
@@ -75,7 +91,7 @@ test "scrolling an overflowing tab strip immediately fits newly revealed titles"
         app.shell = shell_fixture()
         app.width = 1120.0
         app.height = 744.0
-        for _ in 0..12 { assert open_tab(mut app.shell, 3, 1, true) }
+        for _ in 0..16 { assert open_tab(mut app.shell, 3, 1, true) }
         let frame = shell_frame(app.shell, app.width, app.height)
         prepare_tab_titles(mut app.shell, frame)
         let strip = frame.strips[0].rect
@@ -86,6 +102,56 @@ test "scrolling an overflowing tab strip immediately fits newly revealed titles"
         let wheel = Event { op: .Scroll, a: 0, b: 20, c: 0, d: 0, x: strip.x + 12.0, y: 1.0 }
         for _ in 0..2 { assert dispatch(mut app, wheel, "") }
         let assert .Some(title) = app.shell.tab_titles.lookup(reveal)
-        assert title.width == 67.0
+        assert title.width == title_width(MIN_TAB_WIDTH)
+    }
+}
+
+test "same named tabs keep their click boundaries across workspaces and show paths only on hover" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        let first = current_tab(app.shell)
+        let leaf = "회의록"
+        let here = "개인  ›  기록  ›  회의록"
+        let away = "프로젝트 기획팀  ›  회의록"
+        app.shell.catalog.entries[2].name = leaf.clone()
+        assert open_tab(mut app.shell, 3, 1, false)
+        let second = current_tab(app.shell)
+        for local in [true, false, true] {
+            app.shell.catalog.workspace = if local { "개인" } else { "프로젝트 기획팀" }
+            app.shell.catalog.entries[0] = if local {
+                Entry { id: 2, parent: 1, kind: 1, name: leaf.clone() }
+            } else {
+                Entry { id: 2, parent: u64.MAX, kind: 1, name: "회의록 · 개인", tabName: leaf.clone(), tabPath: here.clone() }
+            }
+            app.shell.catalog.entries[2] = if local {
+                Entry { id: 3, parent: u64.MAX, kind: 1, name: "회의록 · 프로젝트 기획팀", tabName: leaf.clone(), tabPath: away.clone() }
+            } else {
+                Entry { id: 3, parent: 0, kind: 1, name: leaf.clone() }
+            }
+            assert select_tab(mut app.shell, if local { first } else { second })
+            let initial = shell_frame(app.shell, app.width, app.height)
+            prepare_tab_titles(mut app.shell, initial)
+            let frame = shell_frame(app.shell, app.width, app.height)
+            let start = frame.strips[0].rect.x + 4.0
+            for id in [first, second] {
+                let r = tree_row(frame, .SelectTab, id)
+                assert r.w == MIN_TAB_WIDTH && r.x == start
+                start += r.w
+                let assert .Some(title) = app.shell.tab_titles.lookup(id)
+                assert title.full == leaf
+                let x = r.x + 12.0
+                let y = r.y + 10.0
+                assert track_controls(mut app, x, y, false)
+                assert reveal_control_hint(mut app, x, y)
+                let out = Vec.new<Draw>()
+                draw_control_hint(mut out, app, frame.parts)
+                assert !out.is_empty() && out[out.len() - 1].text == if id == first { here } else { away }
+            }
+        }
+        app.shell.catalog.entries[2].tabPath = "다른 위치"
+        let changed = shell_frame(app.shell, app.width, app.height)
+        let stale = Vec.new<Draw>()
+        draw_control_hint(mut stale, app, changed.parts)
+        assert stale.is_empty()
     }
 }

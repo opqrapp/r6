@@ -58,3 +58,31 @@ test "catalog snapshots reuse sorted rows until external writes, private changes
         if (try exercise_catalog_index()) is .Err(error) { std.test.fail_msg(error.message) }
     }
 }
+
+test "inactive tabs preserve document names and show their workspace and nested collections" {
+    let outer = WorkspaceEntry { id: "a", name: "회의", kind: "folder" }
+    let inner = WorkspaceEntry { id: "b", name: "주간", kind: "folder", parent: .Some("a") }
+    let doc = WorkspaceEntry { id: "c", name: "계획 · 초안", kind: "document", parent: .Some("b"), personal: true }
+    let index = workspace_index([outer, inner, doc.clone()])
+    let space = Workspace { id: "w", name: "공간 · 팀", root: "", db: 0, key: 1 }
+    let entry = inactive_tab_entry(9, space, index, doc)
+    assert entry.id == 9 && entry.parent == u64.MAX && entry.personal
+    assert entry.name == "계획 · 초안 · 공간 · 팀" && entry.tabName == "계획 · 초안"
+    assert entry.tabPath == "공간 · 팀  ›  회의  ›  주간  ›  계획 · 초안"
+    doc.parent = .None
+    assert inactive_tab_entry(9, space, workspace_index([doc.clone()]), doc).tabPath == "공간 · 팀  ›  계획 · 초안"
+}
+
+test "document grants hide the workspace and parent in both active and inactive tab paths" {
+    provide { Defaults } {
+        let space = Workspace { id: "w", name: "비공개 공간", root: "", db: 0, key: 1, grant: "d" }
+        let folder = WorkspaceEntry { id: "f", name: "비공개 폴더", kind: "folder" }
+        let doc = WorkspaceEntry { id: "d", name: "초대장", kind: "document", parent: .Some("f") }
+        let index = workspace_index([folder, doc.clone()])
+        let inactive = inactive_tab_entry(9, space, index, doc)
+        assert inactive.tabName == "초대장" && inactive.tabPath == "공유받은 문서  ›  초대장"
+        let b = Backend {}
+        let (active, _) = explorer_items(mut b, space, [doc])
+        assert active.len() == 1 && active[0].tabPath == inactive.tabPath
+    }
+}

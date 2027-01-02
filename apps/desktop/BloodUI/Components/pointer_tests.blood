@@ -84,7 +84,7 @@ test "workspace icons show hints while labeled buttons and rows keep their actio
         let checked = 0u64
         let rows = 0u64
         for p in frame.parts {
-            if !p.enabled { continue }
+            if !p.enabled || p.role == TAB_ITEM { continue }
             let x = p.x + p.w * 0.5
             let y = p.y + p.h * 0.5
             let .Some(hit) = shell_hit(frame, x, y) else { continue }
@@ -268,5 +268,28 @@ test "a long tree label keeps the full name on hover and keyboard focus without 
         help.clear()
         draw_control_hint(mut help, app, focused.parts)
         assert help.len() == 2 && help[1].text == name
+    }
+}
+
+test "long tab hints wrap the complete path within the window" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.width = 320.0
+        let path = std.text.join(Vec.filled<str>(10, "한글 모음 👩‍💻"), " › ")
+        let rect = area(120.0, 3.0, 110.0, 30.0)
+        let hit = Hit { rect, op: .SelectTab, a: value_arg(current_tab(app.shell)) }
+        app.shell.pointer = ControlPointer { help: path.clone(), target: .Some(hit) }
+        assert reveal_control_hint(mut app, 150.0, 15.0)
+        let p: view ControlPointer = app.shell.pointer
+        let out = Vec.new<Draw>()
+        draw_hint_box(mut out, app, rect, p.help, p.hint_width, p.hint_lines)
+        assert out.len() > 2 && out[0].rect.w == 312.0
+        let lines = Vec.new<str>()
+        for draw in out {
+            if draw.text.is_empty() { continue }
+            assert search_width(draw.text, draw.size, draw.face) <= draw.rect.w
+            lines.push(draw.text.clone())
+        }
+        assert lines.len() > 1 && std.text.join(lines, "") == path
     }
 }

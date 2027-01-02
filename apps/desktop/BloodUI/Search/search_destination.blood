@@ -136,7 +136,8 @@ priv fn read_find_target(mut b: Backend, space: Workspace, id: str, opening: boo
     check_search_binding(space, source)?
     if !space.grant.is_empty() && space.grant != id { fail find_revoked() }
     let entries = db_explorer_entries(space)?
-    let .Some(item) = workspace_index(entries).lookup(id) else { fail find_changed() }
+    let index = workspace_index(entries)
+    let .Some(item) = index.lookup(id) else { fail find_changed() }
     if item.kind != "document" { fail find_changed() }
     let store = if item.personal { personal_store(space)? } else { space.clone() }
     let db = store.db
@@ -147,7 +148,8 @@ priv fn read_find_target(mut b: Backend, space: Workspace, id: str, opening: boo
     if private_closing(version) { fail find_changed() }
     let rows = db_rows(db, id)?
     let messages = comment_snapshot(db)?.messages
-    let now = search_local_document(source, item, item.name.clone(), rows, messages, version)?
+    let path = workspace_tab_path(source.title, source.grant, index, item)
+    let now = search_local_document(source, item, move path, rows, messages, version)?
     let handle = if opening { handle_for(mut b, space.key, id) } else { b.handles.lookup("${space.key}:$id") ?? 0 }
     let doc = desktop_document(rows, item.revision)?
     if handle != 0 && b.documents.get_view(handle) is .Some(existing) {

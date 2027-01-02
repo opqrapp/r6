@@ -43,7 +43,7 @@ priv fn drop_site(s: Shell, w: f64, h: f64, x: f64, y: f64) -> Option<DropSite> 
     let geometry = pane_geometry(s, body)
     let f = control_frame(s)
     let tabs = toolbar(mut f, s, w, body)
-    let scale = scale_title_strips(geometry, body, tabs)
+    let scale = scale_title_strips(geometry, body, tabs, f.style)
     for node in geometry {
         if node.divider.is_some() { continue }
         let rect = node.rect

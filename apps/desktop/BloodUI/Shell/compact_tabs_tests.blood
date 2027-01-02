@@ -52,14 +52,14 @@ test "a 660pt editor keeps two whole tabs per split on the title row" {
         assert range.count == 2 && range.first == 0
         for j in 0..2 {
             let id = pane.tabs[j].id
-            let x = strip.x + 4.0 + j.to_f64() * 110.0
+            let x = strip.x + 4.0 + j.to_f64() * MIN_TAB_WIDTH
             let assert .Some(hit) = shell_hit(f, x + 3.0, 20.0)
             assert hit.op == .SelectTab && hit.a == .Value(id)
-            assert hit.rect.x == x && hit.rect.w == 110.0
+            assert hit.rect.x == x && hit.rect.w == MIN_TAB_WIDTH
             let assert .Some(drop) = drop_site(s, width, 744.0, x + 3.0, 20.0)
             assert drop.strip && drop.pane == pane.id && drop.before == id
         }
-        let end = strip.x + 4.0 + 2.0 * 110.0
+        let end = strip.x + 4.0 + 2.0 * MIN_TAB_WIDTH
         let assert .Some(close) = shell_hit(f, end - 14.0, 20.0)
         assert close.op == .CloseTab && close.a == .Value(pane.tab)
         assert unclaimed(f, end + 10.0, 20.0)
@@ -70,16 +70,19 @@ test "a 660pt editor keeps two whole tabs per split on the title row" {
     assert s.active == s.panes[0].id
     assert_split_buttons(shell_frame(s, width, 744.0), s.active)
 
-    // With sharing visible, only the right pane falls below the two-tab threshold.
+    // Only the right pane loses room for a third tab when sharing appears.
+    assert open_tab(mut s, 2, s.panes[0].id, true)
+    assert open_tab(mut s, 3, s.panes[1].id, true)
+    assert select_tab(mut s, left_tab)
     s.catalog.synced = true
-    let narrow = shell_frame(s, width - 50.0, 744.0)
+    let narrow = shell_frame(s, width, 744.0)
     let right = narrow.strips[1]
     assert narrow.strips[0].rect.y == 0.0 && right.rect.y == 0.0
     let before = tab_range(s.panes[1], right.rect)
-    assert tab_range(s.panes[0], narrow.strips[0].rect).count == 2
-    assert before.count == 1 && before.first == 1
+    assert tab_range(s.panes[0], narrow.strips[0].rect).count == 3
+    assert before.count == 2 && before.first == 1
     assert scroll_tabs(mut s, right, 1.0)
-    assert tab_range(s.panes[1], right.rect).first == 0 && s.panes[1].tab == s.panes[1].tabs[1].id
+    assert tab_range(s.panes[1], right.rect).first == 0 && s.panes[1].tab == s.panes[1].tabs[2].id
 }
 
 test "a vertical split keeps its lower strip local when the top pair is narrow" {
@@ -136,7 +139,9 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
         app.shell.dock.other.width = 232.0
         assert move_icon(mut app.shell, 3, true, 0)
         assert open_tab(mut app.shell, 3, app.shell.active, true)
+        assert open_tab(mut app.shell, 2, app.shell.active, true)
         assert split_pane(mut app.shell, .Right)
+        assert open_tab(mut app.shell, 3, app.shell.active, true)
         assert open_tab(mut app.shell, 2, app.shell.active, true)
         assert shell_command(mut app.shell, .Search, .None, .None)
         let frame = shell_frame(app.shell, app.width, app.height)
@@ -162,7 +167,7 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
         wheel.y = 12.0
         assert dispatch(mut app, wheel, "")
         assert tab_range(app.shell.panes[0], left).first == 0
-        for pane in app.shell.panes { assert pane.tab == pane.tabs[1].id }
+        for pane in app.shell.panes { assert pane.tab == pane.tabs[2].id }
         wheel.y = -12.0
         assert dispatch(mut app, wheel, "")
         let first = app.shell.panes[0].tabs[0].id
@@ -179,19 +184,21 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
     }
 }
 
-test "190pt of tab space reveals either clipped neighbor on selection without a close action" {
+test "a narrow strip reveals either clipped neighbor on selection without a close action" {
     provide { GlyphMeasure } {
         let s = shell_fixture()
         let left = current_tab(s)
         assert open_tab(mut s, 3, 1, false)
         let right = current_tab(s)
-        let strip = area(40.0, 0.0, 276.0, 40.0)
-        assert tab_strip_space(strip) == 190.0
+        let visible = MIN_TAB_WIDTH - 30.0
+        let space = MIN_TAB_WIDTH + visible
+        let strip = area(40.0, 0.0, space + TAB_ACTION_SPACE + 30.0, 40.0)
+        assert tab_strip_space(strip) == space
         for next in [left, right, left] {
             let selected = current_tab(s)
-            let x: f64 = if next == left { 44.0 } else { 154.0 }
-            let full: f64 = if next == left { 124.0 } else { 44.0 }
-            s.pointer = ControlPointer { x: x + 65.0, y: 20.0 }
+            let x: f64 = if next == left { 44.0 } else { 44.0 + MIN_TAB_WIDTH }
+            let full: f64 = if next == left { 44.0 + visible } else { 44.0 }
+            s.pointer = ControlPointer { x: x + visible - 15.0, y: 20.0 }
             let before = control_frame(s)
             pane_tabs(mut before, s, s.panes[0], strip)
             prepare_tab_titles(mut s, before)
@@ -199,13 +206,13 @@ test "190pt of tab space reveals either clipped neighbor on selection without a 
             pane_tabs(mut f, s, s.panes[0], strip)
             let assert .Some(clipped) = shell_hit(f, s.pointer.x, s.pointer.y)
             assert clipped.op == .SelectTab && clipped.a == value_arg(next)
-            assert clipped.rect.x == x && clipped.rect.w == 80.0
+            assert clipped.rect.x == x && clipped.rect.w == visible
             let assert .Some(title) = s.tab_titles.lookup(next)
-            assert title.width == 67.0
+            assert title.width == title_width(MIN_TAB_WIDTH)
             let assert .Some(active) = shell_hit(f, full + 5.0, 20.0)
             assert active.op == .SelectTab && active.a == value_arg(selected)
-            assert active.rect.x == full && active.rect.w == 110.0
-            let assert .Some(close) = shell_hit(f, full + 95.0, 20.0)
+            assert active.rect.x == full && active.rect.w == MIN_TAB_WIDTH
+            let assert .Some(close) = shell_hit(f, full + MIN_TAB_WIDTH - 15.0, 20.0)
             assert close.op == .CloseTab && close.a == active.a
             for part in f.parts {
                 if part.op == .CloseTab { assert part.a == active.a }
@@ -214,10 +221,10 @@ test "190pt of tab space reveals either clipped neighbor on selection without a 
                 if draw.symbol == "xmark" { assert within(close.rect, draw.rect.x, draw.rect.y) }
                 if draw.text == title.visible {
                     let assert .Some(clip) = draw.clip
-                    assert clip.x >= x && clip.x + clip.w <= x + 80.0
+                    assert clip.x >= x && clip.x + clip.w <= x + visible
                 }
             }
-            assert unclaimed(f, 43.0, 20.0) && unclaimed(f, 235.0, 20.0)
+            assert unclaimed(f, 43.0, 20.0) && unclaimed(f, 45.0 + space, 20.0)
             assert shell_command(mut s, clipped.op, clipped.a, clipped.b)
             assert current_tab(s) == next
         }
@@ -228,6 +235,7 @@ test "measured tab boundaries stay put through selection, hover and pinning a pr
     provide { GlyphMeasure } {
         let s = shell_fixture()
         s.catalog.entries[0].name = "1234567890123"
+        s.catalog.entries[2].name = "책"
         let medium = current_tab(s)
         assert open_tab(mut s, 3, 1, false)
         let short = current_tab(s)
@@ -238,7 +246,7 @@ test "measured tab boundaries stay put through selection, hover and pinning a pr
         prepare_tab_titles(mut s, initial)
         let assert .Some(title) = s.tab_titles.lookup(medium)
         let w = std.f64.ceil(std.f64.max(title.regular, title.selected)) + 43.0
-        assert w > 110.0 && w < 166.0
+        assert w > MIN_TAB_WIDTH && w < MAX_TAB_WIDTH
         for selected in [short, medium] {
             assert select_tab(mut s, selected)
             for hover in [false, true] {
@@ -249,7 +257,7 @@ test "measured tab boundaries stay put through selection, hover and pinning a pr
                 let assert .Some(first) = shell_hit(f, 20.0, 20.0)
                 assert first.a == value_arg(medium) && first.rect.w == w
                 let assert .Some(second) = shell_hit(f, 14.0 + w, 20.0)
-                assert second.a == value_arg(short) && second.rect.w == 110.0
+                assert second.a == value_arg(short) && second.rect.w == MIN_TAB_WIDTH
                 let assert .Some(end) = shell_hit(f, 14.0 + w - 15.0, 20.0)
                 assert end.op == if hover || selected == medium { .CloseTab } else { .SelectTab }
             }

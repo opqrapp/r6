@@ -34,7 +34,9 @@ test "search paints the permanent tab in its split and restores both panes on es
     assert pane_geometry(s, area(0.0, 0.0, 900.0, 540.0))[0].id == right
     assert shell_frame(s, 1400.0, 800.0).panes[0].search && s.active == left
     s.zoom = false
-    s.find.target = .Some(find_tab_fixture(8))
+    let preview = find_tab_fixture(8)
+    preview.tabPath = "연구  ›  노트  ›  일치"
+    s.find.target = .Some(move preview)
     let other = shell_frame(s, 1400.0, 800.0)
     assert other.panes.len() == 2 && other.panes[0].search && other.panes[1].id == right
     assert other.panes[1].tab == existing && find_display_pane(s) == left
@@ -48,6 +50,7 @@ test "search paints the permanent tab in its split and restores both panes on es
     for part in other.parts {
         if part.role == TAB_ITEM && part.op == .Submit {
             assert part.selected && part.label == "일치"
+            assert control_help(s, part) == "연구  ›  노트  ›  일치"
             temporary += 1
         }
     }

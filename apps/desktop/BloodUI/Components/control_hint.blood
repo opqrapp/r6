@@ -8,6 +8,12 @@ priv fn hint_face(style: deskui.ThemeStyle) -> u64 {
     if style == .Figma { caption_weight(style, false) } else { 14 }
 }
 
+priv const HINT_LINE_HEIGHT: f64 = 15.0
+
+priv fn hint_height(style: deskui.ThemeStyle) -> f64 {
+    if style == .Figma { 24.0 } else { 22.0 }
+}
+
 priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { GlyphMeasure } {
     if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != .Idle { return false }
     let p: view ControlPointer = app.shell.pointer
@@ -15,6 +21,15 @@ priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { Gly
     if p.down || p.help.is_empty() || !view_contains(hit.rect, x, y) { return false }
     let style = app.shell.theme.style
     let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(p.help), 11.0, hint_face(style))) + 2.0 * hint_padding(style)
+    let lines = Vec.new<str>()
+    if (hit.op == .SelectTab || hit.op == .Submit) && width > app.width - 8.0 {
+        let room = app.width - 8.0 - 2.0 * hint_padding(style)
+        let extra = app.height - 8.0 - hint_height(style)
+        if room <= 0.0 || extra < 0.0 { return false }
+        let limit = 1.0 + std.f64.floor(extra / HINT_LINE_HEIGHT)
+        lines = panel_wrap(p.help, room, 11.0, hint_face(style), limit.to_u64())
+    }
+    app.shell.pointer.hint_lines = move lines
     app.shell.pointer.hint_width = width
     true
 }
@@ -38,8 +53,14 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
         // A layout change can replace an icon without a mouse-moved event.
         let .Some(i) = action_at(parts, p.x, p.y) else { return }
         let button: view Part = parts[i]
-        if (button.content == .Standard && !is_pin_open(button.op)) || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
+        if button.op != hit.op || button.a != hit.a || button.b != hit.b ||
            button.x != hit.rect.x || button.y != hit.rect.y || button.w != hit.rect.w || button.h != hit.rect.h { return }
+        if button.role == TAB_ITEM {
+            if control_help(app.shell, button) != p.help { return }
+            draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width, p.hint_lines)
+            return
+        }
+        if button.content == .Standard && !is_pin_open(button.op) { return }
         if (button.content == .LongName || is_navigation_button(button.op) || is_pin_open(button.op)) && (!button.enabled || button.label != p.help) { return }
         draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
         return
@@ -57,11 +78,13 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     draw_hint_box(mut out, app, part_rect(button), button.label, width)
 }
 
-priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64) {
+priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64, lines: Vec<str> = []) {
     let w = std.f64.min(width, app.width - 8.0)
     let style = app.shell.theme.style
     let pad = hint_padding(style)
-    let h = if style == .Figma { 24.0 } else { 22.0 }
+    let base = hint_height(style)
+    let count = std.num.max(1u64, lines.len())
+    let h = base + (count.to_f64() - 1.0) * HINT_LINE_HEIGHT
     if w <= pad * 2.0 || app.height < h + 8.0 { return }
     let x = std.f64.max(4.0, std.f64.min(r.x + (r.w - w) * 0.5, app.width - w - 4.0))
     let below = r.y + r.h + 5.0
@@ -73,9 +96,13 @@ priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width
         out.push(Draw { rect, radius: 5.0, color: BORDER, floating: true })
         out.push(Draw { rect: inset_box(rect, 1.0), radius: 4.0, color: POPOVER, floating: true })
     }
-    out.push(Draw {
-        rect: area(x + pad, y + h * 0.5 + 4.0, w - 2.0 * pad, 0.0), text: label.clone(),
-        color: if style == .Figma { UI3_MENU_INK } else { INK }, face: hint_face(style),
-        size: 11.0, clip: .Some(rect), floating: true
-    })
+    for i in 0..count {
+        let baseline = y + base * 0.5 + 4.0 + i.to_f64() * HINT_LINE_HEIGHT
+        out.push(Draw {
+            rect: area(x + pad, baseline, w - 2.0 * pad, 0.0),
+            text: if lines.is_empty() { label.clone() } else { lines[i].clone() },
+            color: if style == .Figma { UI3_MENU_INK } else { INK }, face: hint_face(style),
+            size: 11.0, clip: .Some(rect), floating: true
+        })
+    }
 }

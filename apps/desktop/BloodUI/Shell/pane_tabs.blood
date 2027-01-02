@@ -3,12 +3,12 @@ namespace outline
 priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64, mode: CommandArg = .None) -> bool {
     let .Some(i) = pane_index(s, arg_value(strip.a)) else { return false }
     if delta == 0.0 { return true }
-    let range = tab_range(s.panes[i], strip.rect)
+    let range = tab_range(s.panes[i], strip.rect, s.theme.style)
     let length = s.panes[i].tabs.len()
     let selected = s.panes[i].tab
     if s.field == .Search && find_display_pane(s) == s.panes[i].id && s.find.target is .Some(target) {
         let display = find_tab_display(s.panes[i], target.document)
-        range = tab_range(display, strip.rect)
+        range = tab_range(display, strip.rect, s.theme.style)
         length = display.tabs.len()
         selected = display.tab
     }
@@ -45,11 +45,11 @@ priv struct TabHeaderView {
     italic: bool
 }
 
-priv fn tab_header_view(s: Shell, p: Pane, tab: Tab, counts: Map<str, u64>, slot: TabSlot, hover: bool) -> TabHeaderView {
+priv fn tab_header_view(s: Shell, p: Pane, tab: Tab, slot: TabSlot, hover: bool) -> TabHeaderView {
     let current = tab.id == p.tab
     let temporary = tab.id == 0
     let name = if temporary && s.find.target is .Some(target) { target.title.clone() }
-               else { pane_tab_name(s, tab.document, counts) }
+               else { pane_tab_name(s, tab.document) }
     let closable = slot.hit.w >= slot.rect.w && slot.rect.w >= 52.0 && (current || hover)
     TabHeaderView {
         title: name
@@ -70,7 +70,7 @@ priv fn tab_close(mut f: ShellFrame, command: PanelCommand, r: Box, center: f64)
 
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot, center: f64) {
     let r = slot.rect
-    let item = tab_header_view(s, p, tab, f.name_counts, slot, over_control(f, slot.hit))
+    let item = tab_header_view(s, p, tab, slot, over_control(f, slot.hit))
     let current = item.state != .Unselected
     let h = if f.style == .Figma { 24.0 } else { 28.0 }
     let plate = area(r.x + 2.0, center - h * 0.5, r.w - 4.0, h)
@@ -132,5 +132,5 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
             for j in first..f.draws.len() { f.draws[j].opacity *= 0.65 }
         }
     }
-    if !split_in_header(strip) { tab_buttons(mut f, s, p.id, strip) }
+    if !split_in_header(strip, f.style) { tab_buttons(mut f, s, p.id, strip) }
 }

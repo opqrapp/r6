@@ -72,13 +72,15 @@ test "a narrow right dock yields the full title row to navigation, drag space an
     assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w == share.x - 6.0
     let popup = account_bounds(s, 630.0)
     assert popup.x + popup.w == account.x + account.w && popup.y == 40.0
-    for synced in [true, false] {
-        s.catalog.synced = synced
-        let width = if synced { 669.0f64 } else { 632.0f64 }
-        assert shell_layout(s, width - 1.0, 540.0).main.y == TITLE_BAR_HEIGHT
-        assert shell_layout(s, width, 540.0).main.y == 0.0 && s.side_width == 310.0
-        assert shell_frame(s, width, 540.0).strips[0].rect.w == MIN_TAB_STRIP
-    }
+    let minimum = min_tab_strip(s.theme.style)
+    let width = s.side_width + TITLE_TABS_START + minimum + TITLE_SHARE_SPACE + 6.0
+    assert shell_layout(s, width - 1.0, 540.0).main.y == TITLE_BAR_HEIGHT
+    assert shell_layout(s, width, 540.0).main.y == 0.0 && s.side_width == 310.0
+    assert shell_frame(s, width, 540.0).strips[0].rect.w == minimum
+    // Without the share button the 320pt editor minimum already fits a whole tab.
+    s.catalog.synced = false
+    assert shell_layout(s, 630.0, 540.0).main.y == 0.0
+    assert shell_frame(s, 630.0, 540.0).strips[0].rect.w >= minimum
 }
 
 test "a replaced destination cannot activate or keep a stale tooltip" {

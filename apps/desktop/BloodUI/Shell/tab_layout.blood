@@ -1,21 +1,31 @@
 namespace outline
 
-priv const MIN_TAB_WIDTH: f64 = 110.0
+// Three Hangul syllables in NanumSquare Neo occupy 31.284pt at 11pt
+// and 36.972pt at 13pt. Round up before reserving the close button.
+priv const MIN_TAB_WIDTH: f64 = TAB_TITLE_SPACE + 32.0
+
+priv fn min_tab_width(style: deskui.ThemeStyle) -> f64 {
+    if style == .Figma { MIN_TAB_WIDTH } else { TAB_TITLE_SPACE + 37.0 }
+}
+
 priv const MAX_TAB_WIDTH: f64 = 166.0
 
 // Reserve two split buttons and the trailing margin, or move them to the
 // header if there isn't enough room for one whole tab beside them.
 priv const TAB_ACTION_SPACE: f64 = 56.0
-priv const MIN_TAB_STRIP: f64 = TAB_ACTION_SPACE + MIN_TAB_WIDTH + 8.0
-
-priv fn split_in_header(strip: Box) -> bool {
-    strip.y == 0.0 && strip.w < MIN_TAB_STRIP
+priv fn min_tab_strip(style: deskui.ThemeStyle) -> f64 {
+    TAB_ACTION_SPACE + min_tab_width(style) + 8.0
 }
 
-priv fn tab_strip_space(strip: Box) -> f64 {
-    let available = strip.w - if split_in_header(strip) { 0.0 } else { TAB_ACTION_SPACE }
+priv fn split_in_header(strip: Box, style: deskui.ThemeStyle) -> bool {
+    strip.y == 0.0 && strip.w < min_tab_strip(style)
+}
+
+priv fn tab_strip_space(strip: Box, style: deskui.ThemeStyle = .Figma) -> f64 {
+    let minimum = min_tab_width(style)
+    let available = strip.w - if split_in_header(strip, style) { 0.0 } else { TAB_ACTION_SPACE }
     // Give up window drag space when that makes room for one or two full tabs.
-    let needed = if available >= 2.0 * MIN_TAB_WIDTH + 8.0 { 2.0 * MIN_TAB_WIDTH } else { MIN_TAB_WIDTH }
+    let needed = if available >= 2.0 * minimum + 8.0 { 2.0 * minimum } else { minimum }
     let margin = if strip.y == 0.0 { std.f64.clamp(available - needed, 8.0, 30.0) } else { 8.0 }
     std.f64.max(0.0, std.f64.floor(available - margin))
 }
@@ -25,8 +35,8 @@ priv fn tab_strip_space(strip: Box) -> f64 {
 @derive(Copy)
 priv struct TabRange { first: u64, count: u64 }
 
-priv fn tab_range(p: Pane, strip: Box) -> TabRange {
-    let capacity = std.f64.floor(tab_strip_space(strip) / MIN_TAB_WIDTH).to_u64()
+priv fn tab_range(p: Pane, strip: Box, style: deskui.ThemeStyle = .Figma) -> TabRange {
+    let capacity = std.f64.floor(tab_strip_space(strip, style) / min_tab_width(style)).to_u64()
     let count = std.num.min(p.tabs.len(), std.num.max(1u64, capacity))
     if count == p.tabs.len() { return TabRange { first: 0, count } }
     let first = 0u64
@@ -49,23 +59,23 @@ priv fn remember_tab_start(mut s: Shell, strip: Hit) {
     let .Some(i) = pane_index(s, arg_value(strip.a)) else { return }
     if s.panes[i].tabs.is_empty() { return }
     if s.field == .Search && find_display_pane(s) == s.panes[i].id && s.find.target.is_some() { return }
-    let first = tab_range(s.panes[i], strip.rect).first
+    let first = tab_range(s.panes[i], strip.rect, s.theme.style).first
     s.panes[i].first_tab = s.panes[i].tabs[first].id
 }
 
 priv struct TabSlot { index: u64, rect: Box, hit: Box }
 
 priv fn tab_slots(s: Shell, p: Pane, strip: Box) -> Vec<TabSlot> {
-    let space = tab_strip_space(strip)
+    let space = tab_strip_space(strip, s.theme.style)
     if space <= 0.0 || p.tabs.is_empty() { return [] }
-    let range = tab_range(p, strip)
+    let range = tab_range(p, strip, s.theme.style)
     let start = strip.x + 4.0
     let x = start
     let first = range.first
     let end = first + range.count
     let widths = Vec.new<f64>()
     if range.count < p.tabs.len() {
-        let width = MIN_TAB_WIDTH
+        let width = min_tab_width(s.theme.style)
         let extra = space - width * range.count.to_f64()
         if extra > 0.0 {
             if end < p.tabs.len() { end += 1 }
@@ -79,9 +89,9 @@ priv fn tab_slots(s: Shell, p: Pane, strip: Box) -> Vec<TabSlot> {
         let ideal = Vec.with_capacity<f64>(p.tabs.len())
         for tab in p.tabs {
             if s.tab_titles.get_view(tab.id) is .Some(label) { ideal.push(label.ideal) }
-            else { ideal.push(MIN_TAB_WIDTH) }
+            else { ideal.push(min_tab_width(s.theme.style)) }
         }
-        widths = fit_tab_widths(ideal, space)
+        widths = fit_tab_widths(ideal, space, s.theme.style)
     }
     let slots = Vec.with_capacity<TabSlot>(widths.len())
     for i in first..end {

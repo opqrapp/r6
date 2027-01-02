@@ -73,6 +73,7 @@ test "search backend locates the selected occurrence and refuses a changed previ
         assert !first.marks[0].selected && first.marks[1].selected && first.detail.ends_with(" › 웹")
         let feedback = test_document(items[3].rows)
         let .Ok(comment) = try find_preview_result(session, .Some(4), docs[3], feedback, 9, []) else { assert false; return }
+        assert comment.tabPath == docs[3].path && comment.tabPath != comment.detail
         assert comment.detail.starts_with("댓글 · 검색창") && comment.line == 1 && comment.length == 2
         let assets = test_document(items[4].rows)
         let .Ok(file) = try find_preview_result(session, .Some(5), docs[4], assets, 10, []) else { assert false; return }
