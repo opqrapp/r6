@@ -1,0 +1,124 @@
+namespace outline
+
+priv fn share_roster_fixture(handle: u64, mail: InviteState) -> str {
+    let invite = ShareInfo { key: "invite:x", name: "x@example.invalid", role: .Editor, mail, revoke: handle + 1 }
+    std.json.encode(PanelState { rows: [
+        PanelRow { title: "기록", shareKind: .Some(.Workspace) },
+        PanelRow { title: "다시 보내기", op: .ReviewGrant, a: value_arg(handle), share: .Some(invite) },
+        PanelRow { title: "취소", op: .ReviewGrant, a: value_arg(handle + 1) },
+        PanelRow { title: "보기", op: .WorkspaceRead, a: .Value(2) },
+        PanelRow { title: "편집", op: .WorkspaceWrite, a: .Value(2) }
+    ] })
+}
+
+priv fn share_review_fixture(invite: bool = false) -> str {
+    let info = AccessConfirmation { scope: "기록", member: "x@example.invalid", impact: "수락 후 편집" }
+    std.json.encode(PanelState { rows: [
+        PanelRow { title: "x@example.invalid", detail: "수락 후 편집" },
+        PanelRow { title: "보내기", op: .CommitGrant, a: .Value(51), shareInvitation: invite, confirmation: .Some(info) },
+        PanelRow { title: "돌아가기", op: .WorkspaceAccess, a: .Value(2) }
+    ] })
+}
+
+test "sharing preserves email and search selections through role toggles and a rotated invitation handle" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(share_roster_fixture(7, .Failed))
+        assert invoke(mut app, .ShareSpace, .None, .Value(12), "")
+        assert !invoke(mut app, .OpenDocument, .Value(1), .None, "")
+        assert !invoke(mut app, .Sidebar, .Search, .ShowTool, "")
+        assert !dispatch(mut app, body_event(.Copy, 0, 0, 0), "")
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+        assert app.shell.controls.stop.a == .Share(.Email)
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlActivate), "")
+        assert !app.shell.controls.active && app.active == 0
+        app.docs[0].input = field_input("draft@example.invalid")
+        let selection = Selection { span: Span { start: 2, len: 3 }, anchor: 2 }
+        app.docs[0].input.saved.selection = selection
+        assert invoke(mut app, .ShareModal, .Share(.Role), .None, "")
+        assert invoke(mut app, .ShareModal, .Share(.Search), .None, "")
+        app.docs[0].input = field_input(" X@ ")
+        assert invoke(mut app, .ShareModal, .Share(.Failed), .None, "")
+        assert !invoke(mut app, .ShareModal, .Share(.Failure), .Value(8), "")
+        assert invoke(mut app, .ShareModal, .Share(.Failure), .Value(7), "")
+        assert app.shell.space_share is .Some(opened) && opened.failure == .Value(7)
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.controls.stop.b == .Value(7)
+        expect_share_space(app, 12, .ReviewGrant, 7, "")
+        reply_store(share_review_fixture(true))
+        assert invoke(mut app, .ReviewGrant, .Value(7), .None, "")
+        assert !invoke(mut app, .ReviewGrant, .Value(8), .None, "")
+        assert app.shell.space_share is .Some(confirming) && confirming.direct_confirm
+        assert !invoke(mut app, .ShareModal, .Share(.Confirm), .Value(51), "")
+        assert app.shell.controls.stop.op == .Dismiss
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(share_roster_fixture(9, .Failed))
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.controls.stop.op == .ReviewGrant && app.shell.controls.stop.a == .Value(9)
+        assert !invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        assert !invoke(mut app, .ReviewGrant, .Value(7), .None, "")
+        assert app.shell.space_share is .Some(sheet) && sheet.search == " X@ " && sheet.filter == .Failed
+        assert invoke(mut app, .ShareModal, .Share(.Email), .None, "")
+        assert app.shell.field == .WorkspaceWrite && app.docs[0].input.base.text == "draft@example.invalid"
+        assert app.docs[0].input.saved.selection == selection && StoreScript.finish() == 0
+    }
+}
+
+test "a resend exits the failure filter and a failed review discards all stale actions" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(share_roster_fixture(7, .Failed))
+        assert invoke(mut app, .ShareSpace, .None, .Value(12), "")
+        assert invoke(mut app, .ShareModal, .Share(.Failed), .None, "")
+        expect_share_space(app, 12, .ReviewGrant, 7, "")
+        reply_store(share_review_fixture(true))
+        assert invoke(mut app, .ReviewGrant, .Value(7), .None, "")
+        assert app.shell.controls.stop.op == .Dismiss
+        expect_share_space(app, 12, .CommitGrant, 51, "")
+        reply_store(share_roster_fixture(9, .Sent))
+        assert invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        assert app.shell.controls.stop.a == .Share(.Failed)
+        assert invoke(mut app, .ShareModal, .Share(.Pending), .None, "")
+        expect_share_space(app, 12, .ReviewGrant, 9, "")
+        reply_store(remote_error(Issue { code: 403, message: "권한 없음", logID: 81 }))
+        assert invoke(mut app, .ReviewGrant, .Value(9), .None, "")
+        assert !invoke(mut app, .ReviewGrant, .Value(9), .None, "")
+        assert !invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        assert invoke(mut app, .Logs, .Value(81), .None, "")
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "organization role switches invalidate hidden actions and a lost grant cancels final approval" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(std.json.encode(PanelState { rows: [
+            PanelRow { title: "기록", shareKind: .Some(.Workspace) },
+            PanelRow { title: "조직 추가", op: .ChooseGrant, a: .Value(13) }
+        ] }))
+        assert invoke(mut app, .ShareSpace, .None, .Value(12), "")
+        expect_share_space(app, 12, .ChooseGrant, 13, "")
+        reply_store(std.json.encode(PanelState { rows: [
+            PanelRow { title: "회사", op: .ReviewGrant, a: .Value(14), shareAction: .Some(.Viewer) },
+            PanelRow { title: "회사", op: .ReviewGrant, a: .Value(15), shareAction: .Some(.Editor) }
+        ] }))
+        assert invoke(mut app, .ChooseGrant, .Value(13), .None, "")
+        assert !invoke(mut app, .ReviewGrant, .Value(15), .None, "")
+        assert invoke(mut app, .ShareModal, .Share(.Role), .None, "")
+        assert !invoke(mut app, .ReviewGrant, .Value(14), .None, "")
+        expect_share_space(app, 12, .ReviewGrant, 15, "")
+        reply_store(share_review_fixture())
+        assert invoke(mut app, .ReviewGrant, .Value(15), .None, "")
+        assert !invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        assert invoke(mut app, .ShareModal, .Share(.Confirm), .Value(51), "")
+        app.shell.catalog.spaces[1].canShare = false
+        assert !invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        assert app.shell.space_share.is_none() && StoreScript.finish() == 0
+    }
+}
