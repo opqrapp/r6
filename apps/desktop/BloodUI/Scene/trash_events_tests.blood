@@ -195,27 +195,29 @@ test "trash search and conflict drafts use the Blood text field while keeping th
     }
 }
 
-test "trash menu confirms the typed purge over the panel and never submits the unchecked key" {
+test "purge defaults to cancel and only submits the chosen action after confirmation" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        let app = trash_editor_fixture()
-        trash_test_list(mut app)
-        trash_press(mut app, .TrashMore)
-        assert app.shell.trash.popup == .More
-        trash_press(mut app, .TrashEmpty)
-        assert app.shell.trash.popup == .Purge
-        trash_press(mut app, .TrashPurgeToggle, 1)
-        assert !app.shell.trash.purge.contains(1) && app.shell.trash.purge.len() == 5
-        trash_press(mut app, .TrashWord)
-        assert app.shell.field == .TrashWord && app.active == 0 && app.bounds.w > 0.0
-        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "영구")
-        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
-        assert app.archive_job == .Idle && app.shell.field == .TrashWord
-        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), " 삭제")
-        let request = ArchiveRequest { action: "purge", emptying: true, keys: [2, 3, 4, 5, 6], word: "영구 삭제" }
-        expect_store(.Archive, 2, .None, std.json.encode(request))
-        trash_press(mut app, .TrashAccept)
-        assert app.archive_job == .ArchiveCommit && StoreScript.finish() == 0
+        for emptying in [true, false] {
+            let app = trash_editor_fixture()
+            trash_test_list(mut app)
+            trash_press(mut app, .TrashToggle, 2)
+            let trigger: CommandOp = if emptying { .TrashEmpty } else { .TrashPurge }
+            trash_press(mut app, trigger)
+            assert app.shell.trash.popup == .Purge && app.shell.controls.active
+            assert app.shell.controls.stop.op == .TrashCancel
+            assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert app.archive_job == .Idle && app.shell.trash.popup == .None
+            assert app.shell.controls.active && app.shell.controls.stop.op == trigger
+            assert app.shell.trash.checked.contains(2)
+            trash_press(mut app, trigger)
+            let keys: Vec<u64> = if emptying { [1, 2, 3, 4, 5, 6] } else { [2] }
+            let request = ArchiveRequest { action: "purge", emptying, keys }
+            expect_store(.Archive, 2, .None, std.json.encode(request))
+            trash_press(mut app, .TrashAccept)
+            assert app.shell.trash.popup == .None && app.shell.trash.busy
+            assert app.archive_job == .ArchiveCommit && StoreScript.finish() == 0
+        }
     }
 }
 
@@ -300,5 +302,38 @@ test "the footer reveals an offscreen draft and confirms only the edited item's 
         expect_store(.Archive, 2, .None, std.json.encode(submit))
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
         assert app.archive_job == .ArchiveCommit && StoreScript.finish() == 0
+    }
+}
+
+test "purge success is toasted before refresh and partial results remain in the panel" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for emptying in [true, false] {
+            for partial in [true, false] {
+                let app = trash_editor_fixture()
+                app.shell = tree_shell_fixture()
+                reflow(mut app)
+                trash_test_list(mut app)
+                trash_press(mut app, .TrashToggle, 2)
+                trash_press(mut app, .TrashToggle, 3)
+                trash_press(mut app, if emptying { .TrashEmpty } else { .TrashPurge })
+                let keys: Vec<u64> = if emptying { [1, 2, 3, 4, 5, 6] } else { [2, 3] }
+                let request = ArchiveRequest { action: "purge", emptying, keys }
+                expect_store(.Archive, 2, .None, std.json.encode(request))
+                trash_press(mut app, .TrashAccept)
+                expect_store(.RetainOpen, 0, .None, "[2,11]")
+                let result = ArchiveResult { locked: partial, message: if partial { "일부 처리" } else { "" } }
+                assert archive_response(mut app, true, std.json.encode(result))
+                assert app.archive_refresh && app.shell.trash.busy
+                if partial {
+                    assert app.shell.trash.success.is_empty() && app.shell.trash.receipt == "일부 처리"
+                } else {
+                    let notice = if emptying { "휴지통을 비웠습니다." } else { "영구 삭제했습니다." }
+                    assert app.shell.trash.success == notice
+                    assert app.shell.trash.rows.len() == if emptying { 0 } else { 4 }
+                }
+                assert StoreScript.finish() == 0
+            }
+        }
     }
 }

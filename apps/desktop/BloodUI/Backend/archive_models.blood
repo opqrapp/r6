@@ -10,7 +10,6 @@ priv struct ArchiveRequest {
     entry: u64 = 0
     keys: Vec<u64> = []
     emptying: bool = false
-    word: str = ""
     name: str = ""
     parent: str = ""
 }
@@ -140,7 +139,9 @@ priv struct ArchiveSession {
 priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest, user: str)
     -> Vec<ArchiveTarget> fails { Issue } {
     let action = archive_action(request.action)?
-    if request.emptying && action != .Purge { fail invalid_entry() }
+    if action == .List || action == .Preview { fail invalid_entry() }
+    if request.emptying && (action != .Purge || request.keys.len() != session.targets.len() ||
+       session.missingWorkspaces || session.result.incomplete) { fail revision_conflict() }
     let singleRestore = action == .Restore && request.keys.len() == 1
     if request.keys.is_empty() || request.keys.len() > session.targets.len() ||
        (action == .Archive && request.keys.len() != 1) ||
@@ -148,22 +149,14 @@ priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest
        request.space != 0 || request.entry != 0 { fail invalid_entry() }
     let seen = Set.new<u64>()
     let result = Vec.new<ArchiveTarget>()
-    let word = ""
     for key in request.keys {
         let .Some(target) = session.targets.lookup(key) else { fail revision_conflict() }
         if !target.available || !seen.insert(key) || target.user != user || target.active != (action == .Archive) {
             fail revision_conflict()
         }
-        if !result.is_empty() && (target.personal != result[0].personal ||
+        if !request.emptying && !result.is_empty() && (target.personal != result[0].personal ||
             (!target.personal && target.record.org != result[0].record.org)) { fail invalid_entry() }
-        let space = target.record.kind == "workspace"
-        match action {
-            .Archive | .Restore => {}
-            .Purge => if space || target.record.count > 1 || request.keys.len() > 1 { word = "영구 삭제" }
-            _ => fail invalid_entry()
-        }
         result.push(move target)
     }
-    if !word.is_empty() && request.word.trim() != word { fail Issue { message: "확인하려면 ‘$word’ 입력이 필요합니다." } }
     result
 }

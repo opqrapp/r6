@@ -13,16 +13,30 @@ priv fn show_trash_popup(mut app: Editor, kind: TrashPopup, trigger: CommandOp) 
 
 priv fn close_trash_popup(mut s: Shell) {
     if !s.trash.open { close_trash(mut s); return }
-    if s.field == .TrashWord { dismiss_field(mut s) }
     s.trash.popup = .None
     s.trash.popup_offset = 0
     s.trash.layout = TrashPopupLayout {}
     s.trash.pending = .None
-    s.trash.word = ""
     s.trash.purge = Set.new<u64>()
     s.trash.list_focus = true
     s.controls.active = false
     s.held = .None
+}
+
+priv fn open_trash_purge(mut app: Editor, emptying: bool) -> bool {
+    let trigger: CommandOp = if emptying { .TrashEmpty } else { .TrashPurge }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for hit in frame.hits {
+        if hit.op != trigger { continue }
+        if !trash_begin_purge(mut app.shell.trash, emptying) { return false }
+        app.shell.trash.anchor = .Some(hit.rect)
+        app.shell.held = .None
+        app.shell.pointer = ControlPointer {}
+        app.shell.controls.active = true
+        app.shell.controls.stop = ControlStop { group: 85, op: .TrashCancel }
+        return true
+    }
+    false
 }
 
 priv fn restore_trash(mut app: Editor, key: u64) -> bool needs { Store } {
@@ -75,7 +89,13 @@ priv fn confirm_trash(mut app: Editor) -> bool needs { Store } {
             }
         }
         .Purge => {
-            let .Some(query) = trash_purge_query(app.shell.trash) else { return false }
+            let .Some(query) = trash_purge_query(app.shell.trash) else {
+                close_trash_popup(mut app.shell)
+                app.shell.trash.notice = "삭제할 항목을 다시 확인하세요."
+                return true
+            }
+            close_trash_popup(mut app.shell)
+            app.shell.trash.notice = "삭제 중…"
             app.shell.trash.pending = .Some(move query)
         }
         _ => return false
@@ -83,37 +103,13 @@ priv fn confirm_trash(mut app: Editor) -> bool needs { Store } {
     archive_command(mut app, .ArchiveCommit, 0, 0)
 }
 
-priv fn trash_popup_action(mut app: Editor, op: CommandOp, key: u64) -> bool needs { Store } {
+priv fn trash_popup_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     let kind = app.shell.trash.popup
     if op == .TrashCancel { return cancel_trash_popup(mut app) }
     if op == .TrashAccept { return confirm_trash(mut app) }
     if kind == .Move && op == .TrashReview && app.shell.trash.recheck {
         app.shell.trash.reviewed = !app.shell.trash.reviewed
         return true
-    }
-    if kind == .More {
-        close_trash_popup(mut app.shell)
-        if op == .TrashAll { trash_select_all(mut app.shell.trash, true); return true }
-        if op != .TrashPurge && op != .TrashEmpty { return false }
-        return trash_begin_purge(mut app.shell.trash, op == .TrashEmpty)
-    }
-    if kind != .Purge { return false }
-    if op == .TrashWord && trash_needs_word(app.shell.trash) {
-        let value = app.shell.trash.word.clone()
-        start_prompt(mut app.shell, op, 0, "영구 삭제", value)
-        return true
-    }
-    if op == .TrashPurgeToggle && app.shell.trash.emptying {
-        let .Some(scope) = trash_action_scope(app.shell.trash) else { return false }
-        if !trash_can_empty(app.shell.trash) { return false }
-        for i in app.shell.trash.rows {
-            let item: view ArchiveItem = app.shell.trash.items[i]
-            if item.key != key { continue }
-            if item.scope != scope || !item.canPurge { return false }
-            if !app.shell.trash.purge.insert(key) { let _ = app.shell.trash.purge.remove(key) }
-            app.shell.trash.word = ""
-            return true
-        }
     }
     false
 }
@@ -140,6 +136,6 @@ priv fn trash_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
         close_trash(mut app.shell)
         return .Some(false)
     }
-    if popup != .None { return .Some(trash_popup_action(mut app, op, arg_value(a))) }
+    if popup != .None { return .Some(trash_popup_action(mut app, op)) }
     .Some(trash_panel_action(mut app, op, arg_value(a), shifted))
 }

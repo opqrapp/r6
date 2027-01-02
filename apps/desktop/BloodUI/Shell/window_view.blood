@@ -79,8 +79,8 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
     draw_panes(mut f, shell, layout.body, tabs)
     if shell.live.open { live_popover(mut f, shell, width, height) }
     if blocks_canvas(v) { f.scrollbars.clear() }
-    else if shell.trash.restored {
-        draw_window_toast(mut f, width, height, deskui.Toast { title: "복원했습니다.", tone: .Success })
+    else if !shell.trash.success.is_empty() {
+        draw_window_toast(mut f, width, height, deskui.Toast { title: shell.trash.success.clone(), tone: .Success })
     } else if !shell.orgTree.notice.is_empty() {
         draw_window_toast(mut f, width, height, deskui.Toast { title: shell.orgTree.notice.clone(),
                                                             tone: if shell.orgTree.noticeNeutral { .Info } else { .Success } })

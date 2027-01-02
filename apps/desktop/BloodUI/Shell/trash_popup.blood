@@ -7,7 +7,6 @@ priv const TRASH_LINE: f64 = 20.0
 priv struct TrashLine {
     text: str
     role: PanelTextRole
-    toggle: Option<u64> = .None
 }
 
 priv struct TrashPopupLayout {
@@ -15,18 +14,16 @@ priv struct TrashPopupLayout {
     rect: Box = area(0.0, 0.0, 0.0, 0.0)
     limit: u64 = 0
     lines: Vec<TrashLine> = []
-    menu: Vec<PaneItem> = []
     valid: bool = true
-    word: bool = false
+    window: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
 
-priv fn trash_text(mut layout: TrashPopupLayout, text: str, role: PanelTextRole,
-                   toggle: Option<u64> = .None) needs { GlyphMeasure } {
+priv fn trash_text(mut layout: TrashPopupLayout, text: str, role: PanelTextRole) needs { GlyphMeasure } {
     let heading = role == .Heading
-    let w = layout.rect.w - 34.0 - if toggle.is_some() { 24.0 } else { 0.0 }
+    let w = layout.rect.w - 34.0
     let size = if heading { 13.0 } else { 12.0 }
     for line in panel_wrap(text, w, size, caption_weight(.Figma, heading), u64.MAX) {
-        layout.lines.push(TrashLine { text: line.clone(), role, toggle })
+        layout.lines.push(TrashLine { text: line.clone(), role })
     }
 }
 
@@ -78,39 +75,35 @@ priv fn measure_trash_popup(mut s: Shell, width: f64, height: f64) needs { Glyph
     if s.trash.popup == .None || width < 490.0 || height < 300.0 { return }
     let t: view TrashPanel = s.trash
     let layout = TrashPopupLayout { popup: t.popup }
-    let menu = t.popup == .More
+    if t.popup == .Purge {
+        let .Some(trigger) = t.anchor else { return }
+        let anchor = confirmation_rect(trigger)
+        layout.window = ui.Size { w: width.to_f32(), h: height.to_f32() }
+        layout.rect = confirmation_box(deskui.confirmation_layout(layout.window, anchor, anchor, 1).panel)
+        s.trash.layout = move layout
+        return
+    }
     let w = std.f64.min(width - 16.0, 412.0)
     let fixed = 68.0f64
-    let line = TRASH_LINE
-    if menu {
-        w = 304.0
-        trash_popup_menu(mut layout, t, w)
-        fixed = 32.0
-        line = 24.0
-    } else {
-        layout.rect.w = w
-        if t.popup == .Move && t.preview is .Some(item) {
-            trash_move_text(mut layout, item)
-            if t.recheck { fixed += 32.0 }
-        } else if t.popup == .Restore { trash_restore_text(mut layout, t) }
-        else if t.popup == .Purge {
-            trash_purge_text(mut layout, t)
-            if layout.word { fixed += 40.0 }
-        } else { trash_text(mut layout, "휴지통으로 이동", .Heading) }
-        trash_text(mut layout, t.notice, .Failure)
-        if t.popup == .Move && t.recheck && t.preview is .Some(item) {
-            trash_text(mut layout, item.detail, .Note)
-        }
+    layout.rect.w = w
+    if t.popup == .Move && t.preview is .Some(item) {
+        trash_move_text(mut layout, item)
+        if t.recheck { fixed += 32.0 }
+    } else if t.popup == .Restore { trash_restore_text(mut layout, t) }
+    else { trash_text(mut layout, "휴지통으로 이동", .Heading) }
+    trash_text(mut layout, t.notice, .Failure)
+    if t.popup == .Move && t.recheck && t.preview is .Some(item) {
+        trash_text(mut layout, item.detail, .Note)
     }
     if t.popup == .Move && layout.lines.len() == 1 {
         let measured = search_width(layout.lines[0].text, 13.0, caption_weight(.Figma, true))
         w = std.f64.clamp(measured + 34.0, 252.0, w)
     }
-    let n = if menu { layout.menu.len() } else { layout.lines.len() }
-    let capacity = std.f64.floor((std.f64.min(height - 16.0, 560.0) - fixed) / line).to_u64()
+    let n = layout.lines.len()
+    let capacity = std.f64.floor((std.f64.min(height - 16.0, 560.0) - fixed) / TRASH_LINE).to_u64()
     let visible = std.num.min(n, capacity)
     layout.limit = n - visible
-    layout.rect = trash_popup_bounds(t.anchor, width, height, w, fixed + line * visible.to_f64())
+    layout.rect = trash_popup_bounds(t.anchor, width, height, w, fixed + TRASH_LINE * visible.to_f64())
     s.trash.popup_offset = std.num.min(t.popup_offset, layout.limit)
     s.trash.layout = move layout
 }
@@ -140,89 +133,10 @@ priv fn trash_restore_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { 
     for warning in warnings { trash_text(mut layout, warning, .Failure) }
 }
 
-priv fn trash_purge_label(t: TrashPanel, item: ArchiveItem) -> str {
-    let label = "${item.name} · ${trash_kind(item)}"
-    if (t.names.lookup(item.name) ?? 0) > 1 { label.push(" · ${trash_number(item)}") }
-    label
-}
-
-priv fn trash_purge_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { GlyphMeasure } {
-    let .Some(scope) = trash_action_scope(t) else { layout.valid = false; return }
-    trash_text(mut layout, "${trash_scope_name(t, scope)} · 영구 삭제 확인", .Heading)
-    let extras = 0u64
-    let example = ""
-    let total = 0u64
-    let selected = 0u64
-    let count = 0u64
-    let space = false
-    for item in t.items {
-        if item.scope != scope { continue }
-        total += 1
-        if !t.purge.contains(item.key) { continue }
-        let .Ok(next) = try count.checked_add(item.count) else { layout.valid = false; break }
-        if item.count == 0 || !item.canPurge { layout.valid = false; break }
-        if t.emptying && !t.checked.is_empty() && !t.checked.contains(item.key) {
-            if extras == 0 { example = item.name.clone() }
-            extras += 1
-        }
-        count = next
-        selected += 1
-        if item.kind == "workspace" { space = true }
-    }
-    if !layout.valid || selected != t.purge.len() {
-        layout.valid = false
-        trash_text(mut layout, "대상 수를 확인하지 못했습니다.", .Failure)
-        return
-    }
-    layout.word = trash_needs_word(t)
-    trash_text(mut layout, "하위 포함 ${count}개 · 이 범위에 ${total - t.purge.len()}개 남음", .Body)
-    if space { trash_text(mut layout, "별도 보관한 하위 자료도 포함됩니다.", .Body) }
-    if extras > 0 {
-        let extra = if extras == 1 { "‘$example’" } else { "‘$example’ 등 ${extras}개" }
-        trash_text(mut layout, "목록에서 체크하지 않은 ${extra}도 삭제됩니다.", .Failure)
-    }
-    let impact = if scope == 0 { "내 개인 자료만 삭제됩니다." } else { "조직 전체에 적용됩니다." }
-    trash_text(mut layout, "$impact 댓글과 첨부도 삭제되며 앱에서 복원할 수 없습니다.", .Failure)
-    trash_text(mut layout, "기기 사본과 백업은 바로 삭제되지 않을 수 있습니다.", .Note)
-    if t.emptying { trash_text(mut layout, "남길 항목은 체크를 해제하세요.", .Body) }
-    for i in t.rows {
-        let item: view ArchiveItem = t.items[i]
-        if item.scope != scope || (!t.emptying && !t.purge.contains(item.key)) { continue }
-        let toggle: Option<u64> = if t.emptying { .Some(i) } else { .None }
-        trash_text(mut layout, trash_purge_label(t, item), .Body, toggle)
-    }
-}
-
 priv fn trash_scope_name(t: TrashPanel, scope: u64) -> str {
     if scope == 0 { return "개인 자료" }
     for group in t.scopes {
         if group.scope == scope { return group.group.clone() }
     }
     ""
-}
-
-priv fn trash_popup_menu(mut layout: TrashPopupLayout, t: TrashPanel, width: f64) needs { GlyphMeasure } {
-    let clear = trash_all_checked(t)
-    let selection_label = "항목 하나를 먼저 체크하세요"
-    let empty = "소속 전체 비우기…"
-    if trash_action_scope(t) is .Some(scope) {
-        let name = trash_scope_name(t, scope)
-        let total = 0u64
-        for item in t.items {
-            if item.scope == scope { total += 1 }
-        }
-        selection_label = "$name 결과 전체 선택"
-        empty = "$name 전체 ${total}개 비우기…"
-    }
-    if clear { selection_label = "선택 해제" }
-    let purge = if t.checked.is_empty() { "선택 항목 영구 삭제…" } else { "선택한 ${t.checked.len()}개 영구 삭제…" }
-    let face = caption_weight(.Figma, false)
-    let room = width - 56.0
-    layout.menu = [
-        PaneItem { title: selection_label.clone(), visible: find_middle(selection_label, room, 13.0, face).clone(),
-                   op: if !t.busy && (clear || trash_scope_complete(t)) { .TrashAll } else { .Idle } },
-        PaneItem { title: purge, op: if t.busy || t.checked.is_empty() { .Idle } else { .TrashPurge }, divider: true },
-        PaneItem { title: empty.clone(), visible: find_middle(empty, room, 13.0, face).clone(),
-                   op: if trash_can_empty(t) { .TrashEmpty } else { .Idle } }
-    ]
 }

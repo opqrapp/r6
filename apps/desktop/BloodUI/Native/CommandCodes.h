@@ -375,7 +375,6 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGDirectoryEmailCopied = 798,
     HGTrashBack = 800,
     HGTrashScope = 801,
-    HGTrashMore = 802,
     HGTrashSearch = 803,
     HGTrashFilter = 804,
     HGTrashClearFilter = 805,

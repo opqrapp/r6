@@ -93,8 +93,6 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     both = archive_test_request(mut b, list)?
     let keys: Vec<u64> = [both.items[0].key, both.items[1].key]
     let purge = ArchiveRequest { action: "purge", keys }
-    assert (try archive_test_request(mut b, purge)).is_err()
-    purge.word = "영구 삭제"
     let _ = archive_test_request(mut b, purge)?
     assert archive_test_request(mut b, list)?.items.is_empty() && db_explorer_entries(reopened)?.is_empty()
     verify_personal_archive(mut b)?
@@ -180,9 +178,13 @@ priv fn verify_personal_archive(mut b: Backend)
             rows = archive_test_request(mut b, list)?
             assert rows.items.len() == 1
         }
-        if b.api.local && !restore { b.offline = true }
+        if b.api.local && !restore {
+            b.offline = true
+            let empty = ArchiveRequest { action: "purge", emptying: true, keys: [rows.items[0].key] }
+            assert (try archive_test_result(mut b, empty)).is_err()
+        }
         let op = if restore { "restore" } else { "purge" }
-        let _ = archive_test_request(mut b, ArchiveRequest { action: op, emptying: !restore, keys: [rows.items[0].key] })?
+        let _ = archive_test_request(mut b, ArchiveRequest { action: op, emptying: !restore && !b.api.local, keys: [rows.items[0].key] })?
         b.offline = false
         assert archive_test_request(mut b, list)?.items.is_empty()
         if restore { assert call_desktop(mut b, .OpenDocument, doc)?.contains("기억") }
@@ -200,7 +202,7 @@ test "archive requests reject invalid arguments and mixed scopes" {
                                      workspace: "", org: "조직", count: 1 }
         session.targets.insert(key, ArchiveTarget { record, personal: key == 1, user: "user", active: false, space: 2 })
     }
-    let query = ArchiveRequest { action: "purge", keys: [1, 2], word: "영구 삭제" }
+    let query = ArchiveRequest { action: "purge", keys: [1, 2] }
     assert (try checked_archive_targets(session, query, "user")).is_err()
     query.keys = [1, 1]
     assert (try checked_archive_targets(session, query, "user")).is_err()
@@ -305,7 +307,7 @@ test "archive honors each inactive workspace pause when clearing private documen
         space.remote = uuid()
         let label = pause_key(space)?
         let jobs = Vec.new<ArchiveJob>()
-        let purge = ArchiveRequest { action: "purge", keys: [5, 6], word: "영구 삭제" }
+        let purge = ArchiveRequest { action: "purge", keys: [5, 6] }
         for paused in [true, false] {
             b.paused = !paused
             setting_write(b.suite, label, if paused { "true" } else { "" }, false)?

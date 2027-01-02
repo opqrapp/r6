@@ -37,7 +37,7 @@ static inline BOOL fieldAllowsNewline(HGAction field, NSEventType type, unsigned
 }
 
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
-    return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
+    return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter ||
            field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
 }
 

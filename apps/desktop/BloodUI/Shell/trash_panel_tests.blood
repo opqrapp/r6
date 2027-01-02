@@ -62,7 +62,12 @@ test "trash counts complete variable-height rows in both scroll directions" {
     let assert .Some(field) = f.field
     assert field.x >= small.x && field.x + field.w <= small.x + small.w
     assert frame_hits(f, .TrashParent) && frame_hits(f, .TrashRestore)
-    assert frame_draws(f, "수정한 1개 복원")
+    assert frame_draws(f, "1개 복원") && frame_draws(f, "영구 삭제")
+    let restore = tree_row(f, .TrashRestore, 0)
+    let purge = tree_row(f, .TrashPurge, 0)
+    assert restore.y == purge.y && restore.x + restore.w < purge.x
+    let parent = tree_row(f, .TrashParent, 5)
+    assert parent.y + parent.h <= restore.y
     for p in f.parts { assert p.op != .TrashRetry }
     assert trash_toggle(mut s.trash, 5, false)
     let unchecked = ShellFrame {}
@@ -85,7 +90,7 @@ test "trash search keeps the input and clear action above an empty result" {
     assert !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashToggle)
     let empty = false
     for p in f.parts { if p.label == "검색 결과가 없습니다." { empty = true } }
-    assert empty
+    assert empty && !frame_hits(f, .TrashAll)
 }
 
 test "local trash numbers stay visible for duplicate names from the same workspace" {
@@ -118,7 +123,7 @@ test "trash shows personal and organization names together without a picker" {
         if p.a == .Value(1) { personal = p.label.contains("개인 · ") && p.label.contains("#8-1") }
         if p.a == .Value(2) { team = p.label.contains("조직 한빛 · ") && p.label.contains("#8-2") }
     }
-    assert personal && team
+    assert personal && team && !frame_hits(f, .TrashAll)
 }
 
 test "old trash rows remain visible but disabled until the list is confirmed" {
@@ -131,7 +136,8 @@ test "old trash rows remain visible but disabled until the list is confirmed" {
         let f = ShellFrame {}
         draw_trash_panel(mut f, s, panel)
         assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashFilter)
-        assert !frame_hits(f, .TrashMore) && !frame_hits(f, .TrashRestore)
+        assert !frame_hits(f, .TrashAll) && !frame_hits(f, .TrashRestore)
+        assert !frame_hits(f, .TrashEmpty) && !frame_hits(f, .TrashPurge)
         let retained = for p in f.parts {
             if p.op == .TrashToggle && p.a == .Value(2) { break p.selected && !p.enabled }
         } else { false }
@@ -145,25 +151,35 @@ test "old trash rows remain visible but disabled until the list is confirmed" {
     assert !frame_hits(retry, .TrashToggle)
 }
 
-test "trash reserves a bottom restore button only for a selection and keeps it clear of scrolled rows" {
+test "trash keeps empty in the header and both selection actions clear of scrolled rows" {
     let s = trash_panel_shell()
     for r in [area(0.0, 38.0, 180.0, 192.0), area(710.0, 55.0, 312.0, 520.0)] {
         let first = trash_layout(s.trash, r, s.theme.spacing)
         assert first.restore.is_none() && first.body.y + first.body.h == r.y + r.h
         let initial = ShellFrame {}
         draw_trash_panel(mut initial, s, r)
-        for p in initial.parts { assert p.op != .TrashRestore }
+        let empty = tree_row(initial, .TrashEmpty, 0)
+        assert empty.y < r.y + PANEL_HEADER_HEIGHT
+        assert tree_row(initial, .TrashAll, 0).y >= r.y + PANEL_HEADER_HEIGHT
+        for p in initial.parts {
+            assert p.op != .TrashRestore && p.op != .TrashPurge
+            if p.op == .TrashEmpty { assert p.label == "휴지통 전체 비우기" }
+        }
         assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
         let selected = trash_layout(s.trash, r, s.theme.spacing)
         let assert .Some(action) = selected.restore
-        assert action.y + action.h == r.y + r.h - PANEL_INSET
+        let assert .Some(purge) = selected.purge
+        assert purge.y + purge.h == r.y + r.h - PANEL_INSET
+        if r.w == 180.0 { assert action.y + action.h < purge.y && action.x == purge.x }
+        else { assert action.x + action.w < purge.x && action.y == purge.y }
         assert selected.body.y + selected.body.h <= action.y
         for start in [0u64, trash_page_start(s, r, s.trash.rows.len())] {
             s.trash.offset = start
             let frame = ShellFrame {}
             draw_trash_panel(mut frame, s, r)
             assert tree_row(frame, .TrashRestore, 0) == action && frame_draws(frame, "2개 복원")
-            assert tree_row(frame, .TrashMore, 0).y < r.y + PANEL_HEADER_HEIGHT
+            assert tree_row(frame, .TrashPurge, 0) == purge && frame_draws(frame, "2개 영구 삭제…")
+            assert tree_row(frame, .TrashEmpty, 0) == empty
             for hit in frame.hits {
                 if hit.op == .TrashToggle { assert hit.rect.y + hit.rect.h <= action.y }
             }
@@ -171,5 +187,31 @@ test "trash reserves a bottom restore button only for a selection and keeps it c
         assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
         assert trash_layout(s.trash, r, s.theme.spacing).restore.is_none()
         s.trash.offset = 0
+    }
+}
+
+test "trash search and its single select or clear action stay separate at every spacing" {
+    let s = trash_panel_shell()
+    s.trash.filter = "회의록"
+    s.query = s.trash.filter.clone()
+    s.field = .TrashFilter
+    let panel = area(58.0, 26.0, 170.0, 360.0)
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        s.theme.spacing = spacing
+        trash_filter(mut s.trash)
+        assert trash_toggle(mut s.trash, 1, false)
+        for clear in [false, true] {
+            let f = control_frame(s)
+            draw_trash_panel(mut f, s, panel)
+            let assert .Some(field) = f.field
+            let erase = tree_row(f, .TrashClearFilter, 0)
+            let all = tree_row(f, .TrashAll, 0)
+            assert field.w > 0.0 && field.x + field.w <= erase.x
+            assert erase.x + erase.w < all.x && all.x + all.w == panel.x + panel.w - PANEL_INSET
+            assert all.y <= erase.y && erase.y + erase.h <= all.y + all.h
+            assert frame_draws(f, "전체 선택") == !clear && frame_draws(f, "전체 해제") == clear
+            trash_select_all(mut s.trash, true)
+        }
+        assert s.trash.checked.is_empty()
     }
 }

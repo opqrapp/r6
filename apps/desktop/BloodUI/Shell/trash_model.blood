@@ -7,15 +7,15 @@ priv fn trash_context_available(s: Shell) -> bool {
 }
 
 @derive(Copy, Eq)
-priv enum TrashPopup { None, Move, Restore, Purge, More, Message }
+priv enum TrashPopup { None, Move, Restore, Purge, Message }
 
 // Each window draws its own side panel. Only the backend that issued a key can consume it.
 priv struct TrashPanel {
     open: bool = false
     busy: bool = false
-    restoring_list: bool = false
-    restored: bool = false
-    restored_at: u64 = 0
+    refreshing_list: bool = false
+    success: str = ""
+    success_at: u64 = 0
     list_focus: bool = false
     shifted: bool = false
     incomplete: bool = false
@@ -40,7 +40,6 @@ priv struct TrashPanel {
     reviewed: bool = false
     purge: Set<u64> = Set.new<u64>()
     emptying: bool = false
-    word: str = ""
     pending: Option<ArchiveRequest> = .None
     popup_offset: u64 = 0
     layout: TrashPopupLayout = TrashPopupLayout {}

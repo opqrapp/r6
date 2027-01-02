@@ -40,7 +40,6 @@ static void checkComposition(HGInputView *view) {
     assert(panelConsumesCompositionKey(HGSearch));
     assert(panelConsumesCompositionKey(HGFilterShortcuts));
     assert(panelConsumesCompositionKey(HGTrashFilter));
-    assert(panelConsumesCompositionKey(HGTrashWord));
     assert(panelConsumesCompositionKey(HGTrashName));
     assert(panelConsumesCompositionKey(HGTrashParent));
     assert(panelConsumesCompositionKey(HGSwitchServer));

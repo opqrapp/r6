@@ -6,25 +6,39 @@ priv fn trash_list_enabled(t: TrashPanel) -> bool {
 
 priv fn trash_title_actions(mut f: ShellFrame, t: TrashPanel, end: f64, y: f64) -> f64 {
     if !t.open { return end }
-    let more = area(end - PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
-    let action = deskui.PanelButton<PanelCommand> {
-        command: .{ op: .TrashMore }, icon: "ellipsis", label: "휴지통 작업", style: .Icon { size: 14.0, inset: 0.0 }
-        enabled: trash_list_enabled(t), selected: t.popup == .More
+    let empty = deskui.PanelButton<PanelCommand> {
+        command: .{ op: .TrashEmpty }, icon: "trash", label: "휴지통 전체 비우기"
+        style: .Icon { size: 15.0, inset: 0.0 }, enabled: trash_list_enabled(t) && trash_can_empty(t)
     }
-    draw_panel_button(mut f, more, action, |command| command)
-    more.x
+    let rect = area(end - PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+    draw_panel_button(mut f, rect, empty, |command| command)
+    rect.x
 }
 
-priv fn trash_restore_view(t: TrashPanel) -> ActionButton {
+priv const TRASH_ACTION_WIDTH: f64 = 104.0
+
+priv fn draw_trash_selection(mut f: ShellFrame, t: TrashPanel, restore: Box, purge: Box) {
     assert !t.checked.is_empty()
-    let label = if trash_edit_checked(t) { "수정한 1개 복원" } else { "${t.checked.len()}개 복원" }
-    ActionButton { command: .{ op: .TrashRestore }, title: label, kind: .Primary, enabled: trash_list_enabled(t) }
+    let enabled = trash_list_enabled(t)
+    let editing = trash_edit_checked(t)
+    let count = t.checked.len()
+    let label = if editing { "수정한 1개 복원" } else { "${count}개 복원" }
+    let remove = "${count}개 영구 삭제…"
+    let compact = purge.w < TRASH_ACTION_WIDTH
+    draw_action_button(mut f, restore, .{
+        command: .{ op: .TrashRestore }, kind: .Primary, enabled, label: label.clone()
+        title: if compact && editing { "1개 복원" } else { label }
+    })
+    draw_action_button(mut f, purge, .{
+        command: .{ op: .TrashPurge }, kind: .Danger, enabled, label: remove.clone()
+        title: if compact { "영구 삭제" } else { remove }
+    })
 }
 
 priv fn trash_filter_view(s: Shell) -> deskui.PanelInput<PanelCommand> {
     let enabled = trash_list_enabled(s.trash)
     .{
-        focus: .{ op: .TrashFilter }, label: "이름으로 검색", hint: "이름으로 검색"
+        focus: .{ op: .TrashFilter }, label: "이름으로 검색", hint: "이름으로 검색", compact_hint: "검색", compact_below: 84.0
         enabled, active: enabled && s.field == .TrashFilter
         clear: .{ command: .{ op: .TrashClearFilter }, label: "검색어 지우기", icon: "xmark.circle.fill", style: .Icon { size: 14.0, inset: 0.0 } }
     }
@@ -32,13 +46,24 @@ priv fn trash_filter_view(s: Shell) -> deskui.PanelInput<PanelCommand> {
 
 priv fn trash_filter_input(mut f: ShellFrame, s: Shell, r: Box) {
     let input = trash_filter_view(s)
-    if input.active { draw_panel_input(mut f, input, r, s.query, |command| command, PANEL_TITLE_SIZE) }
-    else { draw_panel_input(mut f, input, r, s.trash.filter, |command| command, PANEL_TITLE_SIZE) }
+    let width = 68.0f64
+    let all = area(r.x + r.w - width, r.y, width, r.h)
+    let field = Box { w: r.w - width - s.theme.spacing.padding(), ..r }
+    if input.active { draw_panel_input(mut f, input, field, s.query, |command| command, PANEL_TITLE_SIZE) }
+    else { draw_panel_input(mut f, input, field, s.trash.filter, |command| command, PANEL_TITLE_SIZE) }
+
+    let t: view TrashPanel = s.trash
+    let clear = trash_all_checked(t)
+    draw_action_button(mut f, all, .{
+        command: .{ op: .TrashAll }, title: if clear { "전체 해제" } else { "전체 선택" }
+        enabled: input.enabled && !t.rows.is_empty() && (clear || trash_scope_complete(t))
+    })
 }
 
 priv struct TrashLayout {
     filter: Option<Box> = .None
     restore: Option<Box> = .None
+    purge: Option<Box> = .None
     notice: Vec<str> = []
     body: Box
 }
@@ -49,19 +74,28 @@ priv fn trash_layout(t: TrashPanel, r: Box, spacing: deskui.UISpacing) -> TrashL
     let y = r.y + PANEL_HEADER_HEIGHT
     let reserve = if !t.open { 0.0 } else if t.editing != 0 { TRASH_EDIT_HEIGHT }
                   else if t.failed.len() > 0 { TRASH_FAILURE_HEIGHT } else { spacing.row_height(.Detail) }
+    let input_height = spacing.row_height(.Input)
     let bottom = r.y + r.h
     // In a short split keep the whole retry editor above the action.
     let room = bottom - y - reserve
     if t.open && !t.checked.is_empty() && room >= PANEL_BUTTON_SIZE {
+        let width = r.w - 2.0 * PANEL_INSET
+        let step = PANEL_BUTTON_SIZE + PANEL_INSET
+        // Stack only when search and the retry editor can both stay visible.
+        let stacked = width < 2.0 * TRASH_ACTION_WIDTH + PANEL_INSET && room >= 2.0 * step + PANEL_INSET + input_height
         let height = std.f64.min(room, PANEL_BUTTON_SIZE + 2.0 * PANEL_INSET)
         let top = bottom - (height + PANEL_BUTTON_SIZE) * 0.5
-        layout.restore = .Some(area(r.x + PANEL_INSET, top, r.w - 2.0 * PANEL_INSET, PANEL_BUTTON_SIZE))
+        let w = if stacked { width } else { (width - PANEL_INSET) * 0.5 }
+        let y_restore = if stacked { top - step } else { top }
+        layout.restore = .Some(area(r.x + PANEL_INSET, y_restore, w, PANEL_BUTTON_SIZE))
+        layout.purge = .Some(area(r.x + r.w - PANEL_INSET - w, top, w, PANEL_BUTTON_SIZE))
         bottom -= height
+        if stacked { bottom -= step }
     }
     let end = bottom - reserve
-    if y + FIND_INPUT_HEIGHT <= end {
-        layout.filter = .Some(panel_input_box(r, y))
-        y += FIND_INPUT_HEIGHT
+    if y + input_height <= end {
+        layout.filter = .Some(panel_input_box(r, y + (input_height - PANEL_INPUT_HEIGHT) * 0.5))
+        y += input_height
     }
     if !t.notice.is_empty() && y + 16.0 <= end {
         layout.notice = shortcut_error_lines(t.notice, r.w - 2.0 * PANEL_TEXT_X)
@@ -96,7 +130,10 @@ priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
             tool(mut f, slot, "휴지통 다시 읽기", .ArchiveList, .None, false)
         } else { side_hint(mut f, slot, "휴지통을 열 수 없습니다.") }
     }
-    if layout.restore is .Some(button) { draw_action_button(mut f, button, trash_restore_view(t)) }
+    if layout.restore is .Some(restore) {
+        let assert .Some(purge) = layout.purge
+        draw_trash_selection(mut f, t, restore, purge)
+    }
     let body = layout.body
     if !layout.notice.is_empty() {
         let h = 16.0 * layout.notice.len().to_f64()

@@ -107,6 +107,8 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
             reason.push(issue.message)
         }
         b.archive.result.message = "선택한 ${count}개 중 ${total}개 복원 확인 · $reason"
+    } else if op == .Purge && total == request.keys.len() && !reply.uncertain && reply.error is .Some(issue) {
+        b.archive.result.message = "영구 삭제했지만 목록을 갱신하지 못했습니다. ${issue.message}"
     } else if reply.error is .Some(error) {
         if total == 0 && !b.archive.stagedPersonal {
             if reply.uncertain { return archive_unknown(mut b, request, error.message)? }
@@ -165,7 +167,7 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
         let reveal = op == .List && b.archive.window == query.window && b.archive.organization == organization
         b.archive = ArchiveSession { organization, window: query.window, revision: b.access_revision }
         if reveal { b.archive.moved = move moved }
-        if !query.keys.is_empty() || !query.word.is_empty() || !query.name.is_empty() ||
+        if !query.keys.is_empty() || !query.name.is_empty() ||
            !query.parent.is_empty() { fail invalid_entry() }
         if op == .List {
             if query.space != 0 || query.entry != 0 { fail invalid_entry() }
@@ -174,9 +176,13 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
             if b.offline { fail Issue { message: "온라인에서 다시 시도하세요." } }
             jobs.push(move job)
         }
-    } else if query.emptying && !b.api.local && checked_archive_targets(b.archive, query, b.api.user)?[0].personal {
-        if b.offline { fail Issue { message: "온라인에서 개인 자료를 비울 수 있습니다." } }
-        let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "verify-private-trash" }
+    } else if query.emptying {
+        let _ = checked_archive_targets(b.archive, query, b.api.user)?
+        if b.offline || b.library.refresh_failed {
+            fail Issue { message: "온라인에서 목록을 다시 확인한 뒤 휴지통을 비워 주세요." }
+        }
+        if b.api.local { return submit_archive(mut b, document, move query, move jobs)? }
+        let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "verify-trash" }
         b.admin.document = document
         b.admin.query = .None
         let _ = admin_pending(mut b, task)?
@@ -214,7 +220,12 @@ priv fn submit_archive(mut b: Backend, document: u64, move query: ArchiveRequest
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "archive", archive: move jobs }
     b.admin.document = document
     b.admin.query = .None
-    let _ = admin_pending(mut b, task)?
+    if (try admin_pending(mut b, task)) is .Err(issue) {
+        if op != .Purge || (b.archive.completed == 0 && !b.archive.stagedPersonal) { fail issue.clone() }
+        let result = finish_archive(mut b, query, LibraryReply { error: .Some(issue.clone()) })?
+        archive_cleanup(mut b)
+        return result
+    }
     Workers.notify_workspace(b.admin.worker, query.window, document)
     b.archive.pending = .Some(move query)
     initial
@@ -229,7 +240,15 @@ priv fn poll_archive(mut b: Backend, window: u64)
         b.archive.moved = .None
         archive_cleanup(mut b)
     }
-    let .Some(reply) = library_reply(b.admin.worker)? else { return "" }
+    let received = try library_reply(b.admin.worker)
+    if received is .Err(issue) {
+        if b.admin.stage != "archive" || archive_action(query.action)? != .Purge { fail issue.clone() }
+        let missing = Issue { message: "영구 삭제 결과를 확인하지 못했습니다. 목록을 다시 확인하세요." }
+        let result = finish_archive(mut b, query, LibraryReply { uncertain: true, error: .Some(missing) })?
+        archive_cleanup(mut b)
+        return result
+    }
+    let .Ok(.Some(reply)) = received else { return "" }
     if reply.error is .Some(error) && error.code == 401 {
         stop_jobs(mut b)
         account_expire(mut b, b.selected != 0)
@@ -239,9 +258,9 @@ priv fn poll_archive(mut b: Backend, window: u64)
     if b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {
         fail revision_conflict()
     }
-    if b.admin.stage == "verify-private-trash" {
+    if b.admin.stage == "verify-trash" {
         if reply.error is .Some(issue) { fail issue.clone() }
-        verify_private_trash(mut b, query, reply.personal)?
+        verify_remote_trash(mut b, query, reply)?
         let document = b.admin.document
         b.admin.worker = 0
         b.archive.pending = .None

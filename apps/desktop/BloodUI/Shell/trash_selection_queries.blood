@@ -53,52 +53,43 @@ priv fn trash_restore_query(mut t: TrashPanel, requested: u64) -> Option<Archive
     .Some(move query)
 }
 
-priv fn trash_needs_word(t: TrashPanel) -> bool {
-    if t.purge.len() > 1 { return true }
-    for i in t.rows {
-        let item: view ArchiveItem = t.items[i]
-        if t.purge.contains(item.key) { return item.kind == "workspace" || item.count > 1 }
+// Emptying covers even rows hidden by search. Selection stays bound to visible checks.
+priv fn trash_purge_targets(t: TrashPanel, emptying: bool) -> Option<ArchiveRequest> {
+    if t.busy { return .None }
+    if emptying {
+        if !trash_can_empty(t) { return .None }
+    } else if t.checked.is_empty() || trash_action_scope(t).is_none() { return .None }
+    let query = ArchiveRequest { action: "purge", emptying }
+    let total = 0u64
+    let seen = Set.new<u64>()
+    for item in t.items {
+        if !emptying && !t.checked.contains(item.key) { continue }
+        if !item.canPurge || item.key == 0 || item.count == 0 || !seen.insert(item.key) { return .None }
+        let .Ok(next) = try total.checked_add(item.count) else { return .None }
+        total = next
+        query.keys.push(item.key)
     }
-    false
+    if !emptying && query.keys.len() != t.checked.len() { return .None }
+    .Some(move query)
 }
 
 priv fn trash_begin_purge(mut t: TrashPanel, emptying: bool) -> bool {
-    if t.busy || t.rows.is_empty() { return false }
-    let .Some(scope) = trash_action_scope(t) else { return false }
-    if emptying && !trash_can_empty(t) { return false }
+    let .Some(query) = trash_purge_targets(t, emptying) else { return false }
     let keys = Set.new<u64>()
-    for i in t.rows {
-        let item: view ArchiveItem = t.items[i]
-        if emptying && item.scope != scope { continue }
-        if !emptying && !t.checked.contains(item.key) { continue }
-        if !item.canPurge || item.scope != scope || !keys.insert(item.key) { return false }
-    }
-    if keys.is_empty() || (!emptying && keys.len() != t.checked.len()) { return false }
+    for key in query.keys { let _ = keys.insert(key) }
     t.purge = move keys
     t.emptying = emptying
-    t.word = ""
     t.popup_offset = 0
     t.popup = .Purge
     true
 }
 
 priv fn trash_purge_query(t: TrashPanel) -> Option<ArchiveRequest> {
-    if t.busy || t.popup != .Purge || t.purge.is_empty() { return .None }
-    let .Some(scope) = trash_action_scope(t) else { return .None }
-    if t.emptying && !trash_can_empty(t) { return .None }
-    if !t.emptying && t.checked.len() != t.purge.len() { return .None }
-    if trash_needs_word(t) && t.word != "영구 삭제" { return .None }
-    let query = ArchiveRequest { action: "purge", emptying: t.emptying, word: t.word.clone() }
-    let total = 0u64
-    for i in t.rows {
-        let item: view ArchiveItem = t.items[i]
-        if !t.purge.contains(item.key) { continue }
-        if !item.canPurge || item.scope != scope || (!t.emptying && !t.checked.contains(item.key)) ||
-           item.count == 0 { return .None }
-        let .Ok(next) = try total.checked_add(item.count) else { return .None }
-        total = next
-        query.keys.push(item.key)
-    }
+    if t.popup != .Purge || t.purge.is_empty() { return .None }
+    let .Some(query) = trash_purge_targets(t, t.emptying) else { return .None }
     if query.keys.len() != t.purge.len() { return .None }
+    for key in query.keys {
+        if !t.purge.contains(key) { return .None }
+    }
     .Some(move query)
 }

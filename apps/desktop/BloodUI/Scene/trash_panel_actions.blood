@@ -1,14 +1,14 @@
 namespace outline
 
 priv fn trash_field(op: CommandOp) -> bool {
-    op == .TrashName || op == .TrashParent || op == .TrashFilter || op == .TrashWord
+    op == .TrashName || op == .TrashParent || op == .TrashFilter
 }
 
 priv fn trash_action(op: CommandOp) -> bool {
     match op {
-        .TrashBack | .TrashMore | .TrashSearch | .TrashClearFilter |
+        .TrashBack | .TrashSearch | .TrashClearFilter |
         .TrashRestore | .TrashToggle | .TrashEdit | .TrashRetry | .TrashCancel |
-        .TrashAccept | .TrashReview | .TrashPurgeToggle | .TrashAll |
+        .TrashAccept | .TrashReview | .TrashAll |
         .TrashPurge | .TrashEmpty => true
         _ => trash_field(op)
     }
@@ -131,7 +131,7 @@ priv fn run_trash_effect(mut app: Editor, effect: TrashEffect) -> deskui.PanelSt
         .Ignore => return .Finish(false)
         .Done => {}
         .Close => return .Finish(open_trash(mut app, .HideTool))
-        .More => show_trash_popup(mut app, .More, .TrashMore)
+        .Purge(emptying) => return .Finish(open_trash_purge(mut app, emptying))
         .Reveal => reveal_trash_focus(mut app)
         .Restore(key) => return .Finish(restore_trash(mut app, key))
         .Filter { clear } => {

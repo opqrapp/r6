@@ -83,7 +83,7 @@ priv fn rendered_scrollbar_ink(app: Editor, move frame: ShellFrame) -> ui.Color 
     bg
 }
 
-test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
+test "scrollbar ink follows dark pane menus in a light UI3 window" {
     for contrast in [false, true] {
         let app = empty_editor()
         app.shell.theme.style = .Figma
@@ -95,18 +95,11 @@ test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
         let rows = Vec.new<PaneItem>()
         for i in 0..6 { rows.push(PaneItem { title: "항목 $i" }) }
         let menu = control_frame(app.shell)
-        let list = PaneList { rows: rows.clone() }
+        let list = PaneList { rows: move rows }
         let _ = draw_pane_list(mut menu, list, r, false, 104.0)
         let pane = rendered_scrollbar_ink(app, move menu)
         let expected = if contrast { 0.437f32 } else { 0.052f32 }
         assert view_rgb(pane) == 0xffffff && pane.a == expected
-
-        app.shell.trash.popup = .More
-        app.shell.trash.layout = TrashPopupLayout { popup: .More, rect: r, limit: 3, menu: move rows }
-        let trash = control_frame(app.shell)
-        draw_trash_popup(mut trash, app.shell)
-        let more = rendered_scrollbar_ink(app, move trash)
-        assert view_rgb(more) == 0xffffff && more.a == expected
 
         let panel = control_frame(app.shell)
         side_scrollbar(mut panel, r, 6, 3, 0, .Tool { tool: .Explorer })

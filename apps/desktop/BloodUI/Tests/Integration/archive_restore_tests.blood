@@ -222,3 +222,74 @@ priv fn verify_offline_workspace_trash(mut b: Backend, document: u64)
     for group in refreshed.scopes { assert group.canEmpty }
     refreshed
 }
+
+test "empty trash verifies all grants and snapshots before purging both stores and other organizations" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } {
+        let temp = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+        let b = Backend { active: 1, next_id: 3, api: AccountAPI { local: true } }
+        defer { for space in b.spaces.clone() { close_package(space) } }
+        let query = ArchiveRequest { action: "purge", emptying: true }
+        for key in [1u64, 2u64] {
+            let space = open_package("$temp/$key", true, false)?
+            space.local_only = true
+            space.remote = uuid()
+            space.key = key
+            space.org = uuid()
+            b.profile.organizations.push(AccountOrganization { name: "팀", id: space.org.clone(), role: "admin" })
+            let shared = create_entry(space, "document", "공용", .None, [], .None)?
+            let mine = create_personal(mut space, "개인", .None, [workspace_text("메모")])?
+            for doc in [shared, mine] {
+                let record = archive_for_test(space, doc)?
+                let id = issue_id(mut b)
+                query.keys.push(id)
+                b.archive.targets.insert(id, ArchiveTarget { record, user: "", personal: doc.personal,
+                                                            active: false, space: key })
+            }
+            b.spaces.push(move space)
+        }
+        let jobs = Vec.new<ArchiveJob>()
+        let partial = ArchiveRequest { action: "purge", emptying: true, keys: [query.keys[0]] }
+        assert (try prepare_archive_mutation(mut b, partial, mut jobs)).is_err()
+        b.profile.organizations[1].role = "member"
+        assert (try prepare_archive_mutation(mut b, query, mut jobs)).is_err()
+        b.profile.organizations[1].role = "admin"
+        let last = query.keys[3]
+        let .Some(target) = b.archive.targets.remove(last) else { fail invalid_entry() }
+        let stale = target.clone()
+        stale.record.token = uuid()
+        b.archive.targets.insert(last, move stale)
+        assert (try prepare_archive_mutation(mut b, query, mut jobs)).is_err()
+        assert b.archive.completed == 0 && jobs.is_empty()
+        b.archive.targets.insert(last, move target)
+        let later = create_entry(b.spaces[1], "document", "나중에 추가", .None, [], .None)?
+        let _ = archive_for_test(b.spaces[1], later)?
+        prepare_archive_mutation(mut b, query, mut jobs)?
+        let _ = finish_archive(mut b, query, LibraryReply {})?
+        assert b.archive.completed == 4 && jobs.is_empty() && b.archive.targets.is_empty()
+        assert !b.archive.result.locked && b.archive.result.message.is_empty()
+        for space in b.spaces {
+            assert local_archive(space, true, LocalArchive { op: .List })?.is_empty()
+            let rows = local_archive(space, false, LocalArchive { op: .List })?
+            if space.key == 1 { assert rows.is_empty() }
+            else { assert rows.len() == 1 && rows[0].id == later.id }
+        }
+    }
+}
+
+test "purge reports a partial write, a missing receipt and a failed refresh distinctly" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } {
+        let query = ArchiveRequest { action: "purge", emptying: true, keys: [1, 2] }
+        let failure = Issue { message: "연결 오류" }
+        for uncertain in [false, true] {
+            let b = Backend {}
+            let partial = LibraryReply { committed: 1, uncertain, error: .Some(failure.clone()) }
+            let _ = finish_archive(mut b, query, partial)?
+            assert b.archive.result.message.contains("1개 처리 확인") && b.archive.result.locked == uncertain
+        }
+        let b = Backend {}
+        let refresh = LibraryReply { committed: 2, error: .Some(failure) }
+        let _ = finish_archive(mut b, query, refresh)?
+        assert b.archive.result.message.contains("영구 삭제했지만 목록") && !b.archive.result.locked
+    }
+}

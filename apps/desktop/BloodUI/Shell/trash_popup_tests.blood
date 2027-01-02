@@ -70,123 +70,20 @@ test "UI3 trash review counts only pending restore keys and lists all their risk
     }
 }
 
-test "UI3 empty trash keeps excluded rows and requires the exact word for multiple deletions" {
-    provide { GlyphMeasure } {
-        let s = trash_popup_fixture()
-        assert trash_begin_purge(mut s.trash, true)
-        measure_trash_popup(mut s, 490.0, 300.0)
-        s.trash.popup_offset = s.trash.layout.limit
-        s.field = .TrashWord
-        s.query = "영구삭제"
-        let f = ShellFrame {}
-        draw_trash_popup(mut f, s)
-        assert f.field.is_some() && !frame_hits(f, .TrashAccept)
-        assert frame_hits(f, .TrashPurgeToggle)
-        s.query = "영구 삭제"
-        let ready = ShellFrame {}
-        draw_trash_popup(mut ready, s)
-        assert frame_hits(ready, .TrashAccept)
-        let _ = s.trash.purge.remove(3)
-        s.field = .Idle
-        measure_trash_popup(mut s, 860.0, 660.0)
-        let one = ShellFrame {}
-        draw_trash_popup(mut one, s)
-        assert one.field.is_none() && frame_hits(one, .TrashAccept)
-        assert frame_draws(one, "하위 포함 1개 · 이 범위에 1개 남음")
-        let checks = 0u64
-        for p in one.parts {
-            if p.op != .TrashPurgeToggle { continue }
-            assert p.selected == (p.a == .Value(9))
-            checks += 1
-        }
-        assert checks == 2
-    }
-}
-
-test "trash menu distinguishes selected deletion from emptying a single complete source" {
-    provide { GlyphMeasure } {
-        let s = trash_popup_fixture()
-        s.trash.items[1].name = "변설"
-        s.trash.scopes.push(ArchiveScope { scope: 7, group: "조직 · 한빛" })
-        s.trash.items.push(ArchiveItem { key: 10, scope: 7, group: "조직 · 한빛", name: "기획서",
-            kind: "document", count: 1, restoreCount: 1, detail: "조직의 기획서" })
-        trash_filter(mut s.trash)
-        s.trash.popup = .More
-        measure_trash_popup(mut s, 490.0, 300.0)
-        let mixed = ShellFrame {}
-        draw_trash_popup(mut mixed, s)
-        assert !frame_hits(mixed, .TrashAll) && !frame_hits(mixed, .TrashEmpty)
-        s.trash.popup = .None
-        assert trash_toggle(mut s.trash, 3, false)
-        s.trash.popup = .More
-        measure_trash_popup(mut s, 490.0, 300.0)
-        let menu = ShellFrame {}
-        draw_trash_popup(mut menu, s)
-        assert frame_hits(menu, .TrashPurge) && frame_draws(menu, "선택한 1개 영구 삭제…")
-        assert frame_hits(menu, .TrashEmpty) && frame_draws(menu, "개인 자료 전체 2개 비우기…")
-        s.trash.popup = .None
-        assert trash_begin_purge(mut s.trash, true)
-        measure_trash_popup(mut s, 800.0, 600.0)
-        let confirmation = ShellFrame {}
-        draw_trash_popup(mut confirmation, s)
-        assert frame_draws(confirmation, "목록에서 체크하지 않은 ‘변설’도 삭제됩니다.")
-        for p in confirmation.parts {
-            if p.op == .TrashPurgeToggle { assert p.a != .Value(10) }
-        }
-        let _ = s.trash.purge.remove(9)
-        measure_trash_popup(mut s, 800.0, 600.0)
-        let excluded = ShellFrame {}
-        draw_trash_popup(mut excluded, s)
-        assert !frame_draws(excluded, "목록에서 체크하지 않은 ‘변설’도 삭제됩니다.")
-    }
-}
-
-test "emptying trash is unavailable while filtered, offline or waiting for sync" {
-    provide { GlyphMeasure } {
-        let s = trash_popup_fixture()
-        s.trash.filter = "노트"
-        trash_filter(mut s.trash)
-        s.trash.popup = .More
-        measure_trash_popup(mut s, 490.0, 300.0)
-        let menu = ShellFrame {}
-        draw_trash_popup(mut menu, s)
-        assert frame_hits(menu, .TrashAll) && !frame_hits(menu, .TrashEmpty) && !frame_hits(menu, .TrashPurge)
-        s.trash.filter = ""
-        trash_filter(mut s.trash)
-        for offline in [true, false] {
-            s.trash.incomplete = offline
-            s.trash.items[0].canPurge = offline
-            measure_trash_popup(mut s, 490.0, 300.0)
-            let disabled = ShellFrame {}
-            draw_trash_popup(mut disabled, s)
-            assert !frame_hits(disabled, .TrashEmpty)
-        }
-    }
-}
-
-test "compact purge rows omit paths but keep duplicate names distinct in both modes" {
+test "purge actions ask one question with only a warning and two decisions" {
     provide { GlyphMeasure } {
         for emptying in [true, false] {
             let s = trash_popup_fixture()
-            for item in mut s.trash.items {
-                item.name = "변설"
-                item.kind = "document"
-                item.detail = "자료 / 원고 · 휴지통 번호 #${item.key}"
-            }
-            trash_filter(mut s.trash)
-            trash_select_all(mut s.trash, false)
+            s.trash.anchor = .Some(area(360.0, 40.0, 24.0, 24.0))
             assert trash_begin_purge(mut s.trash, emptying)
-            measure_trash_popup(mut s, 860.0, 660.0)
-            assert s.trash.layout.rect.w <= 412.0 && s.trash.layout.limit == 0
+            measure_trash_popup(mut s, 490.0, 300.0)
             let frame = ShellFrame {}
             draw_trash_popup(mut frame, s)
-            assert frame_draws(frame, "변설 · 문서 · #3") && frame_draws(frame, "변설 · 문서 · #9")
-            for line in s.trash.layout.lines { assert !line.text.contains("자료 / 원고") }
-            for p in frame.parts {
-                assert !p.label.contains("자료 / 원고")
-                if p.op == .TrashPurgeToggle { assert p.h == TRASH_LINE }
-            }
-            assert frame_hits(frame, .TrashPurgeToggle) == emptying
+            let question = if emptying { "휴지통을 비울까요?" } else { "선택한 항목을 영구 삭제할까요?" }
+            assert frame_draws(frame, question) && frame_draws(frame, "이 작업은 되돌릴 수 없습니다.")
+            assert frame_draws(frame, "취소") && frame_draws(frame, if emptying { "전체 비우기" } else { "영구 삭제" })
+            assert frame_hits(frame, .TrashCancel) && frame_hits(frame, .TrashAccept)
+            assert frame.hits.len() == 2 && frame.field.is_none() && frame.side == .Some(s.trash.layout.rect)
         }
     }
 }

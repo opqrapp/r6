@@ -105,22 +105,24 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
         app.archive_next = .None
         if result.message.is_empty() { result.message = "처리 결과를 확인한 뒤 대상을 다시 선택하세요." }
     }
-    if app.shell.trash.open && app.shell.trash.pending is .Some(query) && query.action == "restore" &&
+    if app.shell.trash.open && app.shell.trash.pending is .Some(query) && (query.action == "restore" || query.action == "purge") &&
        !result.switched && result.removed.is_empty() && requested_here &&
        app.archive_surface is .Some(owner) && owns_archive_surface(app, owner) {
+        let success = if query.action == "restore" { "복원했습니다." }
+                      else if query.emptying { "휴지통을 비웠습니다." } else { "영구 삭제했습니다." }
         app.archive_next = .None
         app.shell.message = result.message.clone()
         trash_finish(mut app.shell.trash, result)
         if result.refreshAccess {
-            discard_restored_rows(mut app.shell.trash)
+            discard_archive_rows(mut app.shell.trash)
             update_archive_surface(mut app)
         }
         if !result.locked && result.failed.is_empty() && result.message.is_empty() {
-            app.shell.trash.restored = true
-            app.shell.trash.restored_at = app.motion.now
+            app.shell.trash.success = success
+            app.shell.trash.success_at = app.motion.now
         }
         app.archive_job = .ArchiveList
-        app.restore_refresh = true
+        app.archive_refresh = true
         return true
     }
     if !refresh_after_archive(mut app, result) {
@@ -153,8 +155,8 @@ priv fn archive_poll_owner(app: Editor, e: Event) -> bool {
 
 priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if archive_poll_owner(app, e) {
-        if app.restore_refresh {
-            refresh_restored_trash(mut app)
+        if app.archive_refresh {
+            refresh_committed_trash(mut app)
             reflow(mut app)
             return .Some(true)
         }
@@ -210,7 +212,7 @@ priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64) 
 }
 
 priv fn send_archive_request(mut app: Editor, op: CommandOp, query: str) -> bool needs { Store } {
-    if op == .ArchiveCommit { app.shell.trash.restored = false }
+    if op == .ArchiveCommit { app.shell.trash.success = "" }
     app.shell.trash.busy = true
     app.panel_owner = app.window
     app.archive_job = op
