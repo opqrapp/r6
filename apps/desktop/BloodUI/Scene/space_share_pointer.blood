@@ -3,38 +3,50 @@ namespace outline
 priv fn scroll_space_share(mut s: Shell, last: u64, dy: f64) {
     let .Some(sheet) = std.mem.replace(mut s.space_share, .None) else { return }
     let step = std.f64.clamp(std.f64.abs(dy) / 16.0, 1.0, 30.0)
-    let start = std.f64.min(sheet.offset, last.to_f64())
-    if dy != 0.0 { sheet.offset = std.f64.clamp(start + if dy < 0.0 { step } else { -step }, 0.0, last.to_f64()) }
+    let detail = !sheet.details.is_empty() || (!sheet.rows.is_empty() && sheet.rows[0].shareKind != .Some(.Workspace))
+    let old = if detail { sheet.detail_offset } else { sheet.offset }
+    let start = std.f64.min(old, last.to_f64())
+    if dy != 0.0 && !sheet.pending {
+        if sheet.confirm.is_some() {
+            let at = std.num.min(sheet.lines.offset, last)
+            sheet.lines.offset = if dy < 0.0 { std.num.min(last, at + 1) } else { at - std.num.min(at, 1) }
+        } else {
+            let next = std.f64.clamp(start + if dy < 0.0 { step } else { -step }, 0.0, last.to_f64())
+            if detail { sheet.detail_offset = next }
+            else { sheet.offset = next }
+            sheet.failure = .None
+            s.controls.active = false
+        }
+    }
     s.space_share = .Some(move sheet)
     s.held = .None
-    s.controls.active = false
 }
 
 priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if app.shell.space_share.is_none() { return .None }
-    let input = space_share_input(app.shell.field)
-    if !input && e.op == .Move && (e.arg == .MovePageUp || e.arg == .MovePageDown) {
+    let .Some(page) = app.shell.space_share else { return .None }
+    let input = space_share_field(app.shell.field)
+    let confirming = page.confirm.is_some()
+    let page_move = e.op == .Move && (e.arg == .MovePageUp || e.arg == .MovePageDown)
+    if !input && (page_move || (confirming && vertical_move(e))) {
         let frame = shell_frame(app.shell, app.width, app.height)
-        let count = std.num.max(frame.parts.len(), 2) - 1
-        let step = count.to_f64() * 16.0
-        scroll_space_share(mut app.shell, frame.panel_limits[0], if e.arg == .MovePageDown { -step } else { step })
+        let step = std.f64.max(1.0, app.height / 70.0) * 16.0
+        let down = e.arg == .MovePageDown || e.arg == .VisualDown
+        scroll_space_share(mut app.shell, frame.panel_limits[0], if down { -step } else { step })
         reflow(mut app)
         return .Some(true)
     }
-    if !input && (e.op == .MouseDown || e.op == .MouseUp) && e.a > 1 {
+    if (e.op == .MouseDown || e.op == .MouseUp) && e.a > 1 &&
+       !(input && within(displayed_input(app), e.x, e.y)) {
         app.shell.held = .None
         return .Some(true)
     }
     if e.op == .Drag {
-        if app.shell.held.is_none() && input { return .None }
+        if app.shell.held.is_none() && input && app.dragging { return .None }
         let _ = track_controls(mut app, e.x, e.y, true)
         return .Some(true)
     }
     if e.op == .MouseUp {
-        let .Some(held) = std.mem.replace(mut app.shell.held, .None) else {
-            if input { return .None }
-            return .Some(true)
-        }
+        let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return .Some(true) }
         let f = shell_frame(app.shell, app.width, app.height)
         let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
         if !release_inside(held, p) || app.docs[app.active].input.mark.is_some() { return .Some(true) }
@@ -45,7 +57,7 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     let .Some(rect) = frame.side else { return .Some(true) }
     let box = displayed_popover(app.shell, SPACE_SHARE_GROUP, rect)
     if e.op == .Scroll {
-        if !input && within(box, e.x, e.b.to_f64()) {
+        if within(box, e.x, e.b.to_f64()) {
             show_scrollbar(mut app, .SpaceShare)
             scroll_space_share(mut app.shell, frame.panel_limits[0], e.y)
             reflow(mut app)
@@ -54,9 +66,9 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     }
     app.shell.held = .None
     if !within(box, e.x, e.y) {
-        if !app.docs[app.active].input.mark.is_some() {
-            dismiss_space_share(mut app)
-            reflow(mut app)
+        let option: CommandArg = if confirming { .None } else { .CloseOverlay }
+        if app.docs[app.active].input.mark.is_none() {
+            let _ = invoke(mut app, .Dismiss, .None, option, "")
         }
         return .Some(true)
     }
@@ -64,4 +76,51 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     if input && within(displayed_input(app), e.x, e.y) { return .None }
     app.shell.held = button_at(frame, e.x, e.y)
     .Some(true)
+}
+
+priv fn popover_input(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    let .Some(page) = app.shell.space_share else { return account_key_event(mut app, e) }
+    let confirming = page.confirm.is_some()
+    if space_share_event(mut app, e) is .Some(done) { return .Some(done) }
+    if window_message(e).is_some() || e.op == .CancelDrag || e.op == .ExpireChord { return .None }
+    if app.docs[app.active].input.mark.is_some() {
+        if e.op == .ControlKey || e.op == .ActivateControl || is_desktop_op(e.op) { return .Some(false) }
+        return .None
+    }
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        if e.option == .ReleaseFocus { return .Some(true) }
+        return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    }
+    if e.op == .ActivateControl { return .Some(control_key(mut app, e, text)) }
+    let group = e.op == .ControlKey && (e.arg == .ControlPreviousGroup || e.arg == .ControlNextGroup)
+    if space_share_field(app.shell.field) {
+        if e.op == .Newline {
+            let op: CommandOp = if app.shell.field == .ShareModal { .Dismiss } else { .Submit }
+            return .Some(invoke(mut app, op, .None, .None, ""))
+        }
+        if vertical_move(e) { return .Some(true) }
+        if !group && e.op != .Tab { return .None }
+        let _ = invoke(mut app, .Dismiss, .None, .None, "")
+    }
+    if vertical_move(e) || e.op == .Tab || group {
+        let previous = e.arg == .VisualUp || e.arg == .BackTab || e.arg == .ControlPreviousGroup
+        let arg = if previous { CommandArg.ControlPrevious } else { CommandArg.ControlNext }
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg, ..e }, ""))
+    }
+    if e.op == .Newline || (e.op == .Insert && text == " ") || (e.op == .ControlKey && e.arg == .ControlActivate) {
+        // A segment can start editing or open a confirmation. Keep the focus
+        // selected by that transition instead of reselecting the old switch.
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if !app.shell.controls.active { return .Some(true) }
+        let .Some(index) = focus_index(frame.parts, app.shell.controls.stop) else { return .Some(true) }
+        return .Some(activate_part(mut app, frame.parts[index]))
+    }
+    if e.op == .ControlKey {
+        if e.arg == .ControlMenu { return .Some(true) }
+        return .Some(control_key(mut app, e, text))
+    }
+    if is_clipboard_edit_op(e.op) { return .Some(false) }
+    if confirming || is_text_input_op(e.op) || is_keyboard_edit_op(e.op) || e.op == .KeyStroke { return .Some(true) }
+    if is_desktop_op(e.op) { return .Some(invoke(mut app, e.op, e.arg, e.option, text)) }
+    .None
 }

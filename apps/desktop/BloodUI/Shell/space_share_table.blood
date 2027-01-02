@@ -1,0 +1,232 @@
+namespace outline
+
+priv struct ShareTable {
+    rows: Vec<PanelSlice> = []
+    active: u64 = 0
+    pending: u64 = 0
+    failed: u64 = 0
+    expanded: Option<u64> = .None
+}
+
+// Failed delivery is a subset of invitations awaiting acceptance.
+priv fn share_filter_matches(filter: SpaceShareFilter, info: ShareInfo) -> bool {
+    match filter {
+        .All => true
+        .Active => info.mail == .Active
+        .Pending => info.mail != .Active
+        .Failed => info.mail == .Failed
+    }
+}
+
+priv fn share_table(sheet: SpaceSharePopover, search: str, height: f64) -> ShareTable {
+    let table = ShareTable {}
+    let query = std.text.lower(std.text.trim(search))
+    for i in 0..sheet.rows.len() {
+        let row: view PanelRow = sheet.rows[i]
+        let .Some(info) = row.share else { continue }
+        if !query.is_empty() && !std.text.lower(info.name).contains(query) { continue }
+        let active = info.mail == .Active
+        let failed = info.mail == .Failed
+        if active { table.active += 1 } else { table.pending += 1 }
+        if failed { table.failed += 1 }
+        if !share_filter_matches(sheet.filter, info) { continue }
+        let expand = (failed || !info.failure.is_empty()) && sheet.failure == row.a
+        if expand { table.expanded = .Some(table.rows.len()) }
+        table.rows.push(PanelSlice { index: i, height: height + if expand { 46.0 } else { 0.0 } })
+    }
+    table
+}
+
+priv fn share_filters(mut f: ShellFrame, s: Shell, sheet: SpaceSharePopover, table: ShareTable, r: Box) {
+    let compact = r.w < 560.0
+    let width = if compact { 72.0 } else { 88.0 }
+    let x = r.x
+    let all = table.active + table.pending
+    for (filter, control, title, count) in [
+        (SpaceShareFilter.All, ShareControl.All, "전체", all),
+        (.Active, .Active, "공유 중", table.active),
+        (.Pending, .Pending, "수락 대기", table.pending),
+        (.Failed, .Failed, "메일 실패", table.failed)
+    ] {
+        let w = if filter == .All { width - 14.0 } else { width }
+        let rect = area(x, r.y + (r.h - 28.0) * 0.5, w, 28.0)
+        let selected = sheet.filter == filter
+        selection_surface(mut f, rect, selected)
+        let label = "$title $count"
+        caption(mut f, rect, label, if compact { 10.0 } else { 12.0 }, if selected { INK } else { SECONDARY }, selected, true)
+        part(mut f, panel_hit(rect, share_modal_command(control)), label, RADIO, selected, true)
+        x += w + 2.0
+    }
+    let w = std.f64.min(204.0, r.x + r.w - x)
+    let search = area(r.x + r.w - w, r.y + (r.h - 36.0) * 0.5, w, 36.0)
+    share_field(mut f, search, sheet.search, if w < 130.0 { "검색" } else { "이름 또는 이메일 검색" }, share_modal_command(.Search), s.field == .ShareModal)
+}
+
+priv fn share_columns(r: Box) -> Vec<Box> {
+    if r.w < 590.0 { return shell_cells(r, false, [.Fill, .Fixed(54.0), .Fixed(72.0), .Fixed(86.0), .Fixed(108.0)]) }
+    if r.w < 750.0 { return shell_cells(r, false, [.Fill, .Fixed(76.0), .Fixed(90.0), .Fixed(105.0), .Fixed(116.0)]) }
+    shell_cells(r, false, [.Fill, .Fixed(100.0), .Fixed(114.0), .Fixed(136.0), .Fixed(124.0)])
+}
+
+priv fn share_person(mut f: ShellFrame, r: Box, kind: Option<ShareRowKind>, info: ShareInfo) {
+    let invited = info.mail != .Active
+    let org = kind == .Some(.Organization)
+    let icon = if invited { "mail.send" } else if org { "building.2" } else { "person" }
+    let type = if invited { "이메일 초대" } else if org { "조직 전체" } else { "개인" }
+    let x = r.x
+    if r.w >= 175.0 {
+        let avatar = area(x + 4.0, r.y + r.h * 0.5 - 16.0, 32.0, 32.0)
+        let tint = if invited { SECONDARY } else if org { BROWSE_TINT } else { share_status_color(f, false) }
+        f.draws.push(Draw { rect: avatar, radius: if org { 8.0 } else { 16.0 }, color: tint, opacity: 0.16 })
+        symbol(mut f, avatar, icon, 17.0, tint)
+        x += 46.0
+    }
+    let name = area(x, r.y + r.h * 0.5 - 19.0, r.x + r.w - x - 6.0, 20.0)
+    caption_face(mut f, name, info.name, 12.0, INK, caption_weight(f.style, false), false, false, true)
+    caption(mut f, Box { y: name.y + 20.0, ..name }, type, 11.0, SECONDARY, false, false)
+}
+
+priv fn share_status_color(f: ShellFrame, pending: bool) -> u64 {
+    let p = deskui.packed_palette(f.style, f.dark, 0)
+    let rgb = if pending { p.warn.to_u64() } else { p.ok.to_u64() }
+    SYNTAX_PAIR | (rgb << 24) | rgb
+}
+
+priv fn share_failure(mut f: ShellFrame, r: Box, info: ShareInfo, command: PanelCommand) {
+    let title = if info.mail == .Failed { "초대는 저장됐습니다. 메일 발송에 실패했습니다." }
+                else { "초대는 저장됐습니다. 메일 발송 결과를 확인하세요." }
+    let note = if info.failure.is_empty() { "서버 로그에 상세 원인이 남아 있지 않습니다." } else { info.failure.clone() }
+    f.draws.push(Draw { rect: r, color: BROWSE_ALERT, opacity: 0.08 })
+    let line = area(r.x + 10.0, r.y + 3.0, r.w - 54.0, 20.0)
+    caption(mut f, line, title, 11.0, INK, true, false)
+    caption(mut f, Box { y: line.y + 20.0, ..line }, note, 11.0, SECONDARY, false, false)
+    part(mut f, Hit { rect: line, op: .Idle }, "$title $note", LIST_ITEM, false, false)
+    let close = area(r.x + r.w - 32.0, r.y + 7.0, 28.0, 28.0)
+    selection_surface(mut f, close, false)
+    symbol(mut f, close, "xmark", 12.0, SECONDARY)
+    part(mut f, panel_hit(close, command), "발송 실패 상세 닫기", BUTTON, false, true, .IconOnly)
+}
+
+priv fn share_table_row(mut f: ShellFrame, row: PanelRow, r: Box, expanded: bool, interactive: bool) {
+    let .Some(info) = row.share else { return }
+    let pending = info.mail != .Active
+    let cells = share_columns(r)
+    let role = if info.role == .Editor { "편집" } else { "보기" }
+    let status = if pending { "수락 대기" } else { "공유 중" }
+    let mail = match info.mail {
+        .Active => "—"
+        .Sent => "발송 요청 접수"
+        .Failed => "발송 실패"
+        .Sending => if info.failure.is_empty() { "처리 중" } else { "결과 확인" }
+        .Disabled => "발송 꺼짐"
+        _ => "상태 확인 필요"
+    }
+    fill_shell(mut f, area(r.x, r.y, r.w, 1.0), BORDER, 0.0)
+    share_person(mut f, cells[0], row.shareKind, info)
+    part(mut f, Hit { rect: cells[0], op: .Idle }, "${info.name} · $role · $status · $mail", LIST_ITEM, false, false)
+    let top = r.y + r.h * 0.5 - 14.0
+    let role_box = area(cells[1].x, top, 48.0, 28.0)
+    if pending {
+        caption(mut f, Box { y: top - 9.0, ..role_box }, role, 12.0, INK, false, false)
+        caption(mut f, Box { y: top + 10.0, ..role_box }, "수락 후", 10.0, SECONDARY, false, false)
+    } else {
+        if interactive { selection_surface(mut f, role_box, false) }
+        caption(mut f, role_box, role, 12.0, INK, false, false)
+        symbol(mut f, area(role_box.x + 29.0, top, 14.0, 28.0), "chevron.down", 12.0, SECONDARY)
+        part(mut f, panel_row_hit(row, role_box), "${info.name} · $role 권한 변경", BUTTON, false, interactive)
+    }
+    let color = share_status_color(f, pending)
+    let x = cells[2].x
+    if pending { symbol(mut f, area(x, top, 14.0, 28.0), "clock", 13.0, color) }
+    else { fill_shell(mut f, area(x + 4.0, top + 11.0, 6.0, 6.0), color, 3.0) }
+    caption(mut f, area(x + 18.0, top, cells[2].w - 18.0, 28.0), status, 11.0, if pending { color } else { INK }, false, false)
+    if (info.mail == .Failed || !info.failure.is_empty()) && interactive {
+        let hit = area(cells[3].x, top, 82.0, 28.0)
+        let cmd = share_modal_command(.Failure, row.a)
+        selection_surface(mut f, hit, expanded)
+        symbol(mut f, area(hit.x, top, 15.0, 28.0), "exclamationmark.circle", 14.0, BROWSE_ALERT)
+        caption(mut f, area(hit.x + 18.0, top, 48.0, 28.0), mail, 11.0, BROWSE_ALERT, true, false)
+        symbol(mut f, area(hit.x + 67.0, top, 12.0, 28.0), if expanded { "chevron.up" } else { "chevron.down" }, 11.0, BROWSE_ALERT)
+        part(mut f, panel_hit(hit, cmd), "${info.name} · $mail 상세", BUTTON, expanded, true)
+        if expanded { share_failure(mut f, area(r.x, r.y + r.h, r.w, 46.0), info, share_modal_command(.Back)) }
+    } else {
+        caption(mut f, cells[3], mail, 11.0, if info.mail == .Failed { BROWSE_ALERT } else { SECONDARY }, false, false)
+    }
+    if !interactive { return }
+    let actions = cells[4]
+    if pending {
+        draw_action_button(mut f, area(actions.x, top, actions.w - 30.0, 28.0), .{
+            command: share_row_command(row), title: "다시 보내기", label: "${info.name} · 초대 메일 다시 보내기"
+        })
+    }
+    let more = area(r.x + r.w - 28.0, top, 28.0, 28.0)
+    let cmd = if pending { PanelCommand { op: .ReviewGrant, a: value_arg(info.revoke) } }
+              else { share_modal_command(.More, row.a) }
+    selection_surface(mut f, more, false)
+    symbol(mut f, more, "ellipsis", 16.0, SECONDARY)
+    let label = if pending { "초대 취소 검토" } else { "대상 교체 또는 공유 해제" }
+    part(mut f, panel_hit(more, cmd), "${info.name} · $label", BUTTON, false, true, .IconOnly)
+}
+
+priv fn draw_share_table(mut f: ShellFrame, s: Shell, sheet: SpaceSharePopover, r: Box) -> Option<Box> {
+    let tall = r.h >= 240.0
+    let filter_h = if tall { 60.0 } else { 38.0 }
+    let head_h = if tall { 30.0 } else { 20.0 }
+    let search = if s.field == .ShareModal { s.query.clone() } else { sheet.search.clone() }
+    let line = if tall { 60.0 } else { 46.0 }
+    let table = share_table(sheet, search, line)
+    share_filters(mut f, s, sheet, table, Box { h: filter_h, ..r })
+    let y = r.y + filter_h
+    for row in sheet.rows {
+        if row.op != .WorkspaceAccess { continue }
+        draw_action_button(mut f, area(r.x, y, 164.0, 28.0), .{
+            command: share_row_command(row), title: row.title.clone(), label: "${row.title} · ${row.detail}"
+        })
+        caption(mut f, area(r.x + 170.0, y, r.w - 170.0, 28.0), row.detail, 11.0, BROWSE_ALERT, false, false)
+        y += 28.0
+    }
+    if r.y + r.h - y >= head_h + line + 46.0 {
+        let header = area(r.x, y, r.w, head_h)
+        fill_shell(mut f, header, TRACK, 3.0)
+        let cells = share_columns(header)
+        let titles = ["대상", "부여 권한", "공유 상태", "초대 메일"]
+        for i in 0..titles.len() { caption(mut f, cells[i], titles[i], 11.0, SECONDARY, false, false) }
+        y += head_h
+    }
+    let body = area(r.x, y, r.w, r.y + r.h - y)
+    if table.rows.is_empty() {
+        caption(mut f, body, "해당하는 대상이 없습니다.", 12.0, SECONDARY, false, true)
+        return .None
+    }
+    // Keep the original recipient in view and reserve space immediately below it.
+    let review = !sheet.details.is_empty() && !sheet.direct_confirm
+    let selected: Option<u64> = .None
+    if review {
+        for i in 0..table.rows.len() {
+            if !share_review_target(sheet.opening, sheet.rows[table.rows[i].index]) { continue }
+            selected = .Some(i)
+            let needed: f64 = 56.0
+            for row in sheet.details {
+                if row.op == .Idle { needed += 24.0 * row.content.lines.len().to_f64() }
+                else if share_detail_choice(sheet, row) { needed += 32.0 }
+            }
+            table.rows[i].height = std.f64.min(body.h, line + std.f64.max(156.0, needed))
+            break
+        }
+    }
+    let rows: view Vec<PanelSlice> = table.rows
+    let limit = panel_page_start(rows, rows.len(), body.h)
+    f.panel_limits[0] = limit
+    let start = std.num.min(sheet.offset.to_u64(), limit)
+    if table.expanded is .Some(i) { start = panel_edit_start(rows, start, i, body.h) }
+    if selected is .Some(i) { start = panel_edit_start(rows, start, i, body.h) }
+    let panel: Option<Box> = .None
+    let cells = variable_panel_cells(body, start, rows.len(), |i| rows[i].height)
+    for slot in 0..cells.len() {
+        let i = start + slot
+        share_table_row(mut f, sheet.rows[rows[i].index], Box { h: line, ..cells[slot] }, table.expanded == .Some(i), !review)
+        if selected == .Some(i) { panel = .Some(area(body.x, cells[slot].y + line, body.w, cells[slot].h - line)) }
+    }
+    if !review { side_scrollbar(mut f, Box { w: body.w + 12.0, ..body }, rows.len(), cells.len(), start, .SpaceShare) }
+    panel
+}

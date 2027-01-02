@@ -3,6 +3,9 @@ namespace outline
 @derive(Copy, Eq)
 priv enum SpaceShareMode { Unavailable, OwnAccess, Manage }
 
+@derive(Copy, Eq)
+priv enum SpaceShareFilter { All, Active, Pending, Failed }
+
 priv struct SpaceSharePopover {
     space: u64
     anchor: Box
@@ -13,7 +16,25 @@ priv struct SpaceSharePopover {
     from_tree: bool = false
     rows: Vec<PanelRow> = []
     offset: f64 = 0.0
+    details: Vec<PanelRow> = []
+    detail_offset: f64 = 0.0
+    opening: PanelCommand = PanelCommand { op: .Idle }
+    confirm: Option<PanelCommand> = .None
+    direct_confirm: bool = false
+    lines: ConfirmationLines = ConfirmationLines {}
+    draft: str = ""
+    draft_selection: Option<Selection> = .None
+    replacement_selection: Option<Selection> = .None
+    search_selection: Option<Selection> = .None
+    replacement: str = ""
+    search: str = ""
+    role: CommandOp = .WorkspaceRead
+    filter: SpaceShareFilter = .All
+    failure: CommandArg = .None
+    request: CommandOp = .Idle
     pending: bool = false
+    notice: str = ""
+    notice_at: u64 = 0
     error: str = ""
 }
 
@@ -45,10 +66,21 @@ priv fn space_share_input(op: CommandOp) -> bool {
     op == .WorkspaceRead || op == .WorkspaceWrite || op == .ReplaceWithViewer || op == .ReplaceWithEditor
 }
 
-priv fn space_share_error(mut s: Shell, message: str) {
-    let .Some(sheet) = std.mem.replace(mut s.space_share, .None) else { return }
-    sheet.error = message.clone()
-    s.space_share = .Some(move sheet)
+priv fn space_share_field(op: CommandOp) -> bool {
+    op == .ShareModal || space_share_input(op)
+}
+
+priv fn share_focus(mut s: Shell, hit: PanelCommand) {
+    s.controls.active = true
+    s.controls.stop = ControlStop { group: SPACE_SHARE_GROUP, op: hit.op, a: hit.a, b: hit.b }
+}
+
+priv fn expire_share_notice(mut app: Editor) -> bool {
+    let .Some(page) = std.mem.replace(mut app.shell.space_share, .None) else { return false }
+    let expired = !page.notice.is_empty() && slide_age(app.motion.now, page.notice_at) >= 2400.0
+    if expired { page.notice = "" }
+    app.shell.space_share = .Some(move page)
+    expired
 }
 
 priv fn close_space_share(mut s: Shell) {
@@ -56,7 +88,7 @@ priv fn close_space_share(mut s: Shell) {
     s.space_share = .None
     s.controls.active = false
     s.held = .None
-    if space_share_input(s.field) { dismiss_field(mut s) }
+    if space_share_field(s.field) { dismiss_share_field(mut s) }
 }
 
 priv fn reconcile_space_share(mut s: Shell) {
@@ -128,12 +160,22 @@ priv fn request_space_share(mut app: Editor, op: CommandOp, target: u64, text: s
     reconcile_space_share(mut app.shell)
     let .Some(page) = app.shell.space_share else { return false }
     if page.mode != .Manage && op != .Idle { return false }
+    let .Some(sheet) = std.mem.replace(mut app.shell.space_share, .None) else { return false }
+    sheet.request = op
+    sheet.confirm = .None
+    sheet.direct_confirm = false
+    sheet.failure = .None
+    sheet.error = ""
+    sheet.notice = ""
+    let space = sheet.space
+    app.shell.space_share = .Some(move sheet)
+    app.shell.held = .None
     let query = PanelRequest { window: app.window, panel: .Sharing, command: op, target,
-                               sharingSpace: page.space, text: text.clone(), ranges: [] }
+                               sharingSpace: space, text: text.clone(), ranges: [] }
     app.panel_document = app.shell.catalog.selected
     app.panel_owner = app.window
     app.requested_panel = .Some(.Sharing)
-    app.panel_space_share = page.space
+    app.panel_space_share = space
     let (ok, data) = request(.Panel, app.panel_document, .None, std.json.encode(query))
     receive_space_share(mut app, ok, data)
 }
@@ -143,6 +185,7 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
     if ok && (try std.json.decode<PanelState>(data)) is .Ok(result) { reply = move result }
     else {
         let title = if ok { "공유 정보를 읽지 못했습니다." } else { data.clone() }
+        reply.requestError = .Some(title.clone())
         reply.rows = [PanelRow { title }, PanelRow { title: "다시 읽기", op: .Refresh }]
     }
     let target = app.panel_space_share
@@ -151,135 +194,88 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
     reconcile_space_share(mut app.shell)
     let .Some(page) = std.mem.replace(mut app.shell.space_share, .None) else { return true }
     if page.space != target { return true }
-    if !reply.notice.is_empty() { app.shell.message = move reply.notice }
     page.pending = reply.pending
-    page.rows = move reply.rows
-    if !page.pending && reply.requestError.is_some() && reply.requestLogID is .Some(id) && id != 0 {
-        page.rows.push(PanelRow { title: "로그 보기", op: .Logs, a: value_arg(id) })
+    if page.pending {
+        share_focus(mut app.shell, PanelCommand { op: .Dismiss, b: .CloseOverlay })
+        app.shell.space_share = .Some(move page)
+        return true
     }
-    page.offset = 0.0
-    page.error = ""
-    app.shell.controls.active = true
-    app.shell.controls.stop = ControlStop { group: SPACE_SHARE_GROUP, op: .Dismiss, b: .CloseOverlay }
+    if reply.requestError.is_some() && reply.requestLogID is .Some(id) && id != 0 {
+        reply.rows.push(PanelRow { title: "로그 보기", op: .Logs, a: value_arg(id) })
+    }
+    let roster = !reply.rows.is_empty() && reply.rows[0].shareKind == .Some(.Workspace)
+    let committed = page.request == .CommitGrant || page.request == .CommitManager
+    let reset = page.request == .Idle || page.request == .WorkspaceAccess || committed || roster ||
+                reply.requestError.is_some() || reply.rows.is_empty()
+    page.detail_offset = 0.0
+    if reset {
+        let focus = share_return_focus(page, reply.rows)
+        page.details.clear()
+        page.rows = move reply.rows
+        if roster && committed && reply.requestError.is_none() {
+            if space_share_input(page.opening.op) {
+                page.draft = ""
+                page.draft_selection = .None
+            }
+            page.notice = if reply.notice.is_empty() { "공유 설정을 변경했습니다." } else { reply.notice.clone() }
+            page.notice_at = app.motion.now
+        }
+        page.opening = PanelCommand { op: .Idle }
+        page.replacement = ""
+        page.replacement_selection = .None
+        share_focus(mut app.shell, focus)
+    } else {
+        page.details = move reply.rows
+        share_focus(mut app.shell, share_modal_command(.Back))
+        if page.mode == .Manage && (page.opening.op == .ReviewGrant || space_share_input(page.opening.op)) {
+            for row in page.details {
+                if !row.shareInvitation || row.op != .CommitGrant || row.a == .None || row.confirmation.is_none() { continue }
+                page.confirm = .Some(share_row_command(row))
+                page.direct_confirm = true
+                page.lines = ConfirmationLines {}
+                share_focus(mut app.shell, PanelCommand { op: .Dismiss })
+                break
+            }
+        }
+    }
     app.shell.space_share = .Some(move page)
     true
 }
 
-priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
-        -> Option<bool> needs { Store } {
-    if app.shell.space_share.is_none() {
-        let sharing = panel_kind(app.shell.sidebar) == .Some(.Sharing)
-        let document = app.shell.catalog.selected
-        let space = app.shell.catalog.activeSpace
-        if op == .Sidebar && a == .Sharing && document == 0 &&
-           (b == .ShowTool || (b == .ToggleTool && !sharing)) && can_view_space_share(app.shell, space) {
-            return .Some(open_space_share(mut app, space))
-        }
-        if op == .WorkspaceAccess && sharing {
-            if a != value_arg(document) { return .Some(false) }
-            return .Some(open_space_share(mut app, space))
-        }
-        return .None
+// The service rotates action handles on each read. Restore a row by recipient identity.
+priv fn share_return_focus(page: SpaceSharePopover, rows: Vec<PanelRow>) -> PanelCommand {
+    let hit = page.opening
+    if hit.op == .Idle || page.mode != .Manage { return PanelCommand { op: .Dismiss, b: .CloseOverlay } }
+    if rows.is_empty() || rows[0].shareKind != .Some(.Workspace) {
+        return PanelCommand { op: .Dismiss, b: .CloseOverlay }
     }
-    if op == .Dismiss {
-        if b != .CloseOverlay && space_share_input(app.shell.field) {
-            dismiss_field(mut app.shell)
-            space_share_error(mut app.shell, "")
-        }
-        else { dismiss_space_share(mut app) }
-        return .Some(true)
+    if space_share_input(hit.op) { return PanelCommand { op: .Submit } }
+    if hit.op == .ChooseGrant || hit.op == .ChooseManager || hit.op == .ReviewManager {
+        for row in rows { if row.op == hit.op { return share_row_command(row) } }
     }
-    if op == .Sidebar || op == .ShareSpace || is_tab_op(op) || op == .OpenDocument || op == .SelectTab {
-        close_space_share(mut app.shell)
-        return .None
-    }
-    let msg: SpaceShareMsg = if op == .Submit && space_share_input(app.shell.field) {
-        .Submit(std.text.trim(app.docs[0].input.base.text))
-    } else if op == .Refresh { .Refresh } else { .Row(PanelCommand { op, a, b }) }
-    let handled = deskui.dispatch_panel<Editor, SpaceShareMsg, SpaceShareEffect>(mut app, move msg,
-        |mut host, move action| update_space_share(mut host.shell, move action),
-        |mut host, move effect| {
-            match effect {
-                .Finish(done) => .Finish(done)
-                .ShowLog(id) => .Finish(set_effect(mut host, .Logs, std.text.show(id)))
-                .Request { command, target, text } => .Finish(request_space_share(mut host, command, target, text))
-            }
-        })
-    .Some(handled)
-}
-
-priv enum SpaceShareMsg {
-    Submit(str)
-    Refresh
-    Row(PanelCommand)
-}
-
-priv enum SpaceShareEffect {
-    Finish(bool)
-    ShowLog(u64)
-    Request { command: CommandOp, target: u64, text: str }
-}
-
-priv fn update_space_share(mut s: Shell, move msg: SpaceShareMsg) -> SpaceShareEffect {
-    let .Some(page) = s.space_share else { return .Finish(false) }
-    if page.pending { return .Finish(false) }
-    match msg {
-        .Submit(text) => {
-            if page.mode != .Manage || !space_share_input(s.field) { return .Finish(false) }
-            if (try invitation_email(text)) is .Err(issue) {
-                space_share_error(mut s, issue.message)
-                return .Finish(true)
-            }
-            let command = s.field
-            let target = s.target
-            dismiss_field(mut s)
-            .Request { command, target, text }
-        }
-        .Refresh => .Request { command: .Idle, target: 0, text: "" }
-        .Row(hit) => {
-            if hit.op == .Logs && hit.b == .None && hit.a is .Value(id) {
-                for row in page.rows {
-                    if row.op == .Logs && row.a == hit.a { return .ShowLog(id) }
+    let query = std.text.lower(std.text.trim(page.search))
+    let more = hit.op == .ShareModal && hit.a == .Share(.More)
+    let handle = if more { hit.b } else { hit.a }
+    for old in page.rows {
+        let .Some(before) = old.share else { continue }
+        if old.a != handle && (before.revoke == 0 || value_arg(before.revoke) != handle) { continue }
+        for row in rows {
+            if row.share is .Some(next) && !before.key.is_empty() && next.key == before.key {
+                if !share_filter_matches(page.filter, next) ||
+                   (!query.is_empty() && !std.text.lower(next.name).contains(query)) { break }
+                if more { return share_modal_command(.More, row.a) }
+                if old.a != handle && next.revoke != 0 {
+                    return PanelCommand { op: .ReviewGrant, a: value_arg(next.revoke) }
                 }
-                return .Finish(false)
+                return PanelCommand { op: row.op, a: row.a }
             }
-            if page.mode != .Manage { return .Finish(false) }
-            let op = hit.op
-            if !space_edit_op(op) && !space_share_input(op) && op != .WorkspaceAccess { return .Finish(false) }
-            for row in page.rows {
-                if row.op != op || row.a != hit.a { continue }
-                let target = arg_value(hit.a)
-                if space_share_input(op) {
-                    start_prompt(mut s, op, target, prompt_title(op), "")
-                    return .Finish(true)
-                }
-                return .Request { command: op, target, text: "" }
-            }
-            .Finish(false)
         }
     }
-}
-
-priv fn popover_input(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if app.shell.space_share.is_none() { return account_key_event(mut app, e) }
-    if space_share_event(mut app, e) is .Some(done) { return .Some(done) }
-    if app.docs[app.active].input.mark.is_some() { return .None }
-    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
-        return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    let filter: ShareControl = match page.filter {
+        .All => .All
+        .Active => .Active
+        .Pending => .Pending
+        .Failed => .Failed
     }
-    if space_share_input(app.shell.field) {
-        if e.op == .Newline { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
-        if vertical_move(e) { return .Some(true) }
-        return .None
-    }
-    if vertical_move(e) || e.op == .Tab {
-        let previous = e.arg == .VisualUp || e.arg == .BackTab
-        let arg = if previous { CommandArg.ControlPrevious } else { CommandArg.ControlNext }
-        return .Some(control_key(mut app, Event { op: .ControlKey, arg, ..e }, ""))
-    }
-    if e.op == .Newline {
-        return .Some(control_key(mut app, Event { op: .ControlKey, arg: .ControlActivate, ..e }, ""))
-    }
-    if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) || e.op == .VisualMove { return .Some(true) }
-    .None
+    PanelCommand { op: .ShareModal, a: .Share(filter) }
 }
