@@ -19,6 +19,7 @@ test "correcting a legacy sync name keeps a refused body edit until the next sav
         reply_store("이름에 동기화할 수 없는 문자가 있습니다.", true)
         assert shell_command(mut app.shell, .Rename, .Value(2), .None)
         app.docs[0].input = field_input("개발")
+        reflow(mut app)
         expect_store(.RenameEntry, 2, .Value(0), "개발")
         reply_store(r#"{"workspace":"자료","selected":2,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"개발"}]}"#)
         assert submit_field(mut app) && app.shell.catalog.entries[0].name == "개발"
@@ -53,6 +54,7 @@ test "renaming a sibling first saves its body and keeps a legacy draft until its
         reply_store("이름에 동기화할 수 없는 문자가 있습니다.", true)
         assert shell_command(mut app.shell, .Rename, .Value(3), .None)
         app.docs[0].input = field_input("비움")
+        reflow(mut app)
         expect_store(.SaveRow, 3, .Value(1), std.json.encode(TextSave { index: 0, text: "다른 본문" }))
         expect_store(.RenameEntry, 3, .Value(0), "비움")
         reply_store(r#"{"workspace":"자료","selected":3,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"개발 👩‍💻"},{"id":3,"parent":0,"kind":1,"name":"비움"}]}"#)
@@ -60,6 +62,7 @@ test "renaming a sibling first saves its body and keeps a legacy draft until its
         assert !pending(app.docs[2]) && pending(app.docs[1]) && app.docs[1].save_failed
         assert shell_command(mut app.shell, .Rename, .Value(2), .None)
         app.docs[0].input = field_input("정정")
+        reflow(mut app)
         expect_store(.RenameEntry, 2, .Value(0), "정정")
         reply_store(r#"{"workspace":"자료","selected":3,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"정정"},{"id":3,"parent":0,"kind":1,"name":"비움"}]}"#)
         assert submit_field(mut app) && app.shell.catalog.entries[0].name == "정정"

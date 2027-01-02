@@ -49,13 +49,13 @@ test "organization creation from the member filter restores the filter and the d
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
         assert app.shell.query == "조" && !app.panel_pending && app.shell.field == .NewOrganization
         assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
-        assert app.shell.orgTree.filter == .Member && app.shell.orgTree.drafts.is_empty()
+        assert app.shell.orgTree.filter == .Member
         assert app.shell.controls.stop.op == .NewOrganization
         assert current_tab(app.shell) == tab && app.active == 1 && app.docs[1].input.saved.selection.span == before
     }
 }
 
-test "organization rename draft stays with the admin ID across filters and retries with its exact selection" {
+test "organization rename cancels on focus change and preserves the selection after a rejected submit" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         let app = directory_editor_fixture()
@@ -64,11 +64,14 @@ test "organization rename draft stays with the admin ID across filters and retri
         assert app.shell.query == "여백" && app.docs[0].input.saved.selection.span.len == 2
         app.docs[0].input = field_input("여백 편집부")
         assert click_directory(mut app, .OrganizationFilter, .OrgFilter(.Member))
-        assert app.shell.orgTree.drafts.lookup("4c81e2") == .Some("여백 편집부")
+        assert app.shell.field == .Idle && app.shell.orgTree.editing.is_empty()
         assert !invoke(mut app, .OrganizationResume, .Value(11), .None, "")
         assert click_directory(mut app, .OrganizationFilter, .OrgFilter(.All))
-        assert click_directory(mut app, .OrganizationResume, .Value(3))
-        assert app.shell.target == 41 && app.shell.query == "여백 편집부"
+        assert !click_directory(mut app, .OrganizationResume, .Value(3))
+        assert click_directory(mut app, .OrganizationMore, .Value(3))
+        assert click_directory(mut app, .RenameOrganization, .Value(41))
+        assert app.shell.target == 41 && app.shell.query == "여백"
+        app.docs[0].input = field_input("여백 편집부")
         app.docs[0].input.saved.selection = Selection { span: caret_at(1), anchor: 1 }
         expect_directory_write(app, .RenameOrganization, 41, "여백 편집부")
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
@@ -79,9 +82,9 @@ test "organization rename draft stays with the admin ID across filters and retri
         assert poll_panel(mut app) && !app.panel_pending && !app.switching
         assert app.shell.orgTree.error == "이미 사용 중입니다." && app.docs[0].input.saved.selection.span == caret_at(1)
         assert app.docs[0].input.base.text == "여백 편집부"
-        assert click_directory(mut app, .Dismiss, .None)
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
         assert app.shell.controls.stop.op == .OrganizationMore && app.shell.controls.stop.a == .Value(3)
-        assert StoreScript.finish() == 0 && app.shell.orgTree.drafts.is_empty()
+        assert StoreScript.finish() == 0
     }
 }
 

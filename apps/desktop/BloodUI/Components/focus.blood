@@ -118,6 +118,7 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     if p.op == .Setting && p.a == .SpacingMenu { return invoke(mut app, p.op, p.a, p.b, "") }
     app.shell.controls.active = false
+    if p.op == .ToggleNameNotice { return toggle_name_notice(mut app) }
     if trash_action(p.op) || p.op == .ArchiveList { return invoke(mut app, p.op, p.a, p.b, "") }
     if p.op == .Updates && p.a == .UpdateStatus { return invoke(mut app, p.op, p.a, p.b, "") }
     if is_navigation_button(p.op) {

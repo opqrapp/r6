@@ -96,13 +96,13 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
         }
         .Rename => {
             f.block_hover = v.menu
-            draw_document_rename(mut f, shell, width, height)
+            draw_entry_rename(mut f, shell, width)
         }
         .Canvas => {}
     }
     f.block_hover = false
     if v.menu { draw_pane_menu(mut f, shell, width, height); return }
-    if v.surface != .Canvas { return }
+    if v.surface != .Canvas { draw_name_notice(mut f, shell, width, height); return }
     if v.link {
         for pane in f.panes {
             if pane.id != shell.active { continue }
@@ -118,5 +118,6 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
     }
     if v.account { draw_account(mut f, shell) }
     else { show_focus(mut f, shell.controls) }
+    draw_name_notice(mut f, shell, width, height)
     if v.preview && shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
 }

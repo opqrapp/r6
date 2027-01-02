@@ -19,10 +19,6 @@ priv fn directory_filters(mut f: ShellFrame, s: Shell, r: Box) {
         }
         let hit = Hit { rect: cells[i], op: .OrganizationFilter, a: .OrgFilter(filter) }
         segment(mut f, cells[i], text, hit, selected == i)
-        if filter == .Admin && !directory_matches(s.orgTree.filter, .Admin) &&
-           !s.orgTree.drafts.is_empty() {
-            badge(mut f, cells[i], 1, true)
-        }
     }
 }
 
@@ -30,6 +26,10 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
     let row: view PanelRow = s.organizations[line.index]
     let .Some(node) = row.organization else { return }
     let root = line.kind == .Root
+    if root && s.field == .RenameOrganization && node.id == s.orgTree.editing {
+        rename_row_input(mut f, r)
+        return
+    }
     let selected = root && (s.orgTree.selected == node.id || directory_highlight(s, line.root))
     let menu = root && (node.role == .Admin || node.role == .Member)
     let child = !root && line.root != .None
@@ -107,14 +107,6 @@ priv fn directory_editor(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Bo
         tool(mut f, close, "닫기", .Dismiss, .None, false)
         return
     }
-    if line.kind == .Draft {
-        let text = "이름 변경 · ${line.text}"
-        selection_surface(mut f, box, false)
-        symbol(mut f, area(box.x, box.y, 24.0, box.h), "pencil", 14.0, BROWSE_TINT)
-        caption(mut f, area(box.x + 24.0, box.y, box.w - 24.0, box.h), text, 11.0, BROWSE_TINT, false, false)
-        part(mut f, Hit { rect: box, op: .OrganizationResume, a: line.root }, text, BUTTON, false, !s.orgTree.pending)
-        return
-    }
     if line.kind == .Error {
         let y = box.y
         for text in shortcut_error_lines(line.text, box.w) {
@@ -130,23 +122,19 @@ priv fn directory_editor(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Bo
         part(mut f, Hit { rect: box, op: .Idle }, line.text, LIST_ITEM, false, false)
         return
     }
-    let destructive = organization_destructive(s.field)
+    assert organization_destructive(s.field)
     let end = box.x + box.w
     let cancel = area(end - 24.0, box.y + 6.0, 24.0, 24.0)
-    let w = if destructive { 50.0 } else { 24.0 }
+    let w = 50.0
     let accept = area(cancel.x - w, cancel.y, w, 24.0)
     field_box(mut f, Box { w: accept.x - box.x - 4.0, ..box })
     let ready = !s.orgTree.pending
-    if destructive {
-        let .Some(node) = s.organizations[line.index].organization else { return }
-        let enabled = ready && !s.query.is_empty() && s.query == node.name
-        let title = if s.field == .DeleteOrganization { "삭제" } else { "나가기" }
-        draw_action_button(mut f, accept, .{
-            command: .{ op: .OrganizationConfirm, a: value_arg(s.target) }, title, kind: .Danger, enabled
-        })
-    } else {
-        name_action(mut f, accept, true, ready && !s.query.trim().is_empty())
-    }
+    let .Some(node) = s.organizations[line.index].organization else { return }
+    let enabled = ready && !s.query.is_empty() && s.query == node.name
+    let title = if s.field == .DeleteOrganization { "삭제" } else { "나가기" }
+    draw_action_button(mut f, accept, .{
+        command: .{ op: .OrganizationConfirm, a: value_arg(s.target) }, title, kind: .Danger, enabled
+    })
     name_action(mut f, cancel, false, ready)
 }
 
@@ -196,6 +184,16 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
     let limit = panel_page_start(slices, slices.len(), body.h)
     f.panel_limits[mode] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
+    // Keep the originating row in place unless its input needs more room.
+    if s.field == .RenameOrganization {
+        for i in 0..lines.len() {
+            if lines[i].kind != .Root { continue }
+            let .Some(node) = s.organizations[lines[i].index].organization else { continue }
+            if node.id != s.orgTree.editing { continue }
+            start = panel_edit_start(slices, start, i, body.h)
+            break
+        }
+    }
     let cells = variable_panel_cells(body, start, lines.len(), |i| slices[i].height)
     for slot in 0..cells.len() {
         let i = start + slot

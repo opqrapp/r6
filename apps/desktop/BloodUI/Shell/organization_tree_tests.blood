@@ -87,8 +87,14 @@ test "organization headings use the original action handles even with collapsed 
 
 test "organization editor stays in its own row and deletion requires a separate enabled confirmation" {
     let s = directory_frame_fixture()
-    s.orgTree.drafts.insert("4c81e2", "제목 초안")
-    assert tree_row(directory_frame(s), .OrganizationResume, 3).h == 32.0
+    s.field = .RenameOrganization
+    s.orgTree.editing = "4c81e2"
+    s.target = 41
+    let renaming = directory_frame(s)
+    assert renaming.field.is_some() && !frame_hits(renaming, .Submit) && !frame_hits(renaming, .Dismiss)
+    s.orgTree.error = "이미 사용 중입니다."
+    assert tree_row(directory_frame(s), .OrganizationToggle, 11).y == tree_row(renaming, .OrganizationToggle, 11).y
+    s.orgTree.error = ""
     s.orgTree.editing = "4c81e2"
     s.field = .DeleteOrganization
     s.target = 43

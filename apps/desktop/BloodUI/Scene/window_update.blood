@@ -81,7 +81,7 @@ priv fn window_update(mut app: Editor, msg: WindowMsg, e: Event) -> WindowEffect
             app.focused = active
             app.blink = true
             if active { return .Activate }
-            if app.shell.account_menu != .Closed { close_account(mut app.shell, true) }
+            if app.shell.account_menu != .Closed { close_account(mut app.shell) }
             release_pointer(mut app)
             .CommitBlur
         }
@@ -129,6 +129,9 @@ priv fn run_window_effect(mut app: Editor, effect: WindowEffect, e: Event) -> bo
         }
         .CommitBlur => {
             if !finish_on_blur(mut app) { return false }
+            if inline_rename(app.shell.field) && !rename_pending(app) {
+                let _ = invoke(mut app, .Dismiss, .None, .None, "")
+            }
             if shortcut_has_focus(app.shell) {
                 commit_shortcut_search(mut app)
                 yield_shortcut_focus(mut app.shell)

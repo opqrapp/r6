@@ -57,6 +57,18 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
     return children;
 }
 
+- (void)updateNameError {
+    NSString *message = [self textForKey:HGTextNameError];
+    if (!message.length && !self.accessibilityHelp.length) return;
+    if ([self.accessibilityHelp isEqualToString:message]) return;
+    self.accessibilityHelp = message.length ? message : nil;
+    if (!message.length || !self.window.keyWindow || self.hasMarkedText) return;
+    NSAccessibilityPostNotificationWithUserInfo(self, NSAccessibilityAnnouncementRequestedNotification, @{
+        NSAccessibilityAnnouncementKey: message,
+        NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)
+    });
+}
+
 - (NSArray *)accessibilityChildren { return [self controlElements]; }
 
 - (id)accessibilityHitTest:(NSPoint)point {
@@ -79,7 +91,8 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
     NSEventModifierFlags options = NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                    NSEventModifierFlagShift | NSEventModifierFlagOption;
     if (event.keyCode == 125 && (event.modifierFlags & options) == NSEventModifierFlagOption &&
-        (hg_query(self.handle, HGControlsActive) == 1 || hg_query(self.handle, HGExplorerScope) != 0)) {
+        (hg_query(self.handle, HGControlsActive) == 1 || hg_query(self.handle, HGExplorerScope) != 0 ||
+         inlineNameInput(hg_query(self.handle, HGField)))) {
         return [self send:(HGEvent){.op = HGControlKey, .a = HGControlMenu} text:nil];
     }
     if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))

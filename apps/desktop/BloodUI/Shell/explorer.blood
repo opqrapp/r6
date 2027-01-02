@@ -141,33 +141,28 @@ priv struct ExplorerView {
     editing: bool
     replace: bool
     leading_draft: bool
-    draft_height: f64
     height: f64
     cells: Vec<Box>
 }
 
 // Inline creation adds a cell. Renaming replaces one without disturbing the surrounding rows.
-priv fn explorer_view(s: Shell, style: deskui.ThemeStyle, r: Box, mode: u64, order: Vec<ListedEntry>) -> ExplorerView {
+priv fn explorer_view(s: Shell, r: Box, mode: u64, order: Vec<ListedEntry>) -> ExplorerView {
     let tree = dock_tool(mode) == .Explorer
     let total = order.len()
     let owner = tree || !tool_visible(s, sidebar_tool(.Spaces))
-    let editing = owner && editing_name(s) && s.rename.is_none()
+    let editing = owner && editing_name(s)
     let id = if editing { s.target } else { 0 }
     let at = for i in 0..order.len() {
         if !editing { break order.len() }
         if id == 0 && order[i].op == .SpaceHeader && order[i].space == s.catalog.activeSpace { break i }
         if (!tree || projected_item(s, order[i]).op == .Idle) && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
-    let draft_height = navigation_height(style, COLLECTION_ROW_HEIGHT)
-    let error_height = if s.name_error.is_empty() { 0.0 } else { 20.0 }
+    if s.rename.is_some() && at == total { editing = false }
     let replace = s.field == .Rename && at < total
-    if editing {
-        let parent_height = if at < total && !replace { order[at].height } else { 0.0 }
-        // Keep the parent visible even in an 80pt panel with a validation error.
-        let room = r.h - parent_height - error_height
-        draft_height = std.f64.clamp(room, COLLECTION_ROW_HEIGHT, draft_height)
+    let height = s.theme.spacing.row_height(.Input)
+    if editing && at < total && !replace {
+        height = std.f64.clamp(r.h - order[at].height, COLLECTION_ROW_HEIGHT, height)
     }
-    let height = draft_height + error_height
     let reserve = if !editing { 0.0 } else if replace { height - order[at].height } else { height }
     let available = std.f64.max(0.0, r.h - reserve)
     let limit = list_page_start(order, total, available)
@@ -187,18 +182,18 @@ priv fn explorer_view(s: Shell, style: deskui.ThemeStyle, r: Box, mode: u64, ord
         let draft = if editing && i == at { height } else { 0.0 }
         sizes.push(.Fixed((gap + row + draft).to_f32()))
     }
-    ExplorerView { start, end, limit, at, editing, replace, leading_draft, draft_height, height, cells: shell_cells(r, true, sizes) }
+    ExplorerView { start, end, limit, at, editing, replace, leading_draft, height, cells: shell_cells(r, true, sizes) }
 }
 
 priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec<ListedEntry>) {
-    let v = explorer_view(s, f.style, r, mode, order)
+    let v = explorer_view(s, r, mode, order)
     let tree = dock_tool(mode) == .Explorer
     if !tree { f.panel_limits[mode] = v.limit }
     if order.is_empty() && !v.leading_draft {
         side_hint(mut f, r, if tree { space_tree_hint(s) } else { "즐겨찾기가 없습니다" })
         return
     }
-    let draft_y = (v.draft_height - COLLECTION_ROW_HEIGHT) * 0.5
+    let draft_y = (v.height - COLLECTION_ROW_HEIGHT) * 0.5
     if v.leading_draft { inline_name(mut f, s, r.x, v.cells[0].y + draft_y, r.w) }
     let first = flag(v.leading_draft)
     let parent = displayed_collection(s)
@@ -221,7 +216,7 @@ priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec
             let indent = if tree { PANEL_INSET + collection_indent(depth, cell.w) } else { 0.0 }
             let y = cell.y + cell.h - v.height
             if v.replace {
-                fill_shell(mut f, tree_surface(f.style, area(cell.x, y, cell.w, v.draft_height)), BROWSE_PICK, 5.0)
+                fill_shell(mut f, tree_surface(f.style, area(cell.x, y, cell.w, v.height)), BROWSE_PICK, 5.0)
             }
             inline_name(mut f, s, cell.x + indent, y + draft_y, cell.w - indent)
         }

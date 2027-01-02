@@ -1,6 +1,6 @@
 namespace outline
 
-test "account profile drafts survive blur but never cancel or an account change" {
+test "account name blur discards the draft and never changes another account" {
     let s = shell_fixture()
     assert account_page(mut s, .AccountMenu) && !current_account(s)
     assert !account_page(mut s, .EditProfile) && !account_page(mut s, .ConfirmLogout)
@@ -10,22 +10,19 @@ test "account profile drafts survive blur but never cancel or an account change"
     assert current_account(s) && account_page(mut s, .EditProfile)
     assert s.field == .DisplayName && s.query == "파도"
     let f = shell_frame(s, 1120.0, 744.0)
-    assert f.field.is_some() && f.parts.len() == 3
-    assert f.parts[1].op == .Submit && f.parts[1].enabled
-    s.query = "   "
-    assert !shell_frame(s, 1120.0, 744.0).parts[1].enabled
+    assert f.field.is_some() && f.parts.len() == 1 && f.parts[0].a == .AccountBack
     s.query = "  한글  "
-    close_account(mut s, true)
+    close_account(mut s)
     assert s.field == .Idle && s.account_menu == .Closed
     assert account_page(mut s, .AccountMenu) && account_page(mut s, .EditProfile)
-    assert s.query == "한글" && account_page(mut s, .AccountBack)
-    assert s.account_draft.is_empty() && s.catalog.badge.name == "파도"
+    assert s.query == "파도" && account_page(mut s, .AccountBack)
+    assert s.catalog.badge.name == "파도"
     assert account_page(mut s, .EditProfile)
     s.query = "새 이름"
-    close_account(mut s, true)
+    close_account(mut s)
     s.catalog.badge.key = "second"
     assert !current_account(s)
-    assert account_page(mut s, .AccountMenu) && s.account_draft.is_empty()
+    assert account_page(mut s, .AccountMenu)
 }
 
 test "sign out is a separate confirmation and the back and cancel rows have independent focus" {

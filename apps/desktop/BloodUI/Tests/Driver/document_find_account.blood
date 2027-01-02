@@ -91,9 +91,9 @@ pub fn find_account_draft() -> bool needs { Store, GlyphMeasure } {
            invoke(mut app, op, .None, .None, "") || app.docs[0].input.mark.is_none() ||
            !editing_account(app.shell) || !cancel_mark(mut app.docs[0].input) { return false }
         if !invoke(mut app, op, .None, .None, "") || !document_finding(app.shell) ||
-           app.shell.account_menu != .Closed || app.shell.account_draft != "새 이름" { return false }
+           app.shell.account_menu != .Closed { return false }
         if !invoke(mut app, .Dismiss, .None, .None, "") || !account_page(mut app.shell, .AccountMenu) ||
-           !account_page(mut app.shell, .EditProfile) || app.shell.query != "새 이름" ||
+           !account_page(mut app.shell, .EditProfile) || app.shell.query != "파도" ||
            app.shell.catalog.badge.name != "파도" { return false }
     }
     true

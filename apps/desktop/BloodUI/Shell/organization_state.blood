@@ -15,7 +15,6 @@ priv struct OrganizationTree {
     expanded: Set<str> = Set.new<str>()
     selected: str = ""
     initialized: bool = false
-    drafts: Map<str, str> = Map.new<str, str>()
     editing: str = ""
     previous: OrganizationFilter = .All
     previous_offset: u64 = 0
@@ -38,19 +37,6 @@ priv fn restore_organization_position(mut s: Shell) {
     s.orgTree.filter = s.orgTree.previous
     s.orgTree.selected = s.orgTree.previous_selection.clone()
     s.dock_offsets[panel_code(.Organizations)] = s.orgTree.previous_offset
-}
-
-priv fn suspend_organization_edit(mut s: Shell) {
-    if !organization_field(s.field) || organization_destructive(s.field) { return }
-    let id = s.orgTree.editing.clone()
-    if id.is_empty() { return }
-    if s.query.trim().is_empty() { return }
-    if s.field == .RenameOrganization {
-        for row in s.organizations {
-            if row.organization is .Some(node) && node.kind == .Root && node.id == id && node.name == s.query { return }
-        }
-    }
-    s.orgTree.drafts.insert(move id, s.query.clone())
 }
 
 priv fn forget_organization_edit(mut s: Shell) {

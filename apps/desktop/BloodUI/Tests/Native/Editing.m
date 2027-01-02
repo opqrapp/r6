@@ -14,7 +14,29 @@ static void checkCaret(HGInputView *view) {
     [view paint];
 }
 
+static void checkRenameNewline(void) {
+    const HGAction fields[] = {HGRename, HGRenameOrganization, HGRenameWorkspace, HGDisplayName};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        HGAction field = fields[i];
+        assert(!fieldAllowsNewline(field, NSEventTypeKeyDown, kVK_ANSI_O));
+        assert(!fieldAllowsNewline(field, NSEventTypeKeyUp, kVK_Return));
+        assert(fieldAllowsNewline(field, NSEventTypeKeyDown, kVK_Return));
+        assert(fieldAllowsNewline(field, NSEventTypeKeyDown, kVK_ANSI_KeypadEnter));
+        assert(fieldIgnoresRepeatedEnter(field, YES, YES));
+        assert(panelConsumesCompositionKey(field));
+    }
+    assert(fieldAllowsNewline(HGIdle, NSEventTypeKeyDown, kVK_ANSI_O));
+    assert(fieldAllowsNewline(HGNewDocument, NSEventTypeKeyDown, kVK_ANSI_O));
+    assert(fieldAllowsNewline(HGNewCollection, NSEventTypeKeyDown, kVK_ANSI_O));
+    assert(fieldAllowsNewline(HGDeleteOrganization, NSEventTypeKeyDown, kVK_ANSI_O));
+}
+
 static void checkComposition(HGInputView *view) {
+    checkRenameNewline();
+    assert(panelConsumesCompositionKey(HGRename));
+    assert(panelConsumesCompositionKey(HGRenameWorkspace));
+    assert(panelConsumesCompositionKey(HGDisplayName));
+    assert(fieldIgnoresRepeatedEnter(HGRename, YES, YES));
     assert(panelConsumesCompositionKey(HGSearch));
     assert(panelConsumesCompositionKey(HGFilterShortcuts));
     assert(panelConsumesCompositionKey(HGTrashFilter));

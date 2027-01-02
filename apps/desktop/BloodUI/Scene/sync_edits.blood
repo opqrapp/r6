@@ -3,9 +3,6 @@ namespace outline
 priv fn editing_field(mut ids: Vec<u64>, s: Shell) {
     if s.field == .Rename || s.attachment_form.is_some() { ids.push(s.target) }
     if s.field == .AddComment || s.field == .Reply || is_comment_op(s.field) { ids.push(s.catalog.selected) }
-    for draft in s.drafts {
-        if draft.op == .Rename { ids.push(draft.id) }
-    }
 }
 
 priv fn editing_ids(app: Editor) -> Vec<u64> {

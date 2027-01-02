@@ -119,11 +119,25 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
     f.panel_limits[if mode < f.panel_limits.len() { mode } else { 0 }] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
     if keyboard && s.offset == 0 { start = std.num.min(limit, panel_page_start(slices, cursor + 1, r.h)) }
+    if kind == .Some(.Workspace) && s.field == .RenameWorkspace {
+        for i in 0..slices.len() {
+            let row: view PanelRow = rows[slices[i].index]
+            if row.op != .RenameWorkspace || row.a != value_arg(s.target) { continue }
+            start = panel_edit_start(slices, start, i, r.h)
+            f.workspace_edit_start = .Some(start)
+            break
+        }
+    }
     let cells = variable_panel_cells(r, start, slices.len(), |i| slices[i].height)
     for i in start..start + cells.len() {
         let slice = slices[i]
         let row: view PanelRow = rows[slice.index]
         let rect = cells[i - start]
+        if kind == .Some(.Workspace) && s.field == .RenameWorkspace &&
+           row.op == .RenameWorkspace && row.a == value_arg(s.target) {
+            rename_row_input(mut f, rect)
+            continue
+        }
         let card = sidebar_card(f.style, kind, row, slice)
         match card {
             .Organization => { organization_form_row(mut f, row, slice, rect); continue }

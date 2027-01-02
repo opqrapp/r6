@@ -119,9 +119,12 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     } else if (editing[name]) {
         event.op = editing[name].unsignedLongLongValue;
         if (event.op == HGTab) event.a = selector == @selector(insertBacktab:);
-        if (event.op == HGNewline && NSApp.currentEvent.type == NSEventTypeKeyDown) {
-            NSEventModifierFlags flags = NSApp.currentEvent.modifierFlags &
-                (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
+        if (event.op == HGNewline) {
+            NSEvent *source = NSApp.currentEvent;
+            BOOL down = source.type == NSEventTypeKeyDown;
+            if (!fieldAllowsNewline(hg_query(self.handle, HGField), source.type, down ? source.keyCode : 0)) return YES;
+            NSEventModifierFlags flags = down ? source.modifierFlags &
+                (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl) : 0;
             if (flags == NSEventModifierFlagShift) event.a = HGShiftReturn;
             if (flags == NSEventModifierFlagOption) event.a = HGOptionReturn;
         }

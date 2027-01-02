@@ -114,7 +114,7 @@ priv fn space_label(s: Shell, index: u64) -> str {
 
 priv fn space_open(s: Shell, id: u64) -> bool {
     if id == 0 && !local_root(s) { return false }
-    if id == s.catalog.activeSpace { return (editing_name(s) && s.rename.is_none()) || !s.spaceTree.closedSpaces.contains(id) }
+    if id == s.catalog.activeSpace { return (editing_name(s) && !(s.rename is .Some(edit) && edit.kind == 1)) || !s.spaceTree.closedSpaces.contains(id) }
     s.spaceTree.openSpaces.contains(id)
 }
 

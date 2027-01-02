@@ -35,8 +35,7 @@ test "window resize and loss of focus update the local model before host work" {
 
 test "failed name edits keep the target and the draft until a successful reply" {
     let s = shell_fixture()
-    s.field = .Rename
-    s.target = 1
+    assert show_field(mut s, .Rename, 1)
     s.query = "새 이름"
     let assert .Change { op, target, parent } = entry_name_update(mut s, .Submit, "새 이름")
     assert op == .RenameEntry && target == 1 && parent == 0

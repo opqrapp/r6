@@ -132,8 +132,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         if catalog.badge.key == app.shell.catalog.badge.key {
             catalog.badge.portrait = app.shell.catalog.badge.portrait
         } else {
-            close_account(mut app.shell, false)
-            app.shell.account_draft = ""
+            close_account(mut app.shell)
         }
         mark_find_stale(mut app)
         let access_changed = catalog_access_changed(app.shell.catalog, catalog)

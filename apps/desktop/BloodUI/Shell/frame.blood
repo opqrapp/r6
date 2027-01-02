@@ -28,7 +28,11 @@ priv struct ShellFrame {
     strips: Vec<Hit> = []
     name_counts: Map<str, u64> = Map.new<str, u64>()
     field: Option<Box> = .None
-    rename_box: Option<Box> = .None
+    workspace_edit_start: Option<u64> = .None
+    rename_on_tab: bool = false
+    name_anchor: Option<Box> = .None
+    name_box: Option<Box> = .None
+    name_warning: Option<Box> = .None
     publication_anchor: Option<Box> = .None
     side: Option<Box> = .None
     // Index 0 belongs to the single auxiliary sidebar sharing Shell.offset.
@@ -59,7 +63,7 @@ priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
 }
 
 priv fn has_prompt_bar(s: Shell) -> bool {
-    s.space_share.is_none() && is_prompt_field(s.field) && !organization_field(s.field) &&
+    s.space_share.is_none() && is_prompt_field(s.field) && s.field != .RenameWorkspace && !organization_field(s.field) &&
         !trash_field(s.field) && !publication_input(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
         !editing_account(s) && s.attachment_form.is_none()
 }

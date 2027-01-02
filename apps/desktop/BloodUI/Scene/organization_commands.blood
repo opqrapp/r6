@@ -31,25 +31,10 @@ priv fn begin_organization_edit(mut s: Shell, op: CommandOp, a: CommandArg) -> b
     s.orgTree.error = ""
     s.field = op
     s.target = arg_value(a)
-    s.query = if organization_destructive(op) { "" } else { s.orgTree.drafts.remove(id) ?? node.name.clone() }
+    s.query = if organization_destructive(op) { "" } else { node.name.clone() }
     s.controls.active = false
-    reveal_organization(mut s, id)
+    if op != .RenameOrganization { reveal_organization(mut s, id) }
     true
-}
-
-priv fn resume_organization_edit(mut s: Shell, a: CommandArg) -> bool {
-    let .Some(root) = organization_root(s, a) else { return false }
-    let id = root.id.clone()
-    if s.orgTree.drafts.get_view(id).is_none() { return false }
-    let op = CommandOp.RenameOrganization
-    for row in s.organizations {
-        if row.op != op { continue }
-        if row.organization is .Some(node) && node.id == id {
-            let target = row.a
-            return begin_organization_edit(mut s, op, target)
-        }
-    }
-    false
 }
 
 priv fn cancel_organization_edit(mut app: Editor) -> bool {
@@ -65,10 +50,20 @@ priv fn submit_organization_edit(mut app: Editor, confirm: bool, a: CommandArg) 
     let op = app.shell.field
     if app.panel_pending || app.docs[0].input.mark.is_some() || !organization_field(op) { return false }
     if confirm != organization_destructive(op) || (confirm && a != value_arg(app.shell.target)) { return false }
+    if op == .RenameOrganization {
+        if app.active != 0 || app.bounds.w <= 0.0 || app.bounds.h <= 0.0 { return false }
+        app.shell.name_notice.folded = false
+    }
     let target = app.shell.target
     let id = app.shell.orgTree.editing.clone()
-    let .Some(node) = organization_target(app.shell, op, value_arg(target)) else { return false }
-    if node.id != id { return false }
+    let .Some(node) = organization_target(app.shell, op, value_arg(target)) else {
+        app.shell.orgTree.error = "조직 또는 권한이 바뀌었어요. 목록을 새로 고쳐 주세요."
+        return false
+    }
+    if node.id != id {
+        app.shell.orgTree.error = "조직이 바뀌었어요. 목록을 새로 고쳐 주세요."
+        return false
+    }
     if op == .DeleteOrganization && node.managedSpaces { return false }
     let text = app.docs[0].input.base.text.trim()
     if text.is_empty() || (confirm && text != node.name) {
@@ -115,9 +110,10 @@ priv fn current_directory_handle(s: Shell, op: CommandOp, a: CommandArg) -> bool
 
 priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
         -> Option<bool> needs { Store, GlyphMeasure } {
+    if op == .OrganizationResume { return .Some(false) }
     if op == .RevokeInvite { return .Some(b == .None && retry_revoke(mut app, a)) }
     let blocked = awaiting_revocation(app.shell) || stale_invite_directory(app.shell)
-    if blocked && (op == .Wizard || op == .OrganizationMore || op == .OrganizationResume ||
+    if blocked && (op == .Wizard || op == .OrganizationMore ||
        op == .CopyDirectoryEmail || organization_field(op)) { return .Some(false) }
     if directory_handle_op(op) || op == .ResendInvite || op == .DeleteAgent || op == .ChangeMemberRole ||
        op == .ReviewRemoval || op == .ReviewBlock {
@@ -139,12 +135,11 @@ priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: Comma
     }
     if op == .OrganizationConfirm { return .Some(false) }
     if !organization_field(op) && op != .OrganizationFilter && op != .OrganizationToggle &&
-       op != .OrganizationMore && op != .OrganizationResume { return .None }
+       op != .OrganizationMore { return .None }
     if app.shell.sidebar != panel_code(.Organizations) || app.panel_pending || (op != .OrganizationToggle && b != .None) {
         return .Some(false)
     }
     let msg: DirectoryMsg = match op {
-        .OrganizationResume => .Resume(a)
         .OrganizationFilter => {
             let .OrgFilter(filter) = a else { return .Some(false) }
             .Filter(filter)
@@ -161,7 +156,6 @@ priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: Comma
 
 @derive(Copy, Eq)
 priv enum DirectoryMsg {
-    Resume(CommandArg)
     Filter(OrganizationFilter)
     Toggle { root: CommandArg, branch: CommandArg }
     Menu(CommandArg)
@@ -174,7 +168,6 @@ priv enum DirectoryEffect { Finish(bool), Menu(CommandArg) }
 priv fn directory_update(mut s: Shell, msg: DirectoryMsg) -> DirectoryEffect {
     match msg {
         .Edit { op, target } => .Finish(organization_field(op) && begin_organization_edit(mut s, op, target))
-        .Resume(root) => .Finish(resume_organization_edit(mut s, root))
         .Filter(filter) => {
             s.orgTree.filter = filter
             s.dock_offsets[panel_code(.Organizations)] = 0

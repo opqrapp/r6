@@ -3,6 +3,7 @@ namespace outline
 priv fn organization_input_error(mut s: Shell, message: str) {
     s.orgTree.pending = false
     s.orgTree.error = if message.is_empty() { "조직 목록을 다시 읽어 주세요." } else { message.clone() }
+    if s.field == .RenameOrganization { return }
     let id = s.orgTree.editing.clone()
     reveal_organization(mut s, id)
 }
@@ -19,7 +20,6 @@ priv fn receive_organization_write(mut app: Editor, reply: PanelState) -> bool n
     }
     let id = reply.organizationChanged.clone()
     let removing = organization_destructive(app.shell.field)
-    let _ = app.shell.orgTree.drafts.remove(id)
     if removing {
         app.shell.orgTree.selected = ""
         app.shell.dock_offsets[panel_code(.Organizations)] = 0

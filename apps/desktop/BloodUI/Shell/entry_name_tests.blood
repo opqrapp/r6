@@ -25,7 +25,10 @@ test "name commands use the selection or an explicit root without changing the c
     assert typed.entries[1].rect.y == box.y + 28.0
     s.name_error = "이미 사용 중인 이름입니다."
     let failed = shell_frame(s, 1120.0, 744.0)
-    assert failed.entries[1].rect.y == typed.entries[1].rect.y + 20.0
+    assert failed.entries[1].rect.y == typed.entries[1].rect.y && failed.name_box.is_some()
+    let assert .Some(notice) = failed.name_box
+    assert notice.x > cancel.rect.x + cancel.rect.w
+    assert shell_hit(failed, box.x + box.w + 34.0, box.y + 8.0) is .Some(hit) && hit.op == .Dismiss
     blur_field(mut s)
     assert s.name_error.is_empty() && s.drafts.len() == 1
     assert show_field(mut s, .NewDocument, 1) && s.query == "새 문서"
@@ -51,7 +54,7 @@ test "save control is scoped to the selected document and disables read-only inp
     assert f.hits.len() == 1 && f.hits[0].op == .Save
 }
 
-test "the compact tree scrolls the entire inline error into view with its parent" {
+test "the compact tree keeps its parent visible and does not lay out the floating error as a row" {
     let s = shell_fixture()
     assert show_field(mut s, .NewCollection, 1)
     assert show_field(mut s, .NewDocument, 0)
@@ -62,14 +65,9 @@ test "the compact tree scrolls the entire inline error into view with its parent
     explorer_list(mut frame, s, r, 1)
     let parent = row_hit(frame, 1)
     let .Some(field) = frame.field else { assert false; return }
-    assert parent.y == r.y && field.y == parent.y + parent.h + 2.0
+    assert parent.y >= r.y && field.y == parent.y + parent.h + 4.0
     assert field.x > r.x && field.x + field.w < r.x + r.w
-    let error = for d in frame.draws {
-        if d.text != s.name_error { continue }
-        let .Some(clip) = d.clip else { break false }
-        break clip.y >= field.y + field.h && clip.y + clip.h <= r.y + r.h
-    } else { false }
-    assert error
+    assert frame.name_box.is_none() && field.y + field.h <= r.y + r.h
 }
 
 test "document menus keep rename and branch actions while collection menus retain transfers" {
@@ -90,27 +88,28 @@ test "document menus keep rename and branch actions while collection menus retai
 
 test "a document rename follows its row and rejects changed permissions or a replaced target" {
     let s = tree_shell_fixture()
-    assert show_field(mut s, .Rename, 3) && valid_document_rename(s)
+    assert show_field(mut s, .Rename, 3) && valid_entry_rename(s)
     s.query = "읽을 책 2"
     blur_field(mut s)
-    assert s.rename.is_none() && show_field(mut s, .Rename, 3) && s.query == "읽을 책 2"
+    assert s.rename.is_none() && show_field(mut s, .Rename, 3) && s.query == "읽을 책" && s.drafts.is_empty()
     s.name_error = "이미 사용 중인 이름입니다."
     let frame = shell_frame(s, 780.0, 300.0)
-    let .Some(box) = frame.rename_box else { assert false; return }
-    let row = row_hit(frame, 3)
-    assert (box.y + box.h < row.y || box.y > row.y + row.h) && box.y > 0.0 && box.x + box.w <= 780.0
+    let assert .Some(box) = frame.name_box
+    let assert .Some(field) = frame.field
+    assert !frame_hits(frame, .Submit) && !frame_hits(frame, .Dismiss)
+    assert box.x + box.w <= 780.0 && box.y + box.h <= 300.0 && box.x > field.x + field.w
     let error = for d in frame.draws {
         if d.text == s.name_error { break d.floating }
     } else { false }
     assert error
     s.catalog.activeSpace = 12
-    assert !valid_document_rename(s)
+    assert !valid_entry_rename(s)
     s.catalog.activeSpace = 11
     s.catalog.entries[2].name = "동기화된 제목"
-    assert !valid_document_rename(s)
+    assert !valid_entry_rename(s)
     s.catalog.entries[2].name = "읽을 책"
     s.catalog.spaces[0].canOrganize = false
-    assert !valid_document_rename(s)
+    assert !valid_entry_rename(s)
     dismiss_field(mut s)
     assert !show_field(mut s, .Rename, 3) && s.drafts.is_empty()
     assert s.catalog.selected == 2

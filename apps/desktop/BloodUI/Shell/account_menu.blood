@@ -22,7 +22,7 @@ priv fn account_bounds(s: Shell) -> Box {
             height = if s.catalog.account.is_empty() { 52.0 + 2.0 * row } else { 106.0 + 4.0 * row }
         }
     }
-    area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
+    area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if editing_account(s) || s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
 
 priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
@@ -114,18 +114,7 @@ priv fn account_profile(mut f: ShellFrame, s: Shell, body: Box) {
     let rows = shell_cells(content, true, [.Fixed(20.0), .Fixed(22.0), .Fixed(24.0), .Fixed(2.0), .Fill])
     account_label(mut f, rows[0], 0.0, s.catalog.account)
     account_label(mut f, rows[1], 0.0, "표시 이름")
-    let columns = shell_cells(rows[2], false, [
-        .Fixed(7.0), .Fill, .Fixed(1.0), .Fixed(22.0), .Fixed(22.0), .Fixed(7.0)
-    ])
-    let field = columns[1]
-    input_surface(mut f, control_plate(f.style, inset_box(field, -2.0)), true)
-    f.field = .Some(area(field.x + 5.0, field.y, field.w - 10.0, field.h))
-    let save = columns[3]
-    let enabled = !s.query.trim().is_empty()
-    symbol(mut f, save, "checkmark", 13.0, if enabled { ACCENT } else { MUTED })
-    part(mut f, Hit { rect: save, op: .Submit }, "확인", BUTTON, false, enabled, .IconOnly)
-    let cancel = columns[4]
-    pane_button(mut f, Hit { rect: cancel, op: .Account, a: .AccountBack, b: .CancelAccount }, "xmark", "취소", 12.0, false)
+    rename_row_input(mut f, rows[2])
     account_label(mut f, rows[4], 0.0, "이 Mac에서만 표시됩니다.")
 }
 
@@ -224,7 +213,7 @@ priv fn draw_account(mut f: ShellFrame, s: Shell) {
     else if s.account_menu == .Profile { account_profile(mut f, s, body) }
     else if s.account_menu == .Logout { account_logout(mut f, s, body) }
     else { account_home(mut f, s, body) }
-    if !s.account_error.is_empty() {
+    if !editing_account(s) && !s.account_error.is_empty() {
         let error = area(body.x + 10.0, body.y + body.h - 20.0, body.w - 20.0, 20.0)
         caption(mut f, error, s.account_error, navigation_size(f.style, 12.0), if menu { UI3_MENU_INK } else { BROWSE_ERROR }, false, false)
     }

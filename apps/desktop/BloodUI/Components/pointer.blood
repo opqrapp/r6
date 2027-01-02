@@ -80,6 +80,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     if y < 0.0 || y >= TITLE_BAR_HEIGHT { return false }
     std.hot.try_with_box<Editor, bool>(h) { app =>
         if !app.ready || app.locked { return unclaimed(entry_frame(app), x, y) }
+        if inline_rename(app.shell.field) { return false }
         if view_contains(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
         !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == .Closed && !overlay_mode(app.shell) &&
             unclaimed(shell_frame(app.shell, app.width, app.height), x, y)
@@ -92,7 +93,7 @@ pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
         if !app.ready || app.locked || app.shell.file || app.shell.gallery.active ||
            app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
-           within(app.bounds, x, y) { return 0 }
+           inline_rename(app.shell.field) || within(app.bounds, x, y) { return 0 }
         let frame = shell_frame(app.shell, app.width, app.height)
         if !unclaimed(frame, x, y) { return 0 }
         let .Some(strip) = raw_hit_at(frame.strips, x, y) else { return 0 }
