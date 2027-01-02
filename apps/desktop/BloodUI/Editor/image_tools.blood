@@ -42,7 +42,7 @@ priv fn image_tools(app: Editor) -> Option<ImageTools> {
     let line: view Fragment = app.layout.lines[fragment_at(app.layout, at)]
     let box = app.bounds
     for label in line.labels {
-        if line.range.start + label.at != at { continue }
+        if line.range.start + source_column(line, label.at) != at { continue }
         let photo = label.image?
         let target = attachment_target(doc, line, label)?
         let x = box.x + line.x + line.positions[label.at]
@@ -180,7 +180,7 @@ priv fn hovered_image(app: Editor, x: f64, y: f64) -> Option<u64> {
     let line: view Fragment = app.layout.lines[index]
     for label in line.labels {
         if image_region_at(app, line, label, x - app.bounds.x, py).is_some() {
-            return .Some(line.range.start + label.at)
+            return .Some(line.range.start + source_column(line, label.at))
         }
     }
     .None

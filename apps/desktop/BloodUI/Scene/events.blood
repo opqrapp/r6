@@ -65,24 +65,26 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
         if grip == BULLET_GRIP || grip == DISCLOSURE_GRIP {
             return press_row_handle(mut app, row.id, grip, e)
         }
-        if (e.b == 0 && e.a == 1) || (e.b & 4) != 0 {
-            let href = link_button_hit(app.layout.lines[index], x, y)
-            if !href.is_empty() { return set_effect(mut app, .OpenURL, href) }
-        }
-        if e.b == 0 && image_down(mut app, index, e, y) { return true }
-        if y >= app.layout.lines[index].y && y < app.layout.lines[index].y + app.layout.lines[index].h {
-            if e.b == 0 && (e.a == 1 || e.a == 2) {
-                if label_hit(app.layout.lines[index], x) is .Some(scalar) {
-                    for token in app.docs[i].tokens {
-                        if token.scalar == scalar && (token.kind == 1 || e.a == 2) {
-                            return set_effect(mut app, .OpenToken, "$scalar")
-                        }
+        let line: view Fragment = app.layout.lines[index]
+        let inside_line = y >= line.y && y < line.y + line.h
+        let command = (e.b & 4) != 0
+        if (e.b == 0 && e.a == 1) || command {
+            let link = link_button_hit(line, x, y)
+            if link.is_none() && command && inside_line { link = link_hit(line, x) }
+            if link is .Some(target) {
+                match target {
+                    .Address(href) => return set_effect(mut app, .OpenURL, href)
+                    .Page(page) => {
+                        let scalar = page.scalar
+                        return set_effect(mut app, .OpenToken, "$scalar")
                     }
                 }
             }
-            if (e.b & 4) != 0 {
-                let url = link_hit(app.layout.lines[index], x)
-                if !url.is_empty() { return set_effect(mut app, .OpenURL, url) }
+        }
+        if e.b == 0 && image_down(mut app, index, e, y) { return true }
+        if inside_line && e.b == 0 && e.a == 2 {
+            if label_hit(app.layout.lines[index], x) is .Some(scalar) {
+                return set_effect(mut app, .OpenToken, "$scalar")
             }
         }
     }
@@ -124,6 +126,15 @@ priv fn visual_destination(mut app: Editor, at: u64, e: Event) -> VisualStop {
     if e.arg == .VisualDown && index + 1 == app.layout.lines.len() { return VisualStop { offset: app.layout.length } }
     let next = if e.arg == .VisualUp { index - 1 } else { index + 1 }
     let target = nearest_stop(app.layout.lines[next], x, app.layout.length)
+    // A wrapped token has no interior caret. Step across it when the
+    // nearest edge of the adjacent line would return to the current line.
+    if e.arg == .VisualDown && app.layout.lines[next].continues &&
+       target.offset == app.layout.lines[next].range.start {
+        return visual_stop(app.layout.lines[next], 1, app.layout.length)
+    }
+    if e.arg == .VisualUp && line.continues && target.offset == line.range.start + 1 {
+        return VisualStop { offset: line.range.start }
+    }
     // A forward selection ending just after a newline continues in whole
     // lines. Ordinary arrows and a backward selection keep the preferred x.
     if e.arg == .VisualDown && e.option == .ExtendSelection && target.offset > selected.span.start &&

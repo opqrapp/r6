@@ -1,40 +1,29 @@
 namespace outline
 
-// A link can cross a style boundary or wrap onto a new line. Only the
-// final composed character reserves space for its open button.
 priv struct LinkButton {
     end: u64
-    href: str
+    target: LinkDestination
     side: f64
-    reserve: bool
 }
 
-priv fn link_buttons(runs: Vec<Run>, column: u64, len: u64, size: f64) -> Vec<LinkButton> {
+priv fn link_side(size: f64, marks: u64) -> f64 {
+    let font = if (marks & 8) != 0 { size * 0.9 } else { size }
+    std.f64.clamp(std.f64.round(font * 0.9) + 5.0, 16.0, 30.0)
+}
+
+priv fn link_buttons(runs: Vec<InlineRun>, column: u64, len: u64, size: f64) -> Vec<LinkButton> {
     let buttons = Vec.new<LinkButton>()
     for i in 0..runs.len() {
-        let run: view Run = runs[i]
-        if run.href.is_empty() || run.start >= column + len { continue }
-        let end = run.start + run.len
-        if end <= column { continue }
-        if end < column + len && i + 1 < runs.len() &&
-           runs[i + 1].start == end && runs[i + 1].href == run.href { continue }
-        let font = if (run.marks & 8) != 0 { size * 0.9 } else { size }
-        let side = std.f64.clamp(std.f64.round(font * 0.9) + 5.0, 16.0, 30.0)
-        buttons.push(LinkButton {
-            end: std.num.min(end - column, len), href: run.href.clone(), side, reserve: end < column + len
-        })
+        let run: view InlineRun = runs[i]
+        if run.start >= column + len { break }
+        if run.start + run.len <= column { continue }
+        let .Some(target) = run.target else { continue }
+        let end = std.num.min(run.start + run.len - column, len)
+        if end < len && i + 1 < runs.len() && runs[i + 1].start == column + end &&
+           runs[i + 1].target == run.target { continue }
+        buttons.push(LinkButton { end, target: target.clone(), side: link_side(size, run.marks) })
     }
     buttons
-}
-
-priv fn button_spacing(buttons: Vec<LinkButton>, expanded: LabelText) -> Vec<u64> {
-    let gaps = Vec.new<u64>()
-    for button in buttons {
-        if !button.reserve { continue }
-        gaps.push(measured_index(expanded, button.end) - 1)
-        gaps.push(button.side.to_u64())
-    }
-    gaps
 }
 
 priv fn clipped_buttons(buttons: Vec<LinkButton>, start: u64, count: u64) -> Vec<LinkButton> {
@@ -43,14 +32,14 @@ priv fn clipped_buttons(buttons: Vec<LinkButton>, start: u64, count: u64) -> Vec
         if item.end > start + count { break }
         if item.end <= start { continue }
         result.push(LinkButton {
-            end: item.end - start, href: item.href.clone(), side: item.side, reserve: item.reserve
+            end: item.end - start, ..item.clone()
         })
     }
     result
 }
 
 priv fn link_box(line: Fragment, item: LinkButton, y: f64) -> Box {
-    let x = line.x + line.positions[item.end] - if item.reserve { item.side } else { 0.0 }
+    let x = line.x + line.positions[item.end] - item.side
     let mid = y + line.baseline - line.size * 0.352
     area(x, mid - item.side * 0.5, item.side, item.side)
 }
@@ -61,9 +50,9 @@ priv fn link_anchors(line: Fragment, y: f64) -> Vec<Box> {
     bounds
 }
 
-priv fn link_button_hit(line: Fragment, x: f64, y: f64) -> str {
-    let .Some(i) = view_pick_index(link_anchors(line, line.y), x, y) else { return "" }
-    line.buttons[i].href.clone()
+priv fn link_button_hit(line: Fragment, x: f64, y: f64) -> Option<LinkDestination> {
+    let i = view_pick_index(link_anchors(line, line.y), x, y)?
+    .Some(line.buttons[i].target.clone())
 }
 
 priv fn draw_link_buttons(mut out: Vec<Draw>, line: Fragment, y: f64) {

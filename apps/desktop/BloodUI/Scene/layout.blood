@@ -13,7 +13,7 @@ priv extern service GlyphMeasure {
     fn open_fonts(family: [u8]) -> u64 = "hg_os_open_fonts";
     fn close_fonts(fonts: u64) = "hg_os_close_fonts";
     fn create(fonts: u64, bytes: [u8], size: f64, face: u64, spans: [u64],
-              images: [u64], gaps: [u64], indent: f64) -> u64 = "hg_os_shape";
+              images: [u64], indent: f64) -> u64 = "hg_os_shape";
     fn suggest(handle: u64, start: u64, width: f64, code: bool) -> u64 = "hg_os_suggest";
     fn offsets(handle: u64, start: u64, mut positions: [f64]) -> bool = "hg_os_offsets";
     fn close(handle: u64) = "hg_os_release";
@@ -32,7 +32,7 @@ priv struct Fragment {
     size: f64
     h: f64
     baseline: f64
-    runs: Vec<Run>
+    runs: Vec<InlineRun>
     labels: Vec<InlineLabel> = []
     syntax: Vec<CodeInk> = []
     buttons: Vec<LinkButton> = []
@@ -42,6 +42,8 @@ priv struct Fragment {
     header_width: f64 = 0.0
     positions: Vec<f64>
     stops: Vec<u64>
+    columns: Vec<u64> = []
+    continues: bool = false
 }
 
 priv struct CachedRow {
@@ -183,9 +185,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         if !same_geometry ||
            !reuse_row(mut next, mut layout, row, x, text, style, runs, labels, language) {
             let shown = if request.field || style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
-            if style != CODE_STYLE && next.hangul { shown = font_runs(text, shown) }
-            shape_row(mut next, fonts, row, x, text, style, shown, labels)
-            if !language.is_empty() && runs.is_empty() { highlight_row(mut next, first, text, language) }
+            shape_content(mut next, fonts, row, x, text, style, move shown, labels, language)
         }
         if style == CODE_STYLE {
             let title = code_title(next.languages, tree.rows[row.index].language)
@@ -222,7 +222,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
     }
     let n = next.lines.len()
     let last = next.lines[n - 1].range
-    assert n <= next.length + 1 && last.start + last.len == next.length
+    assert n >= count && last.start + last.len == next.length
     next.height += next.inset + if previous == CODE_STYLE { 8.0 } else { 0.0 }
     layout = move next
 }
@@ -251,6 +251,7 @@ priv fn reuse_row(mut next: Layout, mut old: Layout, row: Line, x: f64, text: st
             buttons: std.mem.take(mut old.lines[i].buttons),
             header: std.mem.take(mut old.lines[i].header), header_width: old.lines[i].header_width,
             positions: std.mem.take(mut old.lines[i].positions),
+            columns: std.mem.take(mut old.lines[i].columns), continues: old.lines[i].continues,
             stops: std.mem.take(mut old.lines[i].stops)
         }
         next.lines.push(move part)

@@ -50,7 +50,7 @@ priv fn image_down(mut app: Editor, index: u64, e: Event, y: f64) -> bool {
             app.resizing = .Some(ImageDrag { target, origin: e.x, initial, maximum: limit.to_u64(), width: initial })
             return true
         }
-        let span = Span { start: line.range.start + label.at, len: 1 }
+        let span = Span { start: line.range.start + source_column(line, label.at), len: 1 }
         return select_input(mut app.docs[i].input, span)
     }
     false

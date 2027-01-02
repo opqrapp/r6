@@ -155,16 +155,6 @@ priv fn automatic_links(text: str, manual: Vec<Run>) -> Vec<Run> {
     result
 }
 
-priv fn link_hit(line: Fragment, x: f64) -> str {
-    for run in line.runs {
-        if run.href.is_empty() { continue }
-        let left = line.x + line.positions[run.start]
-        let right = line.x + line.positions[run.start + run.len]
-        if x >= left && x < right { return run.href.clone() }
-    }
-    ""
-}
-
 priv fn link_at(s: Input, at: u64) -> str {
     if s.mark.is_some() || s.base.lines.is_empty() { return "" }
     let row = s.base.lines[line_at(s.base, at)]

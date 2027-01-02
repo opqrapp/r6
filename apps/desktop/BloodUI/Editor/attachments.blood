@@ -19,11 +19,11 @@ priv fn label_table(tokens: Vec<Token>) -> Map<u64, InlineLabel> needs { GlyphMe
     let labels = Map.new<u64, InlineLabel>()
     for token in tokens {
         if token.scalar < 0xe000 || token.scalar > 0xf8ff { continue }
-        let page = token.kind == 1
         let name = if (token.kind == 3 || token.kind == 2) && !token.caption.is_empty() {
             token.caption.clone()
         } else { token.name.clone() }
         if token.kind != 4 { name = std.text.replace(normalize(name), "\n", " ") }
+        if token.kind == 1 { name = std.text.replace(name, "\t", " ") }
         if name.is_empty() { continue }
         let image: Option<Picture> = .None
         if token.image is .Some(photo) {
@@ -31,14 +31,13 @@ priv fn label_table(tokens: Vec<Token>) -> Map<u64, InlineLabel> needs { GlyphMe
                 image = .Some(photo.clone())
             }
         }
-        let icon = if page { "doc.text" } else if token.kind == 2 { "link" }
+        let icon = if token.kind == 2 { "link" }
                    else if token.audio { "waveform" } else if image.is_some() { "photo" } else { "doc" }
-        let preferred = if token.kind == 3 || token.kind == 2 { token.preferred } else { 0u64 }
-        if preferred == 0 && token.kind != 4 && image.is_none() {
-            let size = if page { 17.0 } else { 13.0 }
-            let natural = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(name), size, 14))
-            let width = natural + if page { 23.0 } else { 36.0 }
-            preferred = std.f64.clamp(width, if page { 23.0 } else { 48.0 }, 250.0).to_u64()
+        let attachment = token.kind == 3 || token.kind == 2
+        let preferred = if attachment { token.preferred } else { 0u64 }
+        if attachment && preferred == 0 && image.is_none() {
+            let natural = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(name), 13.0, 14))
+            preferred = std.f64.clamp(natural + 36.0, 48.0, 250.0).to_u64()
         }
         labels.insert(token.scalar, InlineLabel {
             at: 0, scalar: token.scalar, kind: token.kind, title: name, image, preferred, icon
@@ -72,15 +71,19 @@ priv fn clip_labels(labels: Vec<InlineLabel>, start: u64, count: u64) -> Vec<Inl
     out
 }
 
-priv fn expand_labels(source: str, labels: Vec<InlineLabel>, column: u64, length: u64) -> LabelText {
+// Only shaping supplies buttons. Copy and export expand titles without
+// introducing the layout-only object characters into document text.
+priv fn expand_labels(source: str, labels: Vec<InlineLabel>, column: u64, length: u64,
+                      buttons: Vec<LinkButton> = []) -> LabelText {
     let local = clip_labels(labels, column, length)
-    if local.is_empty() { return LabelText { text: "", boundaries: [] } }
+    if local.is_empty() && buttons.is_empty() { return LabelText { text: "", boundaries: [] } }
     let text = ""
     let boundaries = Vec.with_capacity<u64>(length + 1)
     boundaries.push(0)
     let start = 0u64
     let pos = 0u64
     let next = 0u64
+    let button = 0u64
     for c in source.chars() {
         if next < local.len() && local[next].at == start {
             if local[next].image.is_some() || local[next].preferred != 0 {
@@ -101,8 +104,14 @@ priv fn expand_labels(source: str, labels: Vec<InlineLabel>, column: u64, length
             pos += 1
         }
         start += 1
+        if button < buttons.len() && buttons[button].end == start {
+            text.push("\u{fffc}")
+            pos += 1
+            button += 1
+        }
         boundaries.push(pos)
     }
+    assert button == buttons.len()
     assert boundaries.len() == length + 1 && next == local.len()
     LabelText { text, boundaries }
 }
@@ -123,9 +132,9 @@ priv fn expand_runs(mut runs: Vec<Run>, expanded: LabelText) {
 priv fn label_hit(line: Fragment, x: f64) -> Option<u64> {
     for label in line.labels {
         if label.kind == 4 { continue }
-        let left = line.x + line.positions[label.at]
-        let right = line.x + line.positions[label.at + 1]
-        if x >= left && x < right { return .Some(label.scalar) }
+        if x >= line.x + line.positions[label.at] && x < line.x + line.positions[label.at + 1] {
+            return .Some(label.scalar)
+        }
     }
     .None
 }

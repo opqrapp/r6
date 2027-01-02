@@ -76,17 +76,6 @@ priv fn draw_text_part(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragmen
     }
 }
 
-@derive(Copy, Eq)
-priv enum InlinePresentation { PageLink, Attachment, Text }
-
-priv fn inline_presentation(label: InlineLabel) -> InlinePresentation {
-    match label.kind {
-        1 => .PageLink
-        4 => .Text
-        _ => .Attachment
-    }
-}
-
 priv fn draw_run(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64,
                  style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
     let cursor = start
@@ -101,10 +90,7 @@ priv fn draw_run(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, wid
             draw_picture(mut out, label, image, x, y + line.h, w)
             continue
         }
-        let presentation = inline_presentation(label)
-        if presentation == .PageLink {
-            draw_page_link(mut out, label, x, y + line.h, w)
-        } else if presentation == .Attachment {
+        if label.kind != 4 {
             draw_file_caption(mut out, label, x, y + line.h, w, label.title)
         } else {
             out.push(Draw {
@@ -156,7 +142,7 @@ priv fn draw_fragment(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment
     for run in line.runs {
         draw_run(mut out, mut strikes, line, width, y, style, start, run.start, 0, false, INK)
         start = run.start + run.len
-        draw_run(mut out, mut strikes, line, width, y, style, run.start, start, run.marks, !run.href.is_empty(), INK)
+        draw_run(mut out, mut strikes, line, width, y, style, run.start, start, run.marks, run.target.is_some(), INK)
     }
-    draw_run(mut out, mut strikes, line, width, y, style, start, line.range.len, 0, false, INK)
+    draw_run(mut out, mut strikes, line, width, y, style, start, line.positions.len() - 1, 0, false, INK)
 }

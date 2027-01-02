@@ -24,8 +24,8 @@ priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs
         let toggle = (e.b & 4) != 0
         let extend = (e.b & 1) != 0 && branch_mode(app.docs[i].input)
         if !toggle && !extend { app.docs[i].input.branches = BranchSelection {}; return .None }
-        if toggle && (!link_hit(app.layout.lines[index], x).is_empty() ||
-           !link_button_hit(app.layout.lines[index], x, y).is_empty()) { return .None }
+        if toggle && (link_hit(app.layout.lines[index], x).is_some() ||
+           link_button_hit(app.layout.lines[index], x, y).is_some()) { return .None }
         let at = app.layout.lines[index].range.start
         let line = line_at(app.docs[i].input.base, at)
         app.dragging = false

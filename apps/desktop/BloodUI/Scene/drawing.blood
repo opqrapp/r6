@@ -56,8 +56,8 @@ priv fn composition_box(input: Input, layout: Layout, focused: bool, hangul_end:
     if !focused || hangul_end == 0 || hangul_end > layout.length ||
        input.saved.selection.span != caret_at(hangul_end) || branch_mode(input) { return .None }
     let start = hangul_end - 1
-    let line: view Fragment = layout.lines[fragment_at(layout, start)]
-    let glyph = substring(line.text, Span { start: start - line.range.start, len: 1 })
+    let row = input.base.lines[line_at(input.base, start)]
+    let glyph = substring(input.saved.tree.rows[row.index].text, Span { start: start - row.start, len: 1 })
     for c in glyph.chars() {
         if korean_glyph(c) { return .Some(Span { start, len: 1 }) }
     }

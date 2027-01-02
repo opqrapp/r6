@@ -42,7 +42,8 @@ priv fn picture_anchor(layout: Layout, target: AttachmentTarget, scroll: f64) ->
     if at >= layout.length { return .None }
     let line: view Fragment = layout.lines[fragment_at(layout, at)]
     if line.row.id != target.row || at < line.range.start { return .None }
-    let column = at - line.range.start
+    if at >= line.range.start + line.range.len { return .None }
+    let column = display_column(line, at - line.range.start)
     if column + 1 >= line.positions.len() { return .None }
     let width = line.positions[column + 1] - line.positions[column]
     let height = line.h
