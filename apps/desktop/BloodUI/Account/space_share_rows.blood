@@ -1,0 +1,104 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum ShareControl { All, Active, Pending, Failed, Email, Role, Search, Failure, Confirm, Back, More }
+
+@derive(Copy, Eq, std.Json)
+priv enum SpaceRole { Viewer, Editor }
+
+@derive(Copy, Eq, std.Json)
+priv enum ShareAction { Viewer, Editor, Remove }
+
+// The key identifies a row across refreshes. Only the separately issued
+// action handles may be submitted. A resend replaces the invitation ID.
+@derive(std.Json)
+priv struct ShareInfo {
+    key: str
+    name: str
+    role: SpaceRole
+    mail: InviteState = .Active
+    failure: str = ""
+    revoke: u64 = 0
+}
+
+priv fn space_role(role: str) -> SpaceRole {
+    if role == "editor" { .Editor } else { .Viewer }
+}
+
+priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, move edit: SpaceEdit,
+                       confirmation: Option<AccessConfirmation> = .None) {
+    let op = edit.command
+    assert space_edit_op(op)
+    let row = PanelRow { title: title.clone(), detail: detail.clone(), confirmation: confirmation.clone(), op }
+    if op == .InspectGrant && edit.before is .Some(entry) {
+        row.shareKind = if entry.organizationID.is_some() { .Some(.Organization) } else { .Some(.Person) }
+        let key = entry.organizationID.clone() ?? (entry.grantID.clone() ?? "")
+        row.share = .Some(ShareInfo { key, name: title.clone(), role: space_role(entry.role) })
+    }
+    if op == .ReviewGrant && edit.invitation.is_none() {
+        row.shareAction = if edit.after is .Some(next) {
+            if next.role == "editor" { .Some(.Editor) } else { .Some(.Viewer) }
+        } else { .Some(.Remove) }
+    }
+    row.shareInvitation = op == .CommitGrant && edit.invitation.is_some()
+    if op == .CommitGrant && (edit.invitation is .Some(.Revoke(_)) ||
+       (edit.invitation.is_none() && edit.before.is_some() && edit.after.is_none())) {
+        row.shareAction = .Some(.Remove)
+    }
+    let handle = organization_key(mut result, OrganizationAction { kind: .Access, edit: .Some(move edit) })
+    row.a = value_arg(handle)
+    result.rows.push(move row)
+}
+
+priv fn space_invite_rows(mut result: OrganizationResult, invite: OrganizationInvitation, revision: str) {
+    let index = result.rows.len()
+    space_edit_row(mut result, "초대 메일 다시 보내기…", "", SpaceEdit {
+        revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Resend(invite.clone()))
+    })
+    space_edit_row(mut result, "초대 취소…", "", SpaceEdit {
+        revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Revoke(invite.clone()))
+    })
+    let failure = invite.mailFailure.clone() ?? ""
+    let revoke = arg_value(result.rows[index + 1].a)
+    result.rows[index].share = .Some(ShareInfo {
+        key: "invite:${invite.email}", name: invite.email.clone(), role: space_role(invite.role),
+        mail: invitation_state(invite), failure, revoke
+    })
+}
+
+// Diagnostics expire independently of the invitation and never authorize a mutation.
+priv fn still_invited(pending: Vec<OrganizationInvitation>, invite: OrganizationInvitation) -> bool {
+    for item in pending {
+        if item.id != invite.id { continue }
+        let actual = item.clone()
+        actual.mailFailure = invite.mailFailure.clone()
+        return actual == invite
+    }
+    false
+}
+
+priv fn share_commit_row(mut result: OrganizationResult, task: OrganizationTask, title: str, target: str,
+                         impact: str, move edit: SpaceEdit) {
+    let info = AccessConfirmation { scope: task.space_name.clone(), member: target.clone(), impact: impact.clone() }
+    space_edit_row(mut result, title, "", move edit, .Some(move info))
+}
+
+priv fn grant_review_row(mut result: OrganizationResult, task: OrganizationTask, profile: AccountProfile,
+                         current: SpaceSharing, move edit: SpaceEdit) {
+    let old = if edit.before is .Some(entry) { recipient_name(profile, current, entry) } else { "" }
+    let .Some(next) = edit.after else {
+        share_commit_row(mut result, task, "공유 중단", old, "이 대상에 대한 공유를 해제합니다. 다른 경로로 받은 권한은 유지됩니다.", move edit)
+        return
+    }
+    let target = recipient_name(profile, current, next)
+    let audience = if next.organizationID.is_some() { "조직의 현재 및 이후 멤버에게" } else { "해당 계정에" }
+    let impact = "$audience 공간 전체와 이전 기록에 대한 ${access_label(next.role)} 권한을 부여합니다."
+    let title = "바로 공유"
+    if edit.before is .Some(previous) {
+        let same = if next.organizationID.is_some() { next.organizationID == previous.organizationID }
+                   else { next.grantID.is_some() && next.grantID == previous.grantID }
+        title = if same { "권한 변경" } else { "대상 교체" }
+        if !same { impact = "‘$old’에 대한 공유를 해제하고 $impact" }
+    }
+    share_commit_row(mut result, task, title, target, impact, move edit)
+}

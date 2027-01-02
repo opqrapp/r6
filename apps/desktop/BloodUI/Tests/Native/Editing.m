@@ -33,6 +33,12 @@ static void checkRenameNewline(void) {
 
 static void checkComposition(HGInputView *view) {
     checkRenameNewline();
+    const HGAction sharing[] = {HGShareModal, HGWorkspaceRead, HGWorkspaceWrite, HGReplaceWithViewer, HGReplaceWithEditor};
+    for (size_t i = 0; i < sizeof(sharing) / sizeof(sharing[0]); i++) {
+        assert(panelConsumesCompositionKey(sharing[i]));
+        assert(fieldIgnoresRepeatedEnter(sharing[i], YES, YES));
+        assert(!fieldIgnoresRepeatedEnter(sharing[i], YES, NO));
+    }
     assert(panelConsumesCompositionKey(HGRename));
     assert(panelConsumesCompositionKey(HGRenameWorkspace));
     assert(panelConsumesCompositionKey(HGDisplayName));

@@ -36,13 +36,20 @@ static inline BOOL fieldAllowsNewline(HGAction field, NSEventType type, unsigned
            (type == NSEventTypeKeyDown && (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter));
 }
 
+static inline BOOL spaceShareInput(HGAction field) {
+    return field == HGShareModal || field == HGWorkspaceRead || field == HGWorkspaceWrite ||
+           field == HGReplaceWithViewer || field == HGReplaceWithEditor;
+}
+
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
     return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter ||
-           field == HGFeedback || field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
+           field == HGFeedback || field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field) ||
+           spaceShareInput(field);
 }
 
 static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
-    return enter && repeat && (field == HGFeedback || inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
+    return enter && repeat && (field == HGFeedback || inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument ||
+                               organizationInput(field) || spaceShareInput(field));
 }
 
 @interface HGInputView : NSView <NSTextInputClient>
@@ -157,6 +164,7 @@ void syncWorkspaceWindows(HGInputView *view, HGAction op);
 @end
 
 void showComponentGallery(void);
+void showLogs(uint64_t target);
 void showProfiler(HGInputView *source);
 void installWorkspaceChrome(NSWindow *window, HGInputView *editor);
 @interface HGInputView (Appearance)

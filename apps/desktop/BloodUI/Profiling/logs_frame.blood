@@ -1,0 +1,89 @@
+namespace outline
+
+priv fn log_window(shell: Shell, height: f64) -> deskui.PanelWindow {
+    deskui.panel_window(shell.logs.results.len(), height - 218.0, shell.theme.spacing.row_height(.Browse), shell.logs.offset)
+}
+
+priv fn logs_header(mut f: ShellFrame, shell: Shell, width: f64) {
+    fill_shell(mut f, area(0.0, 0.0, width, 44.0), MATERIAL, 0.0)
+    caption(mut f, area(96.0, 0.0, 240.0, 44.0), "로그", 15.0, INK, true, false)
+    let count = "${shell.logs.results.len()} / ${shell.logs.entries.len()}건   ·   최신순"
+    caption(mut f, area(width - 190.0, 0.0, 180.0, 44.0), count, 12.0, SECONDARY, false, true)
+    f.group = 1
+    let track = area(18.0, 57.0, 240.0, 30.0)
+    let cells = shell_cells(track, false, [.Fill, .Fill, .Fill, .Fill])
+    let levels = [LogLevel.All, .Error, .Warning, .Info]
+    fill_shell(mut f, track, TRACK, 7.0)
+    for i in 0..levels.len() {
+        if levels[i] == shell.logs.level { segment_track(mut f, track, levels.len(), i) }
+    }
+    for i in 0..levels.len() {
+        let rect = cells[i]
+        let level = levels[i]
+        segment(mut f, rect, log_level_name(level), Hit { rect, op: .Logs, a: .LogLevel(level) }, level == shell.logs.level)
+    }
+    f.group = 2
+    search_field(mut f, area(276.0, 54.0, width - 294.0, 36.0), true, shell.query)
+    if shell.query.is_empty() && f.field is .Some(bounds) {
+        caption(mut f, bounds, "기능, 메시지, 상태 코드 검색", 12.0, MUTED, false, false)
+    }
+}
+
+priv fn log_columns(mut f: ShellFrame, rect: Box, values: Vec<str>, heading: bool) {
+    let widths = [148.0f64, 52.0, 52.0, 106.0, 70.0, 96.0, rect.w - 540.0]
+    let x = rect.x + 8.0
+    for i in 0..values.len() {
+        let ink = if heading || i == 0 { SECONDARY } else if i == 2 && values[i] == "오류" { BROWSE_ALERT } else { INK }
+        let bold = !heading && i == 2 && values[i] != "정보"
+        caption(mut f, area(x, rect.y, widths[i] - 4.0, rect.h), values[i], 12.0, ink, bold, false)
+        x += widths[i]
+    }
+}
+
+priv fn log_details(mut f: ShellFrame, s: LogViewer, width: f64, height: f64) {
+    let top = height - 96.0
+    fill_shell(mut f, area(0.0, top, width, 1.0), BORDER, 0.0)
+    let .Some(pos) = log_position(s, s.selected) else {
+        let hint = if s.selected == 0 { "항목을 선택하면 상세 내용을 볼 수 있습니다." }
+                   else { "선택한 기록이 최근 로그에 남아 있지 않습니다." }
+        caption(mut f, area(24.0, top, width - 48.0, 96.0), hint, 13.0, SECONDARY, false, true)
+        return
+    }
+    let row: view LogEntry = s.entries[s.results[pos]]
+    caption(mut f, area(24.0, top + 9.0, width - 154.0, 24.0), row.message, 14.0, INK, true, false)
+    caption(mut f, area(24.0, top + 33.0, width - 154.0, 24.0), log_summary(row), 12.0, SECONDARY, false, false)
+    caption(mut f, area(24.0, top + 57.0, width - 48.0, 24.0), row.detail, 12.0, INK, false, false)
+    f.group = 4
+    draw_action_button(mut f, area(width - 122.0, top + 12.0, 98.0, 32.0), .{
+        title: "상세 복사", kind: .Secondary, command: .{ op: .Copy, a: .Value(row.id) }
+    })
+}
+
+priv fn logs_frame(mut f: ShellFrame, shell: Shell, width: f64, height: f64) {
+    f.gallery = true
+    fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
+    logs_header(mut f, shell, width)
+    let s: view LogViewer = shell.logs
+    let header = area(16.0, 94.0, width - 32.0, 26.0)
+    log_columns(mut f, header, ["시각", "출처", "수준", "기능", "요청", "상태", "메시지"], true)
+    fill_shell(mut f, area(16.0, 120.0, width - 32.0, 1.0), BORDER, 0.0)
+    f.group = 3
+    let body = area(header.x, 122.0, header.w, height - 218.0)
+    let window = log_window(shell, height)
+    if window.total == 0 {
+        let hint = if s.entries.is_empty() { "아직 기록된 로그가 없습니다." } else { "조건에 맞는 로그가 없습니다." }
+        caption(mut f, body, hint, 14.0, SECONDARY, false, true)
+    }
+    let cells = shell_rows(body, window.count, window.height)
+    for slot in 0..window.count {
+        let row: view LogEntry = s.entries[s.results[window.start + slot]]
+        let rect = cells[slot]
+        let selected = row.id == s.selected
+        selection_surface(mut f, rect, selected)
+        log_columns(mut f, rect, [row.time.clone(), row.source.clone(), row.level.clone(), row.area.clone(),
+                    row.method.clone(), row.status.clone(), row.message.clone()], false)
+        part(mut f, Hit { rect, op: .Logs, a: .Value(row.id) }, "${log_summary(row)}  ${row.message}", LIST_ITEM, selected, true)
+    }
+    side_scrollbar(mut f, area(0.0, body.y, width, body.h), window.total, window.count, window.start, .Logs)
+    log_details(mut f, s, width, height)
+}

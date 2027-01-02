@@ -99,3 +99,29 @@ test "Figma buttons keep flat neutral and primary faces at compact heights" {
         assert w.slab.shown.style[label].color == .Some(p.surface)
     }
 }
+
+priv fn draw_sized(size: deskui.ControlSize, mut v: ui.View<Msg>) {
+    let theme = deskui.Theme.Figma { dark: false }
+    v.col("actions", ui.Box {}) { mut v =>
+        deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Enabled, .None, .Some(size))
+        deskui.button(mut v, "lock", "잠금", .{ disabled: true }, theme, .Disabled, .None, .Some(size))
+    }
+}
+
+test "Figma buttons retain explicit sizes when disabled" {
+    let w = ui.Scene.open<Msg>(32, 250.0, 100.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for size in [deskui.ControlSize { height: 35.0, font_pt: 13.0 },
+                 deskui.ControlSize { height: 28.0, font_pt: 12.0 }] {
+        w.invalidate()
+        let _ = w.step_with(size, mut sh, ui.OutlineText {}, draw_sized)
+        let actions = ui.key("actions")
+        let assert .Some(save) = w.slab.shown.find(actions.child("save"))
+        let assert .Some(lock) = w.slab.shown.find(actions.child("lock"))
+        let assert .Some(label) = w.slab.shown.find(actions.child("lock").child("label"))
+        assert w.slab.shown.presented[save].h == size.height && w.slab.shown.presented[lock].h == size.height
+        assert w.slab.shown.style[save].font.effective_pt() == size.font_pt
+        assert w.slab.shown.style[label].font.effective_pt() == size.font_pt
+    }
+}

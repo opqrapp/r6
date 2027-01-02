@@ -30,6 +30,7 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 		return err
 	}
 	defer listener.Close()
+	s.configureDevelopmentMail(listener.Addr().String(), developmentScheme, developmentFnox)
 	if err := s.open(); err != nil {
 		return err
 	}
@@ -38,6 +39,10 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 	defer s.startFeedback(filepath.Join(root, "feedback"))()
 	if _, err := fmt.Fprintf(output, "http://%s\n", listener.Addr()); err != nil {
 		return err
+	}
+	if s.developmentLog != nil {
+		s.developmentLog.Print("server EVENT 0 started")
+		defer s.developmentLog.Print("server EVENT 0 stopped")
 	}
 	// Close interrupts incomplete request bodies before their handlers return.
 	// Keep both the database and the directory lock until that work is done.

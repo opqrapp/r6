@@ -37,7 +37,8 @@ priv fn draw_face(mut f: ShellFrame, r: Box, face: deskui.Face) {
     f.draws.push(Draw { rect: r, color: view_tone(role), widget: .Panel { face } })
 }
 
-priv fn paint_button(mut f: ShellFrame, r: Box, title: str, kind: ui.kit.ButtonKind, on: bool, enabled: bool) {
+priv fn paint_button(mut f: ShellFrame, r: Box, title: str, kind: ui.kit.ButtonKind, on: bool,
+                     enabled: bool, font_size: f64 = 0.0) {
     let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
     let shape: deskui.ButtonKind = match kind {
         .Primary => .Primary
@@ -46,9 +47,9 @@ priv fn paint_button(mut f: ShellFrame, r: Box, title: str, kind: ui.kit.ButtonK
     }
     let face = deskui.button_face(f.style, shape, state, on)
     f.draws.push(Draw {
-        widget: .Button { kind, state, selected: on }
+        widget: .Button { kind, state, selected: on, fit: font_size > 0.0 }
         rect: r, radius: face.radius.to_f64(), text: title.clone()
-        color: view_tone(face.ink), size: f.style.font_size().to_f64()
+        color: view_tone(face.ink), size: if font_size > 0.0 { font_size } else { f.style.font_size().to_f64() }
     })
 }
 

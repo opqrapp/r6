@@ -28,6 +28,7 @@ priv struct HttpRequest {
 
 priv struct HttpReply {
     status: i64
+    logID: u64 = 0
     content_type: str
     body: Vec<u8>
 }
@@ -44,14 +45,18 @@ priv fn http_send(request: HttpRequest, body: [u8]) -> HttpReply needs { HTTP } 
     if request.max_bytes > (160u64 << 20) || body.len() > (160u64 << 20) { fail account_size() }
     if !request.token.is_empty() && !login_token(std.bytes.of_str(request.token)) { fail account_authentication() }
     let metadata = std.json.encode(request)
-    let info = Vec.filled<i64>(3, 0)
+    // Status, body and MIME lengths, then the session-local diagnostic ID.
+    let info = Vec.filled<i64>(4, 0)
     let mime = Vec.filled<u8>(512, 0)
     let handle = HTTP.send(std.bytes.of_str(metadata), body, mut info, mut mime)
+    let logID = if info[3] > 0 { info[3].to_u64() } else { 0u64 }
     if handle == 0 {
-        if info[0] == 413 { fail account_size() }
-        if info[0] == 503 { fail Issue { code: 503, message: "워크트리 동기화 서버가 종료되었습니다. 앱을 다시 실행하세요." } }
-        if info[0] < 0 { fail Issue { code: info[0], message: "서버에 연결할 수 없습니다. 네트워크 연결을 확인하세요." } }
-        fail invalid_account()
+        let issue = if info[0] == 413 { account_size() }
+            else if info[0] == 503 { Issue { code: 503, message: "워크트리 동기화 서버가 종료되었습니다. 앱을 다시 실행하세요." } }
+            else if info[0] < 0 { Issue { code: info[0], message: "서버에 연결할 수 없습니다. 네트워크 연결을 확인하세요." } }
+            else { invalid_account() }
+        issue.logID = logID
+        fail issue
     }
     if info[1] < 0 || info[1].to_u64() > request.max_bytes {
         let empty = Vec.new<u8>()
@@ -62,5 +67,5 @@ priv fn http_send(request: HttpRequest, body: [u8]) -> HttpReply needs { HTTP } 
     if !HTTP.read(handle, mut bytes) || info[2] < 0 || info[2].to_u64() > mime.len() { fail invalid_account() }
     mime.truncate(info[2].to_u64())
     let .Ok(content_type) = try std.text.from_utf8(mime) else { fail invalid_account() }
-    HttpReply { status: info[0], content_type, body: bytes }
+    HttpReply { status: info[0], logID, content_type, body: bytes }
 }

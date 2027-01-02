@@ -1,5 +1,15 @@
 namespace outline
 
+test "space sharing actions are local and preserve a target key" {
+    assert !native_command(.ShareModal) && command_op(command_code(.ShareModal)) == .Some(.ShareModal)
+    for action in [ShareControl.All, .Active, .Pending, .Failed, .Email, .Role, .Search,
+                   .Failure, .Confirm, .Back, .More] {
+        assert command_arg(.ShareModal, arg_code(.Share(action))) == .Share(action)
+    }
+    assert command_option(.ShareModal, 184) == .Value(184)
+    assert command_arg(.ShareModal, 0) == .Invalid(0) && command_arg(.ShareModal, u64.MAX) == .Invalid(u64.MAX)
+}
+
 test "wizard actions are local controls with typed arguments" {
     for op in [CommandOp.Wizard, .WizardInvite] {
         assert !native_command(op) && command_op(command_code(op)) == .Some(op)
@@ -44,7 +54,8 @@ test "native zero has command-specific meaning and dynamic IDs keep their full r
 test "organization row identifiers are separate from filter and branch choices" {
     assert command_arg(.OrganizationFilter, 0) == .OrgFilter(.All)
     assert command_arg(.OrganizationFilter, 3) == .OrgFilter(.Guest)
-    assert command_arg(.OrganizationFilter, 4) == .Invalid(4)
+    assert command_arg(.OrganizationFilter, arg_code(.OrgFilter(.Server))) == .OrgFilter(.Server)
+    assert command_arg(.OrganizationFilter, 5) == .Invalid(5)
     assert command_arg(.OrganizationToggle, 3) == .Value(3)
     assert command_option(.OrganizationToggle, 3) == .OrgSpaces
     assert command_option(.OrganizationToggle, 6) == .Invalid(6)
@@ -84,7 +95,8 @@ test "unsupported options stay invalid and retain their original wire value" {
     assert command_arg(.ImageField, 296) == .Field(.ImageCaption)
     assert command_arg(.ImageField, 299) == .Invalid(299)
     assert command_option(.Sidebar, 3) == .RestoreTool
-    assert command_option(.Sidebar, 4) == .Invalid(4)
+    assert command_option(.Sidebar, 4) == .ShowInvitations && arg_code(.ShowInvitations) == 4
+    assert command_option(.Sidebar, 5) == .Invalid(5)
     assert arg_code(command_option(.Sidebar, u64.MAX)) == u64.MAX
 }
 

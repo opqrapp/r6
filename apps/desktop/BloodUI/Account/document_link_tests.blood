@@ -28,6 +28,11 @@ test "account links keep channels separate and accept only canonical addresses" 
     assert invitation_link("r6://invitations", CHANNEL_PROD, scheme)
     assert invitation_link("r6://beta/invitations", CHANNEL_PROD, scheme)
     assert invitation_link("$scheme://invitations", CHANNEL_DEV, scheme)
+    assert !invitation_link("$scheme://invitations", CHANNEL_DEV, "$scheme-sync")
+    assert !invitation_link("$scheme-sync://invitations", CHANNEL_DEV, scheme)
+    for suffix in ["?user=other", "#other", "/", "/more", " "] {
+        assert !invitation_link("$scheme://invitations$suffix", CHANNEL_DEV, scheme)
+    }
     assert !invitation_link("r6://invitations", CHANNEL_DEV, scheme)
     assert !invitation_link("r6://beta/invitations", CHANNEL_BETA, scheme)
     assert !invitation_link("r6://invitations?user=other", CHANNEL_PROD, scheme)

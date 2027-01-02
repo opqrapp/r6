@@ -1,0 +1,146 @@
+namespace outline
+
+@derive(std.Json)
+priv struct LogEntry {
+    id: u64
+    time: str
+    source: str
+    level: str
+    area: str
+    method: str
+    status: str
+    message: str
+    detail: str
+}
+
+@derive(Copy, Eq)
+priv enum LogLevel { All, Error, Warning, Info }
+
+priv fn log_level_name(level: LogLevel) -> str {
+    match level {
+        .All => "전체"
+        .Error => "오류"
+        .Warning => "경고"
+        .Info => "정보"
+    }
+}
+
+// Only the projection uses indices. Selection and the first visible row survive a new snapshot by ID.
+priv struct LogViewer {
+    active: bool = false
+    level: LogLevel = .All
+    entries: Vec<LogEntry> = []
+    results: Vec<u64> = []
+    selected: u64 = 0
+    offset: u64 = 0
+}
+
+priv fn log_summary(row: LogEntry) -> str {
+    "${row.time}  ·  ${row.source}  ·  ${row.level}  ·  ${row.area}  ·  ${row.method}  ·  ${row.status}"
+}
+
+priv fn log_text(row: LogEntry) -> str {
+    "${log_summary(row)}\n${row.message}\n${row.detail}"
+}
+
+priv fn log_position(s: LogViewer, id: u64) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0..s.results.len() {
+        if s.entries[s.results[i]].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn filter_logs(mut shell: Shell) {
+    let query = std.text.ascii_lower_str(shell.query)
+    let level = log_level_name(shell.logs.level)
+    shell.logs.results.clear()
+    for i in 0..shell.logs.entries.len() {
+        let row: view LogEntry = shell.logs.entries[i]
+        if shell.logs.level != .All && row.level != level { continue }
+        if !query.is_empty() && !std.text.ascii_lower_str(log_text(row)).contains(query) { continue }
+        shell.logs.results.push(i)
+    }
+    shell.logs.offset = 0
+    shell.logs.selected = 0
+}
+
+@export("hg_logs_open")
+pub fn logs_open() -> u64 {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.shell.gallery.active = true
+    app.shell.logs.active = true
+    app.shell.field = .Gallery
+    std.hot.box_new(move app)
+}
+
+priv fn logs_read(mut app: Editor, text: str, target: u64) -> bool needs { GlyphMeasure } {
+    if !app.shell.logs.active { return false }
+    let .Ok(entries) = try std.json.decode<Vec<LogEntry>>(text) else { return false }
+    if entries.len() > 300 { return false }
+    let ids = Set.new<u64>()
+    for entry in entries {
+        if entry.id == 0 || !ids.insert(entry.id) { return false }
+    }
+    let selected = app.shell.logs.selected
+    let first = log_window(app.shell, app.height).start
+    let anchor = if first > 0 || (selected != 0 && !app.shell.logs.results.is_empty()) {
+        app.shell.logs.entries[app.shell.logs.results[first]].id
+    } else { 0u64 }
+    if target != 0 {
+        app.shell.logs.level = .All
+        app.docs[0].input = field_input("")
+        app.shell.query = ""
+        app.shell.controls.active = false
+        app.shell.held = .None
+    }
+    app.shell.logs.entries = move entries
+    filter_logs(mut app.shell)
+    app.shell.logs.selected = if target != 0 { target } else { selected }
+    let reveal = if target != 0 { target } else { anchor }
+    app.shell.logs.offset = log_position(app.shell.logs, reveal) ?? 0
+    app.shell.logs.offset = log_window(app.shell, app.height).start
+    if target != 0 { reflow(mut app) }
+    true
+}
+
+@export("hg_logs_update")
+pub fn logs_update(h: u64, bytes: [u8], target: u64) -> bool needs { GlyphMeasure } {
+    if bytes.len() > 1024 * 1024 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => logs_read(mut app, text, target) } ?? false
+}
+
+priv fn logs_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } {
+    if p.op == .ClearSearch {
+        app.shell.query = ""
+        app.docs[0].input = field_input("")
+    } else if p.op == .Logs && p.a is .LogLevel(level) {
+        app.shell.logs.level = level
+    } else if p.op == .Logs && p.a is .Value(id) {
+        if log_position(app.shell.logs, id).is_none() { return false }
+        app.shell.logs.selected = id
+        return true
+    } else if p.op == .Copy && p.a is .Value(id) {
+        if id != app.shell.logs.selected { return false }
+        let .Some(pos) = log_position(app.shell.logs, id) else { return false }
+        let text = log_text(app.shell.logs.entries[app.shell.logs.results[pos]])
+        return set_effect(mut app, .CopyCode, text)
+    } else { return false }
+    filter_logs(mut app.shell)
+    reflow(mut app)
+    true
+}
+
+priv fn logs_scroll(mut app: Editor, delta: f64) -> bool {
+    let window = log_window(app.shell, app.height)
+    if delta == 0.0 || window.count == window.total { return false }
+    let step = std.f64.clamp(std.f64.abs(delta) / window.height, 1.0, 30.0).to_u64()
+    let remain = window.total - window.count - window.start
+    app.shell.logs.offset = if delta < 0.0 { window.start + std.num.min(step, remain) }
+                            else { window.start - std.num.min(step, window.start) }
+    show_scrollbar(mut app, .Logs)
+    true
+}

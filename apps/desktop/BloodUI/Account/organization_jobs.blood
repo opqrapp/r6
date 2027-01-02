@@ -44,7 +44,9 @@ priv struct OrganizationTask {
 
 @derive(std.Json)
 priv struct OrganizationResult {
+    serverPage: Option<ServerAdminPage> = .None
     changed: str = ""
+    invitationNotice: str = ""
     agentCreated: str = ""
     revokedInvite: str = ""
     uncertain: bool = false
@@ -55,6 +57,8 @@ priv struct OrganizationResult {
     profile: Option<AccountProfile> = .None
     // The latest profile, with a workspace list only if refreshed.
     library: Option<LibraryReply> = .None
+    memberSpace: Option<AccountWorkspace> = .None
+    denied_remote: str = ""
     invitations: Option<u64> = .None
     publication: Option<PublicationReply> = .None
 }
@@ -123,7 +127,20 @@ priv fn invitation_action(key: u64, task: OrganizationTask, action: Organization
         }
         require_organization(key)?
         organization_respond(task.api, invite, op == .AcceptInvite)?
-        let result = organization_done(if op == .AcceptInvite { "참여했습니다." } else { "초대를 거절했습니다." }, invite.organizationName)
+        let title = if op == .AcceptInvite { "참여했습니다." } else { "초대를 거절했습니다." }
+        if invite.workspaceID.is_some() {
+            let directory = match try organization_directory(key, task.api) {
+                .Ok(items) => items
+                .Err(issue) => {
+                    if issue.code == 401 || issue.code == -999 { fail issue }
+                    OrganizationResult { invitations: .Some(current.len() - 1),
+                        rows: [PanelRow { title: "목록 다시 읽기", detail: issue.message.clone(), op: .Refresh }] }
+                }
+            }
+            directory.invitationNotice = "${invitation_target(invite)} · $title"
+            return directory
+        }
+        let result = organization_done(title, invite.organizationName)
         if op == .AcceptInvite { result.profile = .Some(account_me(task.api)?) }
         result.invitations = .Some(current.len() - 1)
         return result
@@ -237,6 +254,10 @@ priv fn directory_done(api: AccountAPI, group: AccountOrganization, title: str)
 
 // A local refresh failure cannot undo a write already acknowledged by ID.
 priv fn directory_refresh_error(reply: OrganizationResult, issue: Issue) -> str {
+    if !reply.invitationNotice.is_empty() {
+        return std.json.encode(PanelState { notice: reply.invitationNotice.clone(),
+            rows: [PanelRow { title: "목록 다시 읽기", detail: issue.message.clone(), op: .Refresh }] })
+    }
     if reply.changed.is_empty() { return remote_error(issue) }
     std.json.encode(PanelState {
         rows: reply.rows.clone(), organizationChanged: reply.changed.clone(), organizationError: issue.message.clone()
@@ -273,7 +294,7 @@ priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationR
             return OrganizationResult { delivery: .Some(wizard_delivery(key, task)?) }
         }
         let result = OrganizationResult {}
-        if task.query.command == .Idle { result = organization_directory(key, task.api)? }
+        if task.query.command == .Idle { result = organization_directory(key, task.api, task.query.serverAdmin)? }
         else {
             let .Some(action) = task.action else { fail account_http_failure(404, []) }
             result = organization_action(key, task, action)?

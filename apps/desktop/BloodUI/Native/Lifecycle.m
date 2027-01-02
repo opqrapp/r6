@@ -91,7 +91,7 @@ static void reportLaunchIfRequested(uint64_t handle) {
     }
     NSArray *queue = objc_getAssociatedObject(self, &queueKey);
     objc_setAssociatedObject(self, &queueKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (NSURL *url in queue) [self openWhenReady:url];
+    for (NSURL *url in queue) [self deliverURL:url incoming:NO];
     if (autosaveTarget(self) == self) [self autosaveEdits];
     if (hg_query(self.handle, HGIsFileWindow)) self.window.documentEdited = hg_query(self.handle, HGDirty) != 0;
 }
@@ -180,15 +180,26 @@ static void reportLaunchIfRequested(uint64_t handle) {
 }
 
 - (void)openWhenReady:(NSURL *)url {
-    if (!hg_query(self.handle, HGReady)) {
+    [self deliverURL:url incoming:YES];
+}
+
+- (void)deliverURL:(NSURL *)url incoming:(BOOL)incoming {
+    BOOL invitation = !url.isFileURL && dp_invitation_link((__bridge const void *)url);
+    if (incoming && invitation && self.window) {
+        if (self.window.miniaturized) [self.window deminiaturize:nil];
+        [self.window makeKeyAndOrderFront:nil];
+        [NSApp activate];
+    }
+    if (!hg_query(self.handle, HGReady) ||
+        (invitation && (self.inspecting || self.window.attachedSheet || !hg_query(self.handle, HGInvitationReady)))) {
         NSArray *urls = objc_getAssociatedObject(self, &queueKey) ?: @[];
         if (urls.count < 32) objc_setAssociatedObject(self, &queueKey, [urls arrayByAddingObject:url],
                                                        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     if (!url.isFileURL) {
-        if (dp_invitation_link((__bridge const void *)url))
-            [self send:(HGEvent){.op = HGSidebar, .a = HGToolOrganization} text:nil];
+        if (invitation)
+            [self send:(HGEvent){.op = HGSidebar, .a = HGToolOrganization, .b = HGPanelShowInvitations} text:nil];
         else [self send:(HGEvent){.op = HGOpenLink} text:url.absoluteString];
         return;
     }
@@ -265,6 +276,7 @@ static void reportLaunchIfRequested(uint64_t handle) {
     NSString *payload = [self textForKey:HGTextEffectPayload];
     // An AppKit panel may start a nested event loop. Consume the request first.
     if (!hg_action(self.handle, HGClearEffect, 0, 0, 0, 0, 0, 0, (const uint8_t *)"", 0)) return;
+    if (effect == HGEffectLogs) { showLogs(payload.length ? strtoull(payload.UTF8String, NULL, 10) : 0); return; }
     if (effect == HGEffectCloseWindow) { [self.window performClose:nil]; return; }
 #ifndef R6_RELEASE
     if (dp_find_example_active() && effect != HGEffectProfiler && effect != HGEffectInspectUI && effect != HGEffectInspectPoint &&

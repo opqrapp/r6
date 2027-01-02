@@ -246,6 +246,7 @@ typedef NS_ENUM(uint64_t, HGShortcutOption) {
 typedef NS_ENUM(uint64_t, HGPanelVisibility) {
     HGPanelShow = 1,
     HGPanelHide = 2,
+    HGPanelShowInvitations = 4,
 };
 
 typedef NS_ENUM(uint64_t, HGDockColumn) {

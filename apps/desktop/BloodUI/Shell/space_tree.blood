@@ -36,6 +36,7 @@ priv struct ExplorerSpace {
     canTransfer: bool
     canOrganize: bool = false
     canShare: bool = false
+    canViewShare: bool = false
     personal: bool = false
     shared: bool = false
     primary: bool = false

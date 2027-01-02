@@ -2,6 +2,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import "outline.h"
 #import "StoreCodes.h"
+#import "Diagnostics.h"
 
 extern CGImageRef dp_feedback_thumbnail(uint64_t key) CF_RETURNS_RETAINED;
 extern CGImageRef dp_account_image(uint64_t key);
@@ -15,7 +16,9 @@ uint64_t dp_backend_handle(void) {
 
 uint64_t dp_service(HGStoreOp op, uint64_t document, uint64_t argument, const uint8_t *data, size_t size) {
     if (size && !data) return 0;
-    return r6_backend_call(dp_backend_handle(), op, document, argument, data, size);
+    uint64_t result = r6_backend_call(dp_backend_handle(), op, document, argument, data, size);
+    if (!result) HGRecordStoreFailure(op);
+    return result;
 }
 
 uint64_t dp_result(uint8_t *bytes, size_t count) {

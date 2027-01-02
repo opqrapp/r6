@@ -3,7 +3,7 @@ namespace outline
 // The view is rebuilt from this window only. Menus may cover another surface,
 // so the surface underneath and the last input owner are separate decisions.
 @derive(Copy, Eq)
-priv enum WindowPage { Empty, Gallery, Profile, File, Workspace }
+priv enum WindowPage { Empty, Gallery, Profile, Logs, File, Workspace }
 
 @derive(Copy, Eq)
 priv enum WindowSurface {
@@ -38,6 +38,7 @@ priv fn window_surface(s: Shell) -> WindowSurface {
 
 priv fn window_view(s: Shell, width: f64, height: f64) -> WindowView {
     if width < 490.0 || height < 300.0 { return .{ page: .Empty } }
+    if s.logs.active { return .{ page: .Logs } }
     if s.gallery.active { return .{ page: if s.profile.active { .Profile } else { .Gallery } } }
     let menu = s.menu.mode != .Idle
     if s.file { return .{ page: .File, menu } }

@@ -50,6 +50,7 @@ priv fn inspect_command(hit: Hit) -> Option<UITerm> {
         .NewCollection | .SpaceNewCollection => .Some(.NewCollection)
         .DiscloseCollection | .DisclosePreview | .ToggleSpace => .Some(.TreeDisclosure)
         .CreateEntryMenu => .Some(.TreeCreateMenu)
+        .ShareSpace => .Some(.TreeShare)
         .ExplorerMenu => .Some(.TreeMenu)
         .PaneItem => .Some(.MenuItem)
         .FocusDocumentFind => match hit.a {

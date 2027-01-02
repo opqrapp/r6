@@ -58,8 +58,14 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
 priv fn sharing_panel(key: u64, task: OrganizationTask) -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
     let op = task.query.command
     let whole = op == .WorkspaceAccess || op == .WorkspaceRead || op == .WorkspaceWrite
+    if !task.organize {
+        if op == .WorkspaceAccess || (task.query.sharingSpace != 0 && op == .Idle) {
+            return workspace_sharing_panel(key, task)?
+        }
+        if op != .Idle || task.query.sharingSpace != 0 { fail invalid_account() }
+    }
     if task.organize && (whole || space_edit_op(op) || (op == .Idle && task.item.is_none())) {
-        return edit_space_access(key, task)?
+        return workspace_sharing_panel(key, task)?
     }
     let .Some(item) = task.item else { fail invalid_account() }
     let editing = op == .Unshare || op == .ChangeAccess

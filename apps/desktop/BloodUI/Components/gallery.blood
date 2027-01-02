@@ -48,6 +48,7 @@ pub fn gallery_close(handle: u64) -> bool {
 
 priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } {
     if !app.shell.gallery.active || !p.enabled { return false }
+    if app.shell.logs.active { return logs_select(mut app, p) }
     if app.shell.profile.active { return profile_select(mut app, p) }
     app.shell.message = p.label.clone()
     match p.op {
@@ -93,8 +94,16 @@ priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } 
     true
 }
 
+priv fn gallery_query(mut app: Editor) {
+    let text = requested_text(app.docs[0].input, false)
+    if app.shell.query == text { return }
+    app.shell.query = move text
+    if app.shell.logs.active { filter_logs(mut app.shell) }
+}
+
 priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
-    if app.shell.profile.active && e.op == .ClearEffect { return set_effect(mut app, .Idle, "") }
+    if app.shell.logs.active && e.op == .Scroll { return logs_scroll(mut app, e.y) }
+    if (app.shell.profile.active || app.shell.logs.active) && e.op == .ClearEffect { return set_effect(mut app, .Idle, "") }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
     if e.op == .Resize || e.op == .Focus {
         if e.op == .Resize {
@@ -108,7 +117,7 @@ priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Stor
                 app.shell.pointer = ControlPointer {}
                 app.dragging = false
                 let _ = finish_active(mut app)
-                app.shell.query = requested_text(app.docs[0].input, false)
+                gallery_query(mut app)
             }
         }
         reflow(mut app)
@@ -121,7 +130,7 @@ priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Stor
     let marked = app.docs[0].input.mark.is_some()
     if marked && (e.op == .MouseDown || e.op == .Newline || e.op == .Tab) {
         let _ = finish_active(mut app)
-        app.shell.query = requested_text(app.docs[0].input, false)
+        gallery_query(mut app)
         reflow(mut app)
         return true
     }
@@ -134,12 +143,13 @@ priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Stor
     }
     if app.shell.profile.active { return false }
     if e.op == .Newline {
+        if app.shell.logs.active { return true }
         app.shell.message = "입력 확정 · ${units(app.shell.query)} UTF-16 단위"
         return true
     }
     if text.contains("\n") || text.contains("\r") { return false }
     let ok = command(mut app, e, text)
-    app.shell.query = requested_text(app.docs[0].input, false)
+    gallery_query(mut app)
     app.blink = true
     reflow(mut app)
     ok

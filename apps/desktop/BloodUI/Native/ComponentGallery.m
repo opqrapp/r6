@@ -1,7 +1,8 @@
 #import "InputView.h"
 #import "Profiler.h"
+#import "Diagnostics.h"
 
-// The two auxiliary windows use the same native host. Each owns
+// The auxiliary windows use the same native host. Each owns
 // an isolated Blood handle with no database, sync worker or autosave timer.
 static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *data, NSTimeInterval end) {
     NSUInteger n = data.length / sizeof(HGProfilerBucket);
@@ -37,10 +38,13 @@ static BOOL HGPresentProfile(uint64_t handle, HGProfilerRange range, NSData *dat
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) HGInputView *view;
 @property(nonatomic) NSUInteger request;
+@property(nonatomic, strong) NSTimer *logRefresh;
+@property(nonatomic) uint64_t logRevision;
 - (void)loadProfile:(BOOL)automatic;
+- (void)loadLogs:(uint64_t)target;
 @end
 
-static HGComponentWindow *gallery, *profiler;
+static HGComponentWindow *gallery, *profiler, *logs;
 
 @implementation HGComponentWindow
 - (void)windowDidBecomeKey:(NSNotification *)note { [_view refreshFocus]; }
@@ -57,7 +61,19 @@ static HGComponentWindow *gallery, *profiler;
     if (self == profiler) {
         HGSetProfilerRefresh(0, nil);
         profiler = nil;
+    } else if (self == logs) {
+        [_logRefresh invalidate];
+        logs = nil;
     } else gallery = nil;
+}
+
+- (void)loadLogs:(uint64_t)target {
+    uint64_t revision = _logRevision;
+    NSData *snapshot = HGLogSnapshot(&revision, target != 0);
+    if (snapshot && hg_logs_update(_view.handle, snapshot.bytes, snapshot.length, target)) {
+        _logRevision = revision;
+        [_view paint];
+    }
 }
 
 - (void)loadProfile:(BOOL)automatic {
@@ -79,10 +95,30 @@ static HGComponentWindow *gallery, *profiler;
 }
 @end
 
-static HGComponentWindow *openTool(BOOL profiling) {
+typedef NS_ENUM(NSUInteger, HGToolWindow) { HGComponentsWindow, HGProfileWindow, HGLogsWindow };
+
+static HGComponentWindow *openTool(HGToolWindow kind) {
     NSCAssert(NSThread.isMainThread, @"Tools must run on the main thread");
-    NSRect frame = NSMakeRect(0, 0, profiling ? 960 : 884, 638);
-    uint64_t handle = profiling ? hg_profile_open() : hg_gallery_open();
+    NSRect frame;
+    uint64_t handle;
+    NSString *title;
+    switch (kind) {
+        case HGComponentsWindow:
+            frame = NSMakeRect(0, 0, 884, 638);
+            title = @"UI 컴포넌트 둘러보기";
+            handle = hg_gallery_open();
+            break;
+        case HGProfileWindow:
+            frame = NSMakeRect(0, 0, 960, 638);
+            title = @"성능 프로파일러";
+            handle = hg_profile_open();
+            break;
+        case HGLogsWindow:
+            frame = NSMakeRect(0, 0, 1020, 660);
+            title = @"로그";
+            handle = hg_logs_open();
+            break;
+    }
     HGInputView *view = handle ? [[HGInputView alloc] initWithFrame:frame handle:handle] : nil;
     if (!view) {
         if (handle) hg_gallery_close(handle);
@@ -96,12 +132,12 @@ static HGComponentWindow *openTool(BOOL profiling) {
     HGComponentWindow *tool = [HGComponentWindow new];
     tool.view = view;
     tool.window = window;
-    window.title = profiling ? @"성능 프로파일러" : @"UI 컴포넌트 둘러보기";
+    window.title = title;
     window.delegate = tool;
     window.releasedWhenClosed = NO;
-    window.contentMinSize = NSMakeSize(786, 584);
+    window.contentMinSize = NSMakeSize(kind == HGLogsWindow ? 840 : 786, 584);
     window.acceptsMouseMovedEvents = YES;
-    view.accessibilityLabel = profiling ? window.title : @"컴포넌트 입력 예시";
+    view.accessibilityLabel = kind == HGComponentsWindow ? @"컴포넌트 입력 예시" : title;
     installWorkspaceChrome(window, view);
     [view connectKeys];
     [window center];
@@ -114,12 +150,12 @@ static HGComponentWindow *openTool(BOOL profiling) {
 
 void showComponentGallery(void) {
     if (gallery) [gallery.window makeKeyAndOrderFront:nil];
-    else gallery = openTool(NO);
+    else gallery = openTool(HGComponentsWindow);
 }
 
 void showProfiler(HGInputView *source) {
     if (!profiler) {
-        profiler = openTool(YES);
+        profiler = openTool(HGProfileWindow);
         if (!profiler) return;
     } else if (source != profiler.view) {
         [profiler.window makeKeyAndOrderFront:nil];
@@ -131,4 +167,18 @@ void showProfiler(HGInputView *source) {
         }
     });
     [profiler loadProfile:NO];
+}
+
+void showLogs(uint64_t target) {
+    if (!logs) {
+        logs = openTool(HGLogsWindow);
+        if (!logs) return;
+        logs.logRefresh = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            if (timer == logs.logRefresh && (logs.window.occlusionState & NSWindowOcclusionStateVisible))
+                [logs loadLogs:0];
+        }];
+    } else {
+        [logs.window makeKeyAndOrderFront:nil];
+    }
+    [logs loadLogs:target];
 }

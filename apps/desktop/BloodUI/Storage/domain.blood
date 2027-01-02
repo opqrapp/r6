@@ -3,7 +3,9 @@ namespace outline
 @derive(Eq, std.Json)
 priv struct Issue {
     message: str, code: i64 = 0
+    logID: u64 = 0
     registrationRejected: bool = false
+    recipientUnregistered: bool = false
 }
 
 @derive(Eq, std.Json)

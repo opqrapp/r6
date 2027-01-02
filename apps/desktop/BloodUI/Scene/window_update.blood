@@ -71,6 +71,7 @@ priv fn window_update(mut app: Editor, msg: WindowMsg, e: Event) -> WindowEffect
                 repaint = true
             }
             if expire_directory_notice(mut app) { repaint = true }
+            if expire_share_notice(mut app) { repaint = true }
             if app.shell.file { .Finish(repaint) } else { .Refresh { repaint } }
         }
         .Resize { width, height } => {

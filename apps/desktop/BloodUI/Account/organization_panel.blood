@@ -33,7 +33,8 @@ priv fn remote_rows(move rows: Vec<PanelRow>, pending: bool = false) -> str {
 priv fn remote_error(issue: Issue) -> str {
     let rows: Vec<PanelRow> = [PanelRow { title: "요청을 완료하지 못했습니다.", detail: issue.message.clone() },
                                PanelRow { title: "다시 읽기", op: .Refresh }]
-    std.json.encode(PanelState { requestError: .Some(issue.message.clone()), rows })
+    let requestLogID: Option<u64> = if issue.logID == 0 { .None } else { .Some(issue.logID) }
+    std.json.encode(PanelState { requestError: .Some(issue.message.clone()), requestLogID, rows })
 }
 
 priv fn organization_item(b: Backend, space: Workspace, document: u64) -> WorkspaceEntry needs { SQLite } fails { Issue } {
@@ -70,7 +71,7 @@ priv fn organization_space_for(b: Backend, panel: PanelKind, sharing: u64 = 0)
     if sharing != 0 {
         if panel != .Sharing { fail invalid_account() }
         let space = b.spaces[space_index(b, sharing)?]
-        if !shareable_workspace(b, space) || managed_organization(b.profile, space.org).is_none() { fail lost_org_issue() }
+        if !shareable_workspace(b, space) && !member_workspace_sharing(b, space) { fail lost_org_issue() }
         require_workspace_sync(b, space)?
         return space.clone()
     }
@@ -99,6 +100,7 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let target: Option<PublicationTarget> = .None
     let sharing: Option<WorkspaceShareTarget> = .None
     if query.sharingSpace != 0 {
+        if !task.organize && command != .Idle { fail lost_org_issue() }
         sharing = .Some(workspace_share_target(b, space))
     } else if panel == .Sharing {
         let binding = db_binding(space.db)?
@@ -160,6 +162,11 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
         task.publication = b.auth.remote.publication.clone()
         if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
     }
+    if panel == .Sharing && command == .WorkspaceAccess && !task.organize {
+        if !member_workspace_sharing(b, space) || query.target != document { fail stale_share_target() }
+        require_workspace_sync(b, space)?
+        sharing = .Some(workspace_share_target(b, space))
+    }
     task.key = issue_id(mut b)
     let key = issue_id(mut b)
     worker_submit(key, 6, std.json.encode(task))?
@@ -214,6 +221,13 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
 priv fn organization_accept(mut b: Backend, space: Workspace, move reply: OrganizationResult)
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
     if reply.error is .Some(issue) {
+        if !reply.denied_remote.is_empty() {
+            let .Some(target) = b.auth.remote.sharing else { fail stale_share_target() }
+            let requested = target.remote.clone()
+            let denial = LibraryReply { error: .Some(issue.clone()), denied_remote: move reply.denied_remote }
+            library_access_error(mut b, requested, denial)?
+            return remote_error(issue)
+        }
         if b.auth.remote.directoryEdit == .Some(.RevokeInvite) {
             let stale = issue.code == 403 || issue.code == 404 || issue.code == 409
             if stale || reply.uncertain { b.auth.remote.actions = Map.new<u64, OrganizationAction>() }
@@ -232,6 +246,18 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
             account_expire(mut b, b.selected != 0)
         }
         return error
+    }
+    if reply.memberSpace is .Some(live) {
+        let .Some(target) = b.auth.remote.sharing else { fail stale_share_target() }
+        if target.remote != live.id || target.org != live.org || !member_workspace_sharing(b, space) {
+            fail stale_share_target()
+        }
+        let renamed = live.name != target.name
+        if renamed || live.role != .Some(target.role.clone()) {
+            cache_remote(mut b, live)?
+            if renamed { return remote_error(stale_share_target()) }
+            return std.json.encode(PanelState { rows: move reply.rows, sharingRevision: .Some(b.access_revision) })
+        }
     }
     if reply.delivery.is_some() { return std.json.encode(PanelState { delivery: move reply.delivery }) }
     if b.auth.remote.directoryEdit.is_some() {
@@ -260,6 +286,7 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         } else if fresh && (try apply_known_profile(mut b, profile)) is .Err(issue) {
             return directory_refresh_error(reply, issue)
         }
+        if b.auth.remote.panel == .Some(.Sharing) { return remote_error(stale_share_target()) }
         b.auth.remote.access = b.access_revision
         if stale {
             let detail = if b.library.pending_roles.is_empty() { "조직 정보가 변경되었습니다." } else { pending_role_issue().message }
@@ -268,6 +295,14 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if !b.library.pending_roles.is_empty() {
             reply.rows.push(PanelRow { title: "다시 읽기", detail: pending_role_issue().message, op: .Refresh })
         }
+    }
+    if reply.serverPage is .Some(page) {
+        if b.api.local || b.profile.serverAdmin != .Some(true) || b.profile.user != b.api.user {
+            return remote_error(lost_org_issue())
+        }
+        let spaces = explorer_spaces(mut b)
+        let node = OrganizationNode { accountKey: account_badge_key(b.api) }
+        server_admin_rows(mut reply, node, page.clone(), spaces)
     }
     let handles = Vec.new<u64>()
     for action in move reply.actions {
@@ -282,9 +317,15 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if index == 0 { continue }
         if index > handles.len() { fail invalid_account() }
         reply.rows[i].a = value_arg(handles[index - 1])
+        if reply.rows[i].share is .Some(info) && info.revoke != 0 {
+            if info.revoke > handles.len() { fail invalid_account() }
+            let mapped = info.clone()
+            mapped.revoke = handles[info.revoke - 1]
+            reply.rows[i].share = .Some(move mapped)
+        }
     }
     std.json.encode(PanelState {
-        rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed, agentCreated: move reply.agentCreated
+        notice: move reply.invitationNotice, rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed, agentCreated: move reply.agentCreated
     })
 }
 

@@ -2,6 +2,9 @@ namespace outline
 
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
+    if app.shell.space_share.is_some() &&
+       (!space_share_allowed(op, a, b) || app.docs[app.active].input.mark.is_some()) { return false }
+    if b == .ShowInvitations && (op != .Sidebar || a != .Organizations || !invitation_ready(app)) { return false }
     if confirming_invite(app.shell) {
         let ok = revoke_decision(mut app, op, a, b)
         reflow(mut app)
@@ -74,6 +77,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
        ((opening || find == .Some(DocumentFindCommand.FocusFind) || find == .Some(DocumentFindCommand.FocusReplace)) &&
         document_finding(app.shell)) {
         app.docs[0].input = field_input(app.shell.query)
+        if app.shell.space_share.is_some() { restore_share_selection(mut app) }
         if op == .FindExample && app.shell.field == .Search {
             let _ = move_input(mut app.docs[0].input, units(app.shell.query), .MoveCaret)
         }

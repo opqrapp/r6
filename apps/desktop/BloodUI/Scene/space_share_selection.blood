@@ -1,0 +1,27 @@
+namespace outline
+
+// All inline editors share one text buffer. Bind the selection to its own
+// draft before a command replaces that buffer or switches back to the document.
+priv fn save_share_selection(mut app: Editor) {
+    let field = app.shell.field
+    if !space_share_field(field) { return }
+    let .Some(page) = std.mem.replace(mut app.shell.space_share, .None) else { return }
+    app.shell.query = app.docs[0].input.base.text.clone()
+    let selection = app.docs[0].input.saved.selection
+    if field == .ShareModal { page.search_selection = .Some(selection) }
+    else if field == .WorkspaceRead || field == .WorkspaceWrite { page.draft_selection = .Some(selection) }
+    else { page.replacement_selection = .Some(selection) }
+    app.shell.space_share = .Some(move page)
+}
+
+priv fn restore_share_selection(mut app: Editor) {
+    let .Some(page) = app.shell.space_share else { return }
+    let field = app.shell.field
+    if !space_share_field(field) { return }
+    let selection = if field == .ShareModal { page.search_selection }
+                    else if field == .WorkspaceRead || field == .WorkspaceWrite { page.draft_selection }
+                    else { page.replacement_selection }
+    if selection is .Some(caret) && valid_page_span(app.docs[0].input.base, caret.span) {
+        app.docs[0].input.saved.selection = caret
+    }
+}

@@ -70,7 +70,7 @@ test "UI3 focus geometry keeps a dense primary outline distinct and leaves other
     let s = shell_fixture()
     let r = area(10.0, 4.0, 76.0, 24.0)
     let style = ui.Style { radius: 5.0 }
-    let widget = ViewWidget.Button { kind: .Primary, state: .Idle, selected: false }
+    let widget = ViewWidget.Button { kind: .Primary, state: .Idle, selected: false, fit: false }
     let cmd = Draw { rect: r, color: INK, widget, focus_ring: .Some(.Dense) }
     for theme in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
         s.theme.style = theme

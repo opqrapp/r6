@@ -35,6 +35,32 @@ priv fn receive_organization_write(mut app: Editor, reply: PanelState) -> bool n
     true
 }
 
+priv fn invitation_ready(app: Editor) -> bool {
+    app.ready && !app.locked && !app.switching && !app.panel_pending && app.archive_job == .Idle &&
+        !app.shell.feedback.open && app.shell.space_share.is_none() &&
+        !overlay_mode(app.shell) && !has_prompt_bar(app.shell) && !organization_field(app.shell.field) &&
+        !app.shell.orgTree.pending && !awaiting_revocation(app.shell) && app.docs[app.active].input.mark.is_none()
+}
+
+priv fn show_invitations(mut app: Editor) -> bool needs { Store } {
+    app.shell.orgTree.revealInvitations = true
+    let ok = shell_action(mut app, .Sidebar, .Organizations, .ShowTool)
+    if !app.panel_pending { app.shell.orgTree.revealInvitations = false }
+    ok
+}
+
+priv fn reveal_invitations(mut s: Shell) {
+    s.orgTree.filter = .All
+    let _ = s.orgTree.expanded.insert("invitations")
+    let lines = directory_lines(s)
+    for i in 0..lines.len() {
+        if lines[i].branch == .OrgInvitations {
+            s.dock_offsets[panel_code(.Organizations)] = i
+            return
+        }
+    }
+}
+
 priv fn install_directory(mut app: Editor) {
     app.shell.orgTree.revoke = RevokeState {}
     if app.shell.menu.mode == .OrganizationMore { close_pane_menu(mut app.shell) }
@@ -50,9 +76,15 @@ priv fn install_directory(mut app: Editor) {
             if !mutating { app.shell.orgTree.selected = node.id.clone() }
         }
     }
+    let invitations = std.mem.replace(mut app.shell.orgTree.revealInvitations, false)
     if !ready { return }
-    reconcile_invite_drafts(mut app.shell)
+    if app.shell.orgTree.filter == .Server && (!server_admin_available(app.shell) || mutating) {
+        app.shell.orgTree.filter = .All
+    }
+    // The server tab omits organization roles. Invitation links request the full directory.
+    if app.shell.orgTree.filter != .Server || invitations { reconcile_invite_drafts(mut app.shell) }
     app.shell.orgTree.initialized = true
+    if invitations { reveal_invitations(mut app.shell); return }
     if !mutating { return }
     app.shell.orgTree.reveal = ""
     let agent = std.mem.take(mut app.shell.orgTree.revealAgent)

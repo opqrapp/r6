@@ -1,8 +1,9 @@
 namespace outline
 
-priv fn published_team_space(f: SyncFixture, owner: AccountAPI, team: str, title: str) -> str
+priv fn published_team_space(f: SyncFixture, owner: AccountAPI, team: str, title: str,
+                             access: Option<Vec<RegistrationGrant>> = .None) -> str
     needs { Disk, SQLite, RankEntropy, HTTP, Workers } fails { Issue } {
-    let remote = account_register(owner, team, title, uuid())?
+    let remote = account_register(owner, team, title, uuid(), access.clone())?
     let store = fixture_store(f, title, true)?
     defer close_package(store)
     let _ = create_entry(store, "document", title, .None, [workspace_text(title)], .None)?
@@ -74,5 +75,151 @@ test "organization selection revokes paused and undownloaded workspaces on metad
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
               FindText, WorktreeFixture, ServerFixture, HTTP } {
         if (try exercise_metadata_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// The open copy remains writable until its own metadata GET is refused.
+// No sync or catalog poll runs between removal and the two popover reads.
+priv fn exercise_sharing_metadata_loss()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages,
+            FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let owner = fixture_account(f, f.token, "owner")?
+    let peer = fixture_account(f, uuid(), "member")?
+    let team = organization_create(owner, "기획")?
+    let plan = published_team_space(f, owner, team.id, "기획 문서")?
+    let notes = published_team_space(f, owner, team.id, "기록 문서")?
+    join_fixture_team(owner, peer, team.id)?
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    defer WorktreeFixture.clear(std.bytes.of_str(suite))
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let active = account_workspace(peer, plan)?
+    let other = account_workspace(peer, notes)?
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "ready", api: peer.clone(),
+                      profile: account_me(peer)?, available: [active.clone(), other.clone()], library: load_library(app, peer, suite)? }
+    defer release_spaces(mut b)
+    defer stop_jobs(mut b)
+    window_package(mut b, active, "기획")?
+    rebuild_choices(mut b)?
+    let key = remote_key(b, plan)?
+    let inactive = remote_key(b, notes)?
+    b.active = key
+    let space = open_cached_space(mut b, key)?
+    let doc = read_catalog(backend_catalog(mut b, 0)?)?.selected
+    let _ = backend_open_document(mut b, doc, false)?
+    let before = b.access_revision
+    let opened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert opened.rows.len() == 2 && current_space(b)?.writable
+    // A member cannot read the roster, but can still edit this workspace.
+    let .Err(roster) = try read_space_sharing(peer, plan) else { fail invalid_account() }
+    assert roster.code == 403 || roster.code == 404
+    let _ = organization_accept(mut b, space, OrganizationResult { error: .Some(roster.clone()) })?
+    let mismatch = OrganizationResult { error: .Some(roster.clone()), denied_remote: notes.clone() }
+    assert (try organization_accept(mut b, space, move mismatch)).is_err()
+    assert b.library.denied.is_empty() && b.access_revision == before && current_space(b)?.writable
+    let _ = fixture_remove_member(owner, team.id, peer.user)?
+    let denied = fixture_panel(mut b, .Sharing, .Idle, .None, "", inactive)?
+    assert denied.requestError.is_some() && denied.refreshAccess && b.access_revision > before
+    assert b.library.denied.contains(notes) && (try space_index(b, inactive)).is_err()
+    assert b.active == key && b.selected == doc && b.documents.contains(doc) && current_space(b)?.writable
+    let revision = b.access_revision
+    let lost = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert lost.requestError.is_some() && lost.refreshAccess && b.access_revision > revision
+    assert b.phase == "ready" && b.active == 0 && b.refresh != 0 && b.library.denied.contains(plan)
+    assert (try space_index(b, key)).is_err() && !b.documents.contains(doc) && explorer_spaces(mut b).is_empty()
+    let saved = load_library(app, peer, suite)?
+    assert saved.denied.contains(plan) && saved.denied.contains(notes)
+}
+
+test "sharing metadata denial revokes only the requested workspace and a roster refusal does not" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages,
+              FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_sharing_metadata_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn exercise_sharing_demotion(command: CommandOp)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages,
+            FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let owner = fixture_account(f, f.token, "owner")?
+    let peer = fixture_account(f, uuid(), "administrator")?
+    let team = organization_create(owner, "제작")?
+    let viewers = RegistrationGrant { organizationID: .Some(team.id.clone()) }
+    let plan = published_team_space(f, owner, team.id, "제작 일정", .Some([viewers]))?
+    join_fixture_team(owner, peer, team.id)?
+    let member = OrganizationMember { userID: peer.user.clone(), email: account_me(peer)?.email, role: "member" }
+    organization_change_role(owner, team.id, member)?
+    let remote = account_workspace(peer, plan)?
+    assert remote.manage == .Some(true)
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    defer WorktreeFixture.clear(std.bytes.of_str(suite))
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "ready", api: peer.clone(),
+                      profile: account_me(peer)?, available: [remote.clone()], library: load_library(app, peer, suite)? }
+    defer release_spaces(mut b)
+    defer stop_jobs(mut b)
+    window_package(mut b, remote, "일정")?
+    rebuild_choices(mut b)?
+    let key = remote_key(b, plan)?
+    b.active = key
+    let _ = open_cached_space(mut b, key)?
+    let doc = read_catalog(backend_catalog(mut b, 0)?)?.selected
+    let _ = backend_open_document(mut b, doc, false)?
+    let first = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    let inspect = fixture_command(first, .InspectGrant)?
+    assert inspect.title == team.name && current_space(b)?.writable
+    let before = b.access_revision
+    member.role = "admin"
+    organization_change_role(owner, team.id, member)?
+    assert account_workspace(peer, plan)?.role == .Some("viewer")
+    // Reuse the action handle issued before demotion, without reopening the popover.
+    let target = if command == .InspectGrant { inspect.a.clone() } else { CommandArg.None }
+    let changed = fixture_panel(mut b, .Sharing, command, target, "", key)?
+    assert changed.refreshAccess && changed.requestError == .Some(stale_share_target().message)
+    assert b.access_revision > before && b.auth.remote.actions.is_empty() && !b.library.denied.contains(plan)
+    assert b.active == key && b.selected == doc && b.documents.contains(doc)
+    assert !current_space(b)?.writable && !current_space(b)?.organize
+    for row in changed.rows { assert row.shareKind.is_none() && (row.op == .Idle || row.op == .Refresh) }
+    let reopened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert reopened.rows.len() == 2 && reopened.rows[1].detail == "보기" && b.auth.remote.actions.is_empty()
+
+    if command == .InspectGrant { return }
+
+    // Another administrator can rename a workspace and lower its grant between reads.
+    for role in ["editor", "viewer"] {
+        let current = read_space_sharing(owner, plan)?
+        let grant = SpaceRecipient { organizationID: .Some(team.id.clone()), role: role.clone() }
+        let request = SpaceSharing { revision: current.revision.clone(), access: [grant] }
+        let preview = read_space_sharing(owner, plan, std.json.encode(request), true)?
+        request.preview = move preview.preview
+        let _ = read_space_sharing(owner, plan, std.json.encode(request))?
+        if role == "editor" {
+            check_member_role_refresh(mut b, true)?
+        } else {
+            let _ = account_update_workspace(owner, account_workspace(owner, plan)?, .Some("바뀐 일정"), .None)?
+            let renamed = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+            assert renamed.refreshAccess && renamed.requestError == .Some(stale_share_target().message)
+            assert !current_space(b)?.writable && !current_space(b)?.organize && current_space(b)?.name == "바뀐 일정"
+            assert b.active == key && b.selected == doc && b.auth.remote.actions.is_empty()
+        }
+    }
+}
+
+test "sharing metadata after administrator demotion drops the roster and rechecks the editor" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages,
+              FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_sharing_demotion(.Idle)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "sharing metadata rechecks a demoted administrator inspecting a grant in an open popover" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages,
+              FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_sharing_demotion(.InspectGrant)) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }

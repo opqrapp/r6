@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,10 @@ func (s *server) workspaceAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := s.applyAccess(r, update)
 	s.workspaceWrites.Unlock()
+	if r.Method == http.MethodPost && errors.Is(err, catalog.ErrUnregisteredEmail) {
+		fail(w, http.StatusNotFound, "recipient-not-registered")
+		return
+	}
 	if err != nil {
 		fault(w, err)
 		return
@@ -83,12 +88,9 @@ func (s *server) workspaceAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) applyAccess(r *http.Request, update *catalog.WorkspaceAccess) (catalog.WorkspaceAccess, error) {
-	ws, err := s.workspace(r, r.PathValue("workspace"), true)
+	ws, err := s.managedPublishedWorkspace(r)
 	if err != nil {
 		return catalog.WorkspaceAccess{}, err
-	}
-	if !ws.CanManage || !ws.Published {
-		return catalog.WorkspaceAccess{}, sql.ErrNoRows
 	}
 	out, err := s.catalog.Access(r.Context(), current(r), ws.ID, update, r.Method == http.MethodPost)
 	if err == nil && r.Method == http.MethodPut {
@@ -96,4 +98,12 @@ func (s *server) applyAccess(r *http.Request, update *catalog.WorkspaceAccess) (
 		s.notifyWorkspace(filepath.Join(s.root, ws.ID))
 	}
 	return out, err
+}
+
+func (s *server) managedPublishedWorkspace(r *http.Request) (catalog.Workspace, error) {
+	ws, err := s.workspace(r, r.PathValue("workspace"), true)
+	if err == nil && (!ws.CanManage || !ws.Published) {
+		err = sql.ErrNoRows
+	}
+	return ws, err
 }

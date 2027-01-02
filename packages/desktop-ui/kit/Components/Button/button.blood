@@ -22,10 +22,15 @@ priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.
 pub fn button<Msg>(
     mut v: ui.View<Msg>, key: str, label: str,
     spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg, max_height: Option<f32> = .None,
+    size: Option<ControlSize> = .None,
 ) {
     let p = theme.palette()
     let (bg, fg, border) = button_colors(p, spec.kind, theme)
     let metrics = theme.button_metrics(spec.size)
+    if size is .Some(exact) {
+        metrics.h = exact.height
+        metrics.font_pt = exact.font_pt
+    }
     let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let height: ui.Sizing = .Fixed(std.f32.min(metrics.h, max_height ?? metrics.h))
     let font = theme.control_font(ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center))

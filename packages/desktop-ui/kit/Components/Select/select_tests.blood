@@ -222,3 +222,23 @@ test "Figma select highlights keyboard focus in compact rows while keeping selec
     w.input_with(mut s, .Key { key: .Enter }, draw, update)
     assert s.choice.selected == .Some(30) && s.choice.focused is .None
 }
+
+priv fn draw_sized(s: Demo, mut v: ui.View<Msg>) {
+    let size = deskui.ControlSize { height: 35.0, font_pt: 13.0 }
+    deskui.select(mut v, "mode", "Select", OPTIONS, s.choice, s.theme, |a| .Change { action: a }, .Some(size))
+}
+
+test "Figma select keeps its chevron centered in a taller trigger" {
+    let s = Demo { theme: .Figma { dark: false } }
+    let w = ui.Scene.open<Msg>(32, 200.0, 80.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_sized)
+    let field = ui.key("mode").child("field")
+    let assert .Some(t) = w.slab.shown.find(field.child("trigger"))
+    let trigger = w.slab.shown.presented[t]
+    assert trigger.h == 35.0 && w.slab.shown.style[t].font.effective_pt() == 13.0
+    let assert .Some(arrow) = w.rect_of(field.child("arrow").child("mark"))
+    assert arrow.h == 24.0
+    assert std.f32.abs(arrow.y + arrow.h * 0.5 - trigger.y - trigger.h * 0.5) <= 0.5
+}

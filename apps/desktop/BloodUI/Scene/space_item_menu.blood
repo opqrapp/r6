@@ -96,7 +96,7 @@ priv fn valid_preview_action(s: Shell, op: CommandOp, id: u64, space: u64) -> bo
 }
 
 priv fn request_space_action(mut app: Editor, op: CommandOp, id: u64, space: u64) -> bool needs { Store } {
-    if op == .ShareSpace { return id == 0 && open_space_share(mut app, space) }
+    if op == .ShareSpace { return id == 0 && open_space_share(mut app, space, true) }
     if app.panel_pending || app.switching || !valid_preview_action(app.shell, op, id, space) { return false }
     app.space_intent = op
     let ok = space_panel(mut app, .ActivateSpace, space, std.text.show(id))

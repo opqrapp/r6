@@ -2,6 +2,12 @@ namespace outline
 
 priv fn arg_code(arg: CommandArg) -> u64 {
     match arg {
+        .LogLevel(level) => match level {
+            .All => 1
+            .Error => 2
+            .Warning => 3
+            .Info => 4
+        }
         .Profile(action) => profile_action_code(action)
         .Feedback(action) => feedback_action_code(action)
         .ToggleLive => 8
@@ -12,6 +18,19 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .Value(value) => value
         .Invalid(raw) => raw
         .Field(op) => command_code(op)
+        .Share(action) => match action {
+            .All => 1
+            .Active => 2
+            .Pending => 3
+            .Failed => 4
+            .Email => 5
+            .Role => 7
+            .Search => 8
+            .Failure => 9
+            .Confirm => 10
+            .Back => 11
+            .More => 12
+        }
         .Wizard(action) => match action {
             .Name => 1
             .Email => 2
@@ -199,7 +218,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .CopyAfter => 5
         .CopyInside => 6
         .NewDocument => 1
-        .ToggleTool | .ShowTool | .HideTool | .RestoreTool => tool_action(arg)
+        .ToggleTool | .ShowTool | .HideTool | .RestoreTool | .ShowInvitations => tool_action(arg)
         .CloseOverlay => 1
         .NumberedDocument | .ExplicitTarget => 1
         .OtherDock => 1
@@ -238,6 +257,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
             .Admin => 1
             .Member => 2
             .Guest => 3
+            .Server => 4
         }
         .OrgMembers => 1
         .OrgAgents => 2

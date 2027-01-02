@@ -10,6 +10,10 @@ priv struct Entry {
 }
 
 priv struct PanelRow {
+    share: Option<ShareInfo> = .None
+    shareAction: Option<ShareAction> = .None
+    shareInvitation: bool = false
+    shareKind: Option<ShareRowKind> = .None
     organization: Option<OrganizationNode> = .None
     directoryMenu: Option<DirectoryMenu> = .None
     confirmation: Option<AccessConfirmation> = .None
@@ -41,6 +45,7 @@ priv struct Shell {
     update_metrics: UpdateMetrics = UpdateMetrics {}
     update_open: bool = false
     update_settings: Option<UpdateSession> = .None
+    logs: LogViewer = LogViewer {}
     profile: Profile = Profile {}
     live: LivePerformance = LivePerformance {}
     live_press: Option<Hit> = .None

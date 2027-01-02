@@ -9,6 +9,7 @@ pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
     let arg = command_arg(op, a)
     let option = command_option(op, b)
     if arg is .Invalid(_) || option is .Invalid(_) { return false }
+    if option == .ShowInvitations && arg != .Organizations { return false }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         let primary = native_event_arg(app.shell, op, a, arg)
         let event = Event { op, arg: primary, option, a, b, c, d, x, y }

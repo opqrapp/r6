@@ -106,7 +106,7 @@ priv fn management_offers(mut result: OrganizationResult, api: AccountAPI, profi
 priv fn send_management(api: AccountAPI, space: str, input: ManagementInput) needs { HTTP } fails { Issue } {
     if !is_uuid(space) || !is_uuid(input.organizationID) { fail invalid_account() }
     if (try account_http(api, "POST", "workspaces/$space/management", std.json.encode(input))) is .Err(problem) {
-        if problem.code == 409 { fail Issue { message: "관리자와 공유·게시 상태를 다시 확인하세요. 개인 탭 웹 게시는 먼저 중단하세요." } }
+        if problem.code == 409 { fail Issue { logID: problem.logID, message: "관리자와 공유·게시 상태를 다시 확인하세요. 개인 탭 웹 게시는 먼저 중단하세요." } }
         fail problem.clone()
     }
 }
@@ -163,7 +163,9 @@ priv fn manage_space(task: OrganizationTask, profile: AccountProfile, current: S
             edit.preview = .Some(info.preview.clone())
         }
         edit.command = .CommitManager
-        space_edit_row(mut result, title, "", move edit)
+        let impact = if cancel { "이관 요청을 취소하고 현재 관리 조직을 유지합니다." }
+                     else { "상대 조직이 수락하면 이 공간의 관리 권한이 넘어갑니다." }
+        share_commit_row(mut result, task, title, dest, impact, move edit)
         space_edit_back(mut result, task)
         return result
     }
@@ -171,5 +173,5 @@ priv fn manage_space(task: OrganizationTask, profile: AccountProfile, current: S
         action: if cancel { "cancel" } else { "request" }, organizationID: target.clone(), revision: edit.cancelID.clone() ?? current.revision.clone(),
         preview: edit.preview.clone() ?? ""
     })?
-    space_access_rows(task, profile, read_space_sharing(task.api, task.workspace)?)
+    space_access_rows(task, profile, read_space_sharing(task.api, task.workspace)?)?
 }

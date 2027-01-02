@@ -214,5 +214,19 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if q.Has("sharing") && s.adminEmails[strings.ToLower(profile.Email)] {
+		_, allowed, err := s.catalog.ServerAdmin(r.Context(), current(r), false)
+		if err != nil {
+			readFault(w, r, err)
+			return
+		}
+		if allowed {
+			writeJSON(w, 200, struct {
+				catalog.Profile
+				ServerAdmin bool `json:"serverAdmin"`
+			}{profile, true})
+			return
+		}
+	}
 	writeJSON(w, 200, profile)
 }

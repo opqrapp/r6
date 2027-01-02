@@ -1,14 +1,12 @@
 namespace outline
 
-test "space sharing stays beside either tree and within a short window" {
-    let left = area(10.0, 96.0, 240.0, 28.0)
-    let right = area(810.0, 96.0, 240.0, 28.0)
-    let a = space_share_bounds(left, 1060.0, 620.0, 300.0)
-    let b = space_share_bounds(right, 1060.0, 620.0, 300.0)
-    assert a.x > left.x + left.w && b.x + b.w < right.x && a.y == b.y
-    let small = space_share_bounds(right, 490.0, 300.0, 900.0)
+test "sharing is centered, above the canvas and bounded in a short window" {
+    let wide = space_share_bounds(1200.0, 800.0, false)
+    assert wide.x * 2.0 + wide.w == 1200.0 && wide.y * 2.0 + wide.h == 800.0
+    let small = space_share_bounds(490.0, 300.0, false)
     assert small.x > 0.0 && small.x + small.w < 490.0
     assert small.y >= TITLE_BAR_HEIGHT && small.y + small.h < 300.0
+    assert scene_rgb(SYNTAX_PAIR, true) == 0 && scene_rgb(SYNTAX_PAIR, false) == 0
     let s = tree_shell_fixture()
     let f = shell_frame(s, 1100.0, 700.0)
     for id in [11u64, 12u64] {
@@ -20,25 +18,30 @@ test "space sharing stays beside either tree and within a short window" {
 test "long workspace audiences scroll independently and hit the last action without clicking through" {
     provide { GlyphMeasure } {
         let s = tree_shell_fixture()
-        let sheet = SpaceSharePopover { space: 12, anchor: area(260.0, 100.0, 22.0, 22.0), selection: publication_selection(s) }
+        let sheet = SpaceSharePopover { space: 12, mode: .Manage, anchor: area(260.0, 100.0, 22.0, 22.0), selection: publication_selection(s) }
+        sheet.rows.push(PanelRow { title: "공간", shareKind: .Some(.Workspace) })
         for i in 0..160 {
-            sheet.rows.push(PanelRow { title: "long.user.name.in.the.exhibition.department.$i@example.test", detail: "보기",
+            let name = "long.user.name.in.the.exhibition.department.$i@example.test"
+            let info = ShareInfo { name: name.clone(), key: name.clone(), role: .Viewer }
+            sheet.rows.push(PanelRow { title: name.clone(), share: .Some(move info),
                                        op: .InspectGrant, a: value_arg(i + 1) })
         }
         sheet.rows.push(PanelRow { title: "＋ 조직 추가", op: .ChooseGrant, a: .Value(888) })
+        sheet.role = .WorkspaceWrite
+        sheet.rows.push(PanelRow { title: "이메일", op: .WorkspaceWrite, a: .Value(2) })
         s.space_share = .Some(move sheet)
-        prepare_space_share_rows(mut s)
+        prepare_space_share_rows(mut s, 490.0)
         let first = shell_frame(s, 490.0, 300.0)
         assert first.panel_limits[0] > 0
         let item = tree_row(first, .InspectGrant, 1)
-        assert item.h >= 46.0
+        assert item.h >= 24.0
         let previous = s.offset
         for _ in 0..6 { scroll_space_share(mut s, first.panel_limits[0], -900.0) }
         let last = shell_frame(s, 490.0, 300.0)
         let .Some(box) = last.side else { assert false; return }
-        let add = tree_row(last, .ChooseGrant, 888)
+        let add = tree_row(last, .InspectGrant, 160)
         let .Some(hit) = shell_hit(last, add.x + 10.0, add.y + 10.0) else { assert false; return }
-        assert hit.op == .ChooseGrant && hit.a == .Value(888)
+        assert hit.op == .InspectGrant && hit.a == .Value(160)
         assert s.offset == previous && shell_hit(last, 2.0, 120.0).is_none()
         for p in last.parts {
             assert p.group == SPACE_SHARE_GROUP && p.x >= box.x && p.x + p.w <= box.x + box.w
@@ -49,7 +52,7 @@ test "long workspace audiences scroll independently and hit the last action with
         let input = shell_frame(s, 490.0, 300.0)
         let .Some(field) = input.field else { assert false; return }
         let confirm = tree_row(input, .Submit, 0)
-        assert field.y + field.h < confirm.y && !has_prompt_bar(s)
+        assert field.x + field.w < confirm.x && !has_prompt_bar(s)
     }
 }
 
@@ -58,8 +61,10 @@ test "workspace popover releases only inside the same control and keeps its inpu
         let app = space_share_fixture()
         let anchor = area(12.0, 50.0, 220.0, 28.0)
         app.shell.space_share = .Some(SpaceSharePopover {
-            space: 12, anchor, selection: publication_selection(app.shell),
-            rows: [PanelRow { title: "이메일로 추가 · 편집", op: .WorkspaceWrite, a: .Value(2) }]
+            space: 12, mode: .Manage, anchor, selection: publication_selection(app.shell),
+            role: .WorkspaceWrite,
+            rows: [PanelRow { title: "공간", shareKind: .Some(.Workspace) },
+                   PanelRow { title: "이메일로 추가 · 편집", op: .WorkspaceWrite, a: .Value(2) }]
         })
         reflow(mut app)
         let frame = shell_frame(app.shell, app.width, app.height)
@@ -76,5 +81,63 @@ test "workspace popover releases only inside the same control and keeps its inpu
             if d.floating && d.popup_layer == .Field { break true }
         } else { false }
         assert floating
+    }
+}
+
+test "delivery failures are a subset of pending invitations and expand under their own row" {
+    let s = tree_shell_fixture()
+    let failed = ShareInfo { key: "1", name: "Anna@test", role: .Editor, mail: .Failed, failure: "사서함 용량 부족", revoke: 8 }
+    let sent = ShareInfo { key: "2", name: "Ben@test", role: .Viewer, mail: .Sent, revoke: 10 }
+    let person = ShareInfo { key: "3", name: "Anna@work", role: .Viewer }
+    let sheet = SpaceSharePopover {
+        space: 12, mode: .Manage, anchor: area(0.0, 0.0, 12.0, 12.0), selection: publication_selection(s),
+        filter: .Failed, failure: .Value(7), rows: [
+            PanelRow { title: "기록", shareKind: .Some(.Workspace) },
+            PanelRow { title: "재발송", op: .ReviewGrant, a: .Value(7), share: .Some(failed) },
+            PanelRow { title: "재발송", op: .ReviewGrant, a: .Value(9), share: .Some(sent) },
+            PanelRow { title: "개인", op: .InspectGrant, a: .Value(11), share: .Some(person) }
+        ]
+    }
+    let all = share_table(sheet, "", 46.0)
+    assert all.rows.len() == 1 && all.pending == 2 && all.failed == 1 && all.active == 1
+    let match_name = share_table(sheet, " ANNa ", 46.0)
+    assert match_name.pending == 1 && match_name.failed == 1 && match_name.active == 1
+    s.space_share = .Some(move sheet)
+    let frame = shell_frame(s, 490.0, 300.0)
+    let address = tree_row(frame, .ReviewGrant, 7)
+    let note = for d in frame.draws { if d.text == "사서함 용량 부족" { break d.rect.y } } else { 0.0 }
+    assert note > address.y + address.h && note < 300.0
+    for hit in frame.hits { assert hit.a != .Value(9) && hit.op != .InspectGrant }
+}
+
+test "inline permission review keeps the table visible while isolating the final confirmation" {
+    provide { GlyphMeasure } {
+        let s = tree_shell_fixture()
+        let target = ShareInfo { key: "3", name: "Anna@work", role: .Viewer }
+        let info = AccessConfirmation { scope: "기록", member: "Anna@work", impact: "이전 기록 포함" }
+        let sheet = SpaceSharePopover {
+            space: 12, mode: .Manage, anchor: area(0.0, 0.0, 12.0, 12.0), selection: publication_selection(s),
+            opening: PanelCommand { op: .InspectGrant, a: .Value(5) }, request: .ReviewGrant,
+            rows: [
+                PanelRow { title: "기록", shareKind: .Some(.Workspace) },
+                PanelRow { title: "개인", op: .InspectGrant, a: .Value(5), share: .Some(target) }
+            ],
+            details: [
+                PanelRow { title: "Anna@work", detail: "보기 → 편집" },
+                PanelRow { title: "권한 변경", op: .CommitGrant, a: .Value(6), confirmation: .Some(info) }
+            ]
+        }
+        s.space_share = .Some(move sheet)
+        prepare_space_share_rows(mut s, 1200.0)
+        let frame = shell_frame(s, 1200.0, 800.0)
+        let table = for d in frame.draws { if d.text == "부여 권한" { break true } } else { false }
+        assert table
+        for hit in frame.hits { assert hit.op != .InspectGrant && hit.op != .Submit && hit.op != .CommitGrant }
+        let .Some(page) = std.mem.replace(mut s.space_share, .None) else { assert false; return }
+        page.confirm = .Some(PanelCommand { op: .CommitGrant, a: .Value(6) })
+        s.space_share = .Some(move page)
+        prepare_space_share_rows(mut s, 1200.0)
+        let prompt = shell_frame(s, 1200.0, 800.0)
+        assert prompt.hits.len() == 2 && prompt.hits[0].op == .Dismiss && prompt.hits[1].op == .CommitGrant
     }
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -46,8 +47,11 @@ type server struct {
 	// Serialize trash, membership and sharing changes with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
+	adminEmails           map[string]bool
 	google                *auth.Google
 	agentModels           *agents.Client
+	developmentLinks      *developmentLinks
+	developmentLog        *log.Logger
 	sendInvitationMail    func(context.Context, catalog.Invitation) error
 	agentWork             chan string
 	agentScan             chan struct{}
@@ -92,9 +96,27 @@ func main() {
 	if *localOnly && !*worktree {
 		log.Fatal("-local-only requires -worktree")
 	}
+	var key string
+	if *worktree {
+		key = os.Getenv("R6_SYNC_TOKEN")
+		if !validToken(key) {
+			log.Fatal("invalid worktree identity")
+		}
+	}
+	diagnostics := developmentLogger(*worktree, *localOnly, key, os.Stderr)
+	if diagnostics != nil {
+		// The embedded helper's stderr is reserved for sanitized records.
+		log.SetOutput(io.Discard)
+	}
+	fatal := func(err error) {
+		if diagnostics != nil {
+			diagnostics.Print("server EVENT 0 failure")
+		}
+		log.Fatal(err)
+	}
 	handler, err := newHandler(*data, *localOnly)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 	if *devFeedback {
 		handler.feedback.mode = feedbackDev
@@ -115,12 +137,8 @@ func main() {
 			return
 		}
 	}
-	if *worktree {
-		handler.worktreeKey = os.Getenv("R6_SYNC_TOKEN")
-		if !validToken(handler.worktreeKey) {
-			log.Fatal("invalid worktree identity")
-		}
-	}
+	handler.worktreeKey = key
+	handler.developmentLog = diagnostics
 	if *activated {
 		handler.configureInvitationMail()
 		handler.probeKey = os.Getenv("R6_PROBE_TOKEN")
@@ -130,7 +148,7 @@ func main() {
 	}
 	handler.google, err = googleConfig(*config)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 	httpServer := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
@@ -139,7 +157,7 @@ func main() {
 	}
 	if *worktree {
 		if err := handler.serveWorktree(httpServer, os.Stdin, os.Stdout); err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		return
 	}
@@ -194,6 +212,12 @@ func (s *server) open() error {
 		return err
 	}
 	s.catalog = db
+	if len(s.adminEmails) > 0 {
+		if err := db.BindServerAdmins(context.Background(), s.adminEmails); err != nil {
+			db.Close()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -243,6 +267,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	if localOnly {
 		return s, nil
 	}
+	s.adminEmails = serverAdminEmails(os.Getenv("R6_ADMIN_EMAILS"))
+	s.mux.HandleFunc("GET /v1/admin", s.adminPage)
 	s.registerPublicReader()
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("GET "+prefix+"access", s.workspaceAccess)
@@ -285,12 +311,21 @@ func newHandler(root string, localOnly bool) (*server, error) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.developmentLinks != nil && s.developmentLinks.open(w, r) {
+		return
+	}
 	reader := !s.localOnly && strings.HasPrefix(r.URL.Path, "/p/")
 	if !reader && s.worktreeKey != "" && (len(r.Header.Values("X-R6-Worktree")) != 1 ||
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, http.StatusUnauthorized, "unauthorized")
 		return
+	}
+	if s.developmentLog != nil && !reader {
+		response := &developmentResponse{ResponseWriter: w}
+		w = response
+		// Session authentication replaces r before ServeMux sets its pattern.
+		defer func() { response.report(s.developmentLog, r) }()
 	}
 	if r.URL.Path == "/internal/status" {
 		s.probe(w, r)

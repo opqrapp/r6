@@ -8,6 +8,7 @@ priv enum ScrollArea {
     Tool { tool: DockTool }
     Panel { mode: u64 }
     Shortcuts
+    Logs
     Trash
     TrashPopup
     SpaceShare

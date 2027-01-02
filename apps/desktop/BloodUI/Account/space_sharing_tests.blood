@@ -17,3 +17,77 @@ test "workspace edits distinguish matching addresses and roles by the grant" {
     let .Ok(swapped) = try space_changes(current, edit) else { assert false; return }
     assert swapped.len() == 2 && swapped[0] == second && swapped[1].grantID.is_none()
 }
+
+test "only a newly addressed recipient gets the Google sign-in hint" {
+    let issue = Issue { message: "기본 조회", code: 404, logID: 733 }
+    let edit = SpaceEdit { revision: "v", command: .ReviewGrant, after: .Some(SpaceRecipient { email: .Some("x@example.invalid") }) }
+    assert share_change(edit) == .Email
+    let email = space_sharing_error(issue.clone(), .Some(share_change(edit)))
+    assert email.message.contains("Google") && email.logID == 733 && email.code == 0
+    edit.after = .Some(SpaceRecipient { organizationID: .Some(ACCOUNT_ALICE) })
+    assert share_change(edit) == .Organization
+    let org = space_sharing_error(issue.clone(), .Some(share_change(edit)))
+    assert org.message.contains("조직") && !org.message.contains("Google") && org.code == 0 && org.logID == 733
+    edit.after = .Some(SpaceRecipient { email: .Some("x@example.invalid"), grantID: .Some(ACCOUNT_BOB) })
+    assert share_change(edit) == .Existing
+    assert space_sharing_error(issue.clone(), .None) == issue
+    issue.code = 409
+    let conflict = space_sharing_error(issue.clone(), .Some(.Email))
+    assert conflict.code == 0 && conflict.logID == 733 && !conflict.message.contains("Google")
+}
+
+test "workspace invites are distinct from organization memberships and ordinary missing targets" {
+    let body = std.bytes.of_str("{\"error\":\"recipient-not-registered\"}")
+    assert account_http_failure(404, body).recipientUnregistered
+    assert !account_http_failure(404, []).recipientUnregistered && !account_http_failure(409, body).recipientUnregistered
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: "기획",
+        workspaceID: .Some(ACCOUNT_SPACE), workspaceName: .Some("발표"), role: "viewer",
+        email: "guest@example.invalid", inviterEmail: "owner@example.invalid",
+        mailStatus: "sent", expiresAt: 10, replacesShares: false
+    }
+    let directory = InvitationDirectory { invitations: [], workspaceInvitations: .Some([invite.clone()]) }
+    assert (try received_invitations(directory.clone(), "")) is .Ok(items) && items == [invite.clone()]
+    assert (try received_invitations(directory, ACCOUNT_TEAM)) is .Err(_)
+    assert (try received_invitations(InvitationDirectory { invitations: [invite.clone()] }, "")) is .Err(_)
+    invite.replacesShares = true
+    assert (try check_invitation(invite, "")) is .Err(_)
+    invite.replacesShares = false
+    invite.role = "admin"
+    assert (try check_invitation(invite, "")) is .Err(_)
+}
+
+test "delivery diagnostics travel with only their own invitation and do not invalidate unchanged invitations" {
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: "프로젝트",
+        workspaceID: .Some(ACCOUNT_SPACE), workspaceName: .Some("발표"), role: "editor",
+        email: "guest@example.invalid", inviterEmail: "owner@example.invalid", mailStatus: "failed",
+        mailFailure: .Some("발송 요청 횟수 제한 · HTTP 429"), expiresAt: 10, replacesShares: false
+    }
+    let result = OrganizationResult {}
+    space_invite_rows(mut result, invite, "version")
+    let old = invite.clone()
+    old.mailFailure = .None
+    assert still_invited([old.clone()], invite)
+    old.id = ACCOUNT_ALICE
+    assert !still_invited([old.clone()], invite)
+    old.email = "other@example.invalid"
+    space_invite_rows(mut result, old, "version")
+    let .Ok(reply) = try std.json.decode<OrganizationResult>(std.json.encode(result)) else { assert false; return }
+    assert reply.rows.len() == 4 && reply.rows[1].share.is_none() && reply.rows[3].share.is_none()
+    let .Some(first) = reply.rows[0].share else { assert false; return }
+    let .Some(second) = reply.rows[2].share else { assert false; return }
+    assert first.key != second.key && first.name == invite.email && second.name == old.email
+    assert first.mail == .Failed && first.role == .Editor && first.failure.contains("HTTP 429") && second.failure.is_empty()
+    assert value_arg(first.revoke) == reply.rows[1].a && value_arg(second.revoke) == reply.rows[3].a
+}
+
+test "grant impact separates removed access from a retained or changed role" {
+    let effects: Vec<AccessEffect> = [
+        AccessEffect { email: "one@example.invalid", before: "viewer", after: "" },
+        AccessEffect { email: "two@example.invalid", before: "viewer", after: "viewer" },
+        AccessEffect { email: "three@example.invalid", before: "editor", after: "viewer" },
+        AccessEffect { email: "four@example.invalid", before: "", after: "editor" }
+    ]
+    assert effect_summary(effects) == "공간 접근 해제 1명 · 새로 접근 1명 · 권한 변경 1명 · 권한 유지 1명"
+}

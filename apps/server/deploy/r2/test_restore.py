@@ -255,6 +255,9 @@ class Recovery(unittest.TestCase):
     def test_v9_discards_pending_admin_invitations(self):
         self.check_discarded_invitation(9)
 
+    def test_v10_discards_pending_workspace_invitations(self):
+        self.check_discarded_invitation(10)
+
     def check_discarded_invitation(self, version):
         folder = HERE.parents[1] / "internal/catalog"
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -281,8 +284,18 @@ class Recovery(unittest.TestCase):
             if version >= 9:
                 db.executescript((folder / "invitation_role.sql").read_text())
                 db.execute("UPDATE organization_invitations SET role='admin'")
+            if version >= 10:
+                db.executescript((folder / "workspace_invitations.sql").read_text())
+                db.execute("INSERT INTO server_admin_identities VALUES('admin@example.invalid',?)", (USER,))
+                db.execute("""INSERT INTO workspace_invitations
+                              VALUES(?,?,?,?,NULL,'new@example.invalid',1,8888888888,'sent','','editor')""",
+                           (NEW, SPACE, ORG, USER))
         self.assertEqual(self.recover(), (3, 1))
         with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
+            if version >= 10:
+                self.assertEqual(db.execute("SELECT * FROM server_admin_identities").fetchall(),
+                                 [("admin@example.invalid", USER)])
+                self.assertIsNone(db.execute("SELECT 1 FROM workspace_invitations").fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM organization_invitations").fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
             self.assertEqual(db.execute("SELECT count(*) FROM memberships").fetchone(), (2,))
@@ -382,7 +395,7 @@ class Recovery(unittest.TestCase):
                              [("failed", ""), ("failed", ""), *original[2:]])
 
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 10):
+        for version in (0, 11):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "ProfilerCounters.h"
+#import "Diagnostics.h"
 
 extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t);
 
@@ -164,12 +165,15 @@ static NSMutableURLRequest *httpRequest(NSDictionary *fields, const uint8_t *bod
 uint64_t dp_http_send(const uint8_t *header, size_t size, const uint8_t *body, size_t length,
                       int64_t *info, size_t fields, uint8_t *mime, size_t capacity) {
     @autoreleasepool {
-        if (fields != 3) return 0;
+        if (fields != 4) return 0;
         NSData *metadata = [NSData dataWithBytes:header length:size];
         NSDictionary *spec = [NSJSONSerialization JSONObjectWithData:metadata options:0 error:nil];
         if (![spec isKindOfClass:NSDictionary.class]) return 0;
         NSMutableURLRequest *request = httpRequest(spec, body, length, info);
-        if (!request) return 0;
+        if (!request) {
+            info[3] = HGRecordRequest(spec, info[0]);
+            return 0;
+        }
         DPHTTPTransfer *transfer = [DPHTTPTransfer new];
         transfer.data = [NSMutableData data];
         transfer.done = dispatch_semaphore_create(0);
@@ -186,6 +190,7 @@ uint64_t dp_http_send(const uint8_t *header, size_t size, const uint8_t *body, s
             if (remaining <= 0) {
                 [task cancel];
                 info[0] = NSURLErrorTimedOut;
+                info[3] = HGRecordRequest(spec, info[0]);
                 return 0;
             }
             end = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MIN(remaining, resourceTimeout) * NSEC_PER_SEC));
@@ -194,10 +199,12 @@ uint64_t dp_http_send(const uint8_t *header, size_t size, const uint8_t *body, s
         if (dispatch_semaphore_wait(transfer.done, end)) {
             [task cancel];
             info[0] = NSURLErrorTimedOut;
+            info[3] = HGRecordRequest(spec, info[0]);
             return 0;
         }
         info[0] = transfer.status;
         if (transfer.status == NSURLErrorDataLengthExceedsMaximum) info[0] = 413;
+        info[3] = HGRecordRequest(spec, info[0]);
         if (transfer.status <= 0) return 0;
         NSData *type = [transfer.mime dataUsingEncoding:NSUTF8StringEncoding];
         if (type.length > capacity) return 0;

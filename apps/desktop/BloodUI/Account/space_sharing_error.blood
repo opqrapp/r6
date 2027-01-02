@@ -1,0 +1,29 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum ShareChange { Email, Organization, Existing }
+
+priv fn share_change(edit: SpaceEdit) -> ShareChange {
+    let .Some(next) = edit.after else { return .Existing }
+    if next.email.is_some() && next.grantID.is_none() { return .Email }
+    if next.organizationID.is_some() { return .Organization }
+    .Existing
+}
+
+priv fn space_sharing_error(move issue: Issue, change: Option<ShareChange>) -> Issue {
+    // A missing recipient is not a denial of access to the workspace.
+    if issue.code == 409 {
+        if change == .Some(.Email) {
+            return Issue { logID: issue.logID, message: "공유 상태가 변경되었거나 대기 중인 초대가 있습니다. 다시 읽고 초대와 권한을 확인하세요." }
+        }
+        return Issue { logID: issue.logID, message: "공유 대상이나 권한이 바뀌었습니다. 다시 읽고 변경 내용을 확인하세요." }
+    }
+    if issue.code != 404 { return issue }
+    let .Some(target) = change else { return issue }
+    let message = match target {
+        .Email => "공유 대상을 찾지 못했습니다. 이메일 주소를 확인하세요. 상대방이 같은 서버에 해당 Google 계정으로 한 번 로그인한 뒤 다시 시도하세요."
+        .Organization => "공유 대상을 찾지 못했습니다. 다시 읽고 공유할 조직을 확인하세요."
+        .Existing => "기존 공유 대상을 찾을 수 없습니다. 다시 읽고 권한을 확인하세요."
+    }
+    Issue { logID: issue.logID, message }
+}

@@ -1,0 +1,278 @@
+namespace outline
+
+priv fn space_share_allowed(op: CommandOp, a: CommandArg, b: CommandArg) -> bool {
+    if op == .Dismiss { return a == .None && (b == .None || b == .CloseOverlay) }
+    if op == .ShareModal {
+        let .Share(control) = a else { return false }
+        return match control {
+            .Confirm | .More | .Failure => b is .Value(_)
+            _ => b == .None
+        }
+    }
+    if op == .Sidebar { return a == .Organizations && b == .ShowTool }
+    if op == .Logs { return a is .Value(_) && b == .None }
+    if op == .Refresh || op == .Submit { return a == .None && b == .None }
+    (space_edit_op(op) || space_share_input(op) || op == .WorkspaceAccess) &&
+        (a == .None || a is .Value(_)) && b == .None
+}
+
+priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
+        -> Option<bool> needs { Store } {
+    if app.shell.space_share.is_none() {
+        let sharing = panel_kind(app.shell.sidebar) == .Some(.Sharing)
+        let document = app.shell.catalog.selected
+        let space = app.shell.catalog.activeSpace
+        if op == .Sidebar && a == .Sharing && document == 0 &&
+           (b == .ShowTool || (b == .ToggleTool && !sharing)) && can_view_space_share(app.shell, space) {
+            return .Some(open_space_share(mut app, space))
+        }
+        if op == .WorkspaceAccess && sharing {
+            if a != value_arg(document) { return .Some(false) }
+            return .Some(open_space_share(mut app, space))
+        }
+        return .None
+    }
+    if !space_share_allowed(op, a, b) || app.locked || app.switching { return .Some(false) }
+    reconcile_space_share(mut app.shell)
+    let .Some(page) = app.shell.space_share else { return .Some(false) }
+    if op == .Sidebar {
+        if page.pending || page.confirm.is_some() { return .Some(false) }
+        for row in page.details {
+            if row.op == op && row.a == a && row.b == b {
+                close_space_share(mut app.shell)
+                return .None
+            }
+        }
+        return .Some(false)
+    }
+    if op == .Dismiss && page.confirm.is_none() && (b == .CloseOverlay || page.pending ||
+       (!space_share_field(app.shell.field) && page.details.is_empty() && page.failure == .None)) {
+        dismiss_space_share(mut app)
+        return .Some(true)
+    }
+    save_share_selection(mut app)
+    let msg = PanelCommand { op, a, b }
+    let handled = deskui.dispatch_panel<Editor, PanelCommand, SpaceShareEffect>(mut app, move msg,
+        |mut host, move action| update_space_share(mut host.shell, action),
+        |mut host, move effect| {
+            match effect {
+                .Finish(done) => .Finish(done)
+                .ShowLog(id) => .Finish(set_effect(mut host, .Logs, std.text.show(id)))
+                .Request { command, target, text } => .Finish(request_space_share(mut host, command, target, text))
+            }
+        })
+    .Some(handled)
+}
+
+priv enum SpaceShareEffect {
+    Finish(bool)
+    ShowLog(u64)
+    Request { command: CommandOp, target: u64, text: str }
+}
+
+priv fn remember_share_field(mut s: Shell, mut page: SpaceSharePopover) {
+    if !space_share_field(s.field) { return }
+    if s.field == .ShareModal {
+        if page.search != s.query { page.offset = 0.0 }
+        page.search = s.query.clone()
+    } else if s.field == .ReplaceWithEditor || s.field == .ReplaceWithViewer {
+        page.replacement = s.query.clone()
+    } else {
+        page.draft = s.query.clone()
+    }
+    dismiss_share_field(mut s)
+}
+
+priv fn dismiss_share_field(mut s: Shell) {
+    let offset = s.offset
+    let cursor = s.cursor
+    dismiss_field(mut s)
+    s.offset = offset
+    s.cursor = cursor
+}
+
+priv fn share_email(mut s: Shell, mut page: SpaceSharePopover, op: CommandOp, key: CommandArg, submit: bool)
+        -> SpaceShareEffect {
+    let replacing = op == .ReplaceWithViewer || op == .ReplaceWithEditor
+    let text = if replacing { page.replacement.clone() } else { page.draft.clone() }
+    let target = arg_value(key)
+    if !replacing { page.role = op }
+    if submit {
+        match try invitation_email(text) {
+            .Err(issue) => { page.error = issue.message.clone() }
+            .Ok(email) => {
+                if !replacing { page.opening = PanelCommand { op, a: key } }
+                return .Request { command: op, target, text: email }
+            }
+        }
+    }
+    start_prompt(mut s, op, target, prompt_title(op), text)
+    s.controls.active = false
+    .Finish(true)
+}
+
+priv fn share_detail_choice(page: SpaceSharePopover, row: PanelRow) -> bool {
+    if page.opening.op == .InspectGrant && page.request == .InspectGrant {
+        return row.shareAction == .Some(.Viewer) || row.shareAction == .Some(.Editor)
+    }
+    if page.opening.a == .Share(.More) && page.request == .InspectGrant {
+        return row.op == .ChooseGrant || row.shareAction == .Some(.Remove)
+    }
+    if row.op == .ReplaceWithViewer { return page.role == .WorkspaceRead }
+    if row.op == .ReplaceWithEditor { return page.role == .WorkspaceWrite }
+    if page.request == .ChooseGrant && row.shareAction.is_some() {
+        let role: ShareAction = if page.role == .WorkspaceWrite { .Editor } else { .Viewer }
+        return row.shareAction == .Some(role)
+    }
+    true
+}
+
+priv fn update_space_share(mut s: Shell, hit: PanelCommand) -> SpaceShareEffect {
+    let .Some(page) = std.mem.replace(mut s.space_share, .None) else { return .Finish(false) }
+    defer { s.space_share = .Some(move page) }
+    if page.pending { return .Finish(false) }
+    if page.confirm is .Some(confirm) {
+        if hit.op == .Dismiss {
+            if page.direct_confirm { return .Request { command: .Idle, target: 0, text: "" } }
+            page.confirm = .None
+            s.held = .None
+            share_focus(mut s, PanelCommand { op: .ShareModal, a: .Share(.Confirm), b: confirm.a })
+            return .Finish(true)
+        }
+        if hit != confirm || page.mode != .Manage || page.lines.body.is_empty() { return .Finish(false) }
+        for row in page.details {
+            if row.op == hit.op && row.a == hit.a && row.confirmation.is_some() {
+                return .Request { command: hit.op, target: arg_value(hit.a), text: "" }
+            }
+        }
+        return .Finish(false)
+    }
+    if hit.op == .CommitGrant || hit.op == .CommitManager { return .Finish(false) }
+    let field = s.field
+    let target = s.target
+    if hit.op == .Dismiss && space_share_field(field) {
+        remember_share_field(mut s, mut page)
+        page.error = ""
+        let origin = if field == .ShareModal { share_modal_command(.Search) }
+                     else { PanelCommand { op: field, a: value_arg(target) } }
+        share_focus(mut s, origin)
+        return .Finish(true)
+    }
+    if hit.op == .Dismiss || hit.a == .Share(.Back) || (hit.a == .Share(.Email) && !page.details.is_empty()) {
+        if page.failure != .None {
+            share_focus(mut s, PanelCommand { op: .ShareModal, a: .Share(.Failure), b: page.failure })
+            page.failure = .None
+            return .Finish(true)
+        }
+        if page.details.is_empty() { return .Finish(false) }
+        remember_share_field(mut s, mut page)
+        return .Request { command: .Idle, target: 0, text: "" }
+    }
+    if hit.op == .Refresh {
+        remember_share_field(mut s, mut page)
+        return .Request { command: .Idle, target: 0, text: "" }
+    }
+    if hit.op == .Logs {
+        for row in page.rows {
+            if page.details.is_empty() && row.op == .Logs && row.a == hit.a { return .ShowLog(arg_value(hit.a)) }
+        }
+        return .Finish(false)
+    }
+    if page.mode != .Manage { return .Finish(false) }
+    if hit.op == .ShareModal && hit.a is .Share(control) {
+        if control == .Confirm {
+            for row in page.details {
+                if row.a == .None || row.a != hit.b || row.confirmation.is_none() ||
+                   (row.op != .CommitGrant && row.op != .CommitManager) { continue }
+                page.confirm = .Some(PanelCommand { op: row.op, a: row.a })
+                page.lines = ConfirmationLines {}
+                s.held = .None
+                share_focus(mut s, PanelCommand { op: .Dismiss })
+                return .Finish(true)
+            }
+            return .Finish(false)
+        }
+        if control == .More {
+            if !page.details.is_empty() { return .Finish(false) }
+            for row in page.rows {
+                if row.op != .InspectGrant || row.a != hit.b { continue }
+                remember_share_field(mut s, mut page)
+                page.opening = hit
+                return .Request { command: .InspectGrant, target: arg_value(hit.b), text: "" }
+            }
+            return .Finish(false)
+        }
+        if control != .Email { return share_control(mut s, mut page, control, hit) }
+    }
+    let submit = hit.op == .Submit
+    let replacing = field == .ReplaceWithViewer || field == .ReplaceWithEditor
+    let action = if submit && replacing { PanelCommand { op: field, a: value_arg(target) } }
+                 else if submit || hit.a == .Share(.Email) { PanelCommand { op: page.role } }
+                 else { hit }
+    if page.details.is_empty() {
+        for row in page.rows {
+            if row.op != action.op || (row.a != action.a && !submit && hit.a != .Share(.Email)) { continue }
+            let key = row.a
+            remember_share_field(mut s, mut page)
+            if space_share_input(action.op) {
+                page.error = ""
+                return share_email(mut s, mut page, action.op, key, submit)
+            }
+            page.opening = hit
+            return .Request { command: action.op, target: arg_value(key), text: "" }
+        }
+    } else {
+        for row in page.details {
+            if row.op != action.op || row.a != action.a || !share_detail_choice(page, row) { continue }
+            remember_share_field(mut s, mut page)
+            if space_share_input(action.op) { return share_email(mut s, mut page, action.op, action.a, submit) }
+            return .Request { command: action.op, target: arg_value(action.a), text: "" }
+        }
+    }
+    .Finish(false)
+}
+
+priv fn share_control(mut s: Shell, mut page: SpaceSharePopover, control: ShareControl, hit: PanelCommand)
+        -> SpaceShareEffect {
+    if !page.details.is_empty() && (control != .Role || page.request != .ChooseGrant) { return .Finish(false) }
+    if control == .Failure {
+        let valid = for row in page.rows {
+            if row.a == hit.b && row.share is .Some(info) && (info.mail == .Failed || !info.failure.is_empty()) { break true }
+        } else { false }
+        if !valid { return .Finish(false) }
+        remember_share_field(mut s, mut page)
+        page.failure = if page.failure == hit.b { .None } else { hit.b }
+        share_focus(mut s, hit)
+        return .Finish(true)
+    }
+    if hit.b != .None { return .Finish(false) }
+    let field = s.field
+    remember_share_field(mut s, mut page)
+    page.failure = .None
+    page.error = ""
+    share_focus(mut s, hit)
+    match control {
+        .Role => {
+            page.role = if page.role == .WorkspaceRead { .WorkspaceWrite } else { .WorkspaceRead }
+            if field == .ReplaceWithViewer || field == .ReplaceWithEditor {
+                let next: CommandOp = if field == .ReplaceWithViewer { .ReplaceWithEditor } else { .ReplaceWithViewer }
+                for row in page.details {
+                    if row.op == next { return share_email(mut s, mut page, next, row.a, false) }
+                }
+            }
+            return .Finish(true)
+        }
+        .Search => {
+            start_prompt(mut s, .ShareModal, 0, "공유 대상 검색", page.search)
+            s.controls.active = false
+            return .Finish(true)
+        }
+        .All => { page.filter = .All }
+        .Active => { page.filter = .Active }
+        .Pending => { page.filter = .Pending }
+        .Failed => { page.filter = .Failed }
+        _ => return .Finish(false)
+    }
+    page.offset = 0.0
+    .Finish(true)
+}

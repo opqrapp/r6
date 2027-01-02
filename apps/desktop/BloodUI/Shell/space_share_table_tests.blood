@@ -1,0 +1,80 @@
+namespace outline
+
+priv fn share_table_fixture(s: Shell) -> SpaceSharePopover {
+    let sheet = SpaceSharePopover {
+        space: 12, mode: .Manage, anchor: area(0.0, 0.0, 12.0, 12.0), selection: publication_selection(s)
+    }
+    let failed = ShareInfo { key: "1", name: "Anna@test", role: .Editor, mail: .Failed, revoke: 8 }
+    sheet.rows.push(PanelRow { title: "재발송", op: .ReviewGrant, a: .Value(7), share: .Some(failed) })
+    for i in 0..5 {
+        let person = ShareInfo { key: "$i@test", name: "$i@test", role: .Viewer }
+        sheet.rows.push(PanelRow { title: "개인", op: .InspectGrant, a: value_arg(10 + i), share: .Some(person) })
+    }
+    sheet
+}
+
+priv fn share_table_control(f: ShellFrame, control: ShareControl) -> Box {
+    for hit in f.hits {
+        if hit.op == .ShareModal && hit.a == .Share(control) { return hit.rect }
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+test "share table keeps filters, header and six rows aligned inside the modal border" {
+    let s = tree_shell_fixture()
+    let sheet = share_table_fixture(s)
+    let f = ShellFrame {}
+    let table = area(1.0, 146.0, 852.0, 459.0)
+    assert draw_share_table(mut f, s, sheet, table).is_none()
+    assert f.panel_limits[0] == 0 && f.scrollbars.is_empty()
+    assert share_table_control(f, .All) == area(23.0, 162.5, 57.0, 29.0)
+    assert share_table_control(f, .Active) == area(87.0, 162.5, 72.0, 29.0)
+    assert share_table_control(f, .Pending) == area(166.0, 162.5, 83.0, 29.0)
+    assert share_table_control(f, .Failed) == area(256.0, 162.5, 81.0, 29.0)
+    assert share_table_control(f, .Search) == area(634.0, 162.0, 197.0, 30.0)
+    for (label, x) in [("대상", 25.0f64), ("부여 권한", 362.0), ("공유 상태", 462.0), ("초대 메일", 576.0)] {
+        let found = for d in f.draws {
+            if d.text == label && d.rect.x == x && d.size == 12.0 { break true }
+        } else { false }
+        assert found
+    }
+    let lines = Vec.new<f64>()
+    let names: u64 = 0
+    for d in f.draws {
+        if d.rect.w == table.w && d.rect.h == 1.0 {
+            assert d.rect.x == table.x
+            lines.push(d.rect.y)
+        }
+        if d.text.contains("@test") {
+            assert d.rect.x == 68.0 && d.size == 13.0
+            names += 1
+        }
+    }
+    assert names == 6
+    assert lines == [206.0, 237.0, 298.0, 359.0, 420.0, 481.0, 542.0]
+    assert share_table_control(f, .Failure).x == 576.0
+    assert tree_row(f, .ReviewGrant, 7) == area(715.0, 254.5, 79.0, 28.0)
+    assert tree_row(f, .ReviewGrant, 8) == area(800.0, 254.5, 29.0, 28.0)
+    assert tree_row(f, .InspectGrant, 14) == area(362.0, 559.5, 48.0, 28.0)
+}
+
+test "share table keeps search and invitation actions clear of adjacent controls at width breakpoints" {
+    let s = tree_shell_fixture()
+    let sheet = share_table_fixture(s)
+    for width in [472.0f64, 589.0, 590.0, 749.0, 750.0] {
+        let f = ShellFrame {}
+        let table = area(9.0, 110.0, width, 162.0)
+        assert draw_share_table(mut f, s, sheet, table).is_none()
+        let failed = share_table_control(f, .Failed)
+        let search = share_table_control(f, .Search)
+        assert failed.x + failed.w < search.x && search.w > 80.0
+        let disclosure = share_table_control(f, .Failure)
+        let resend = tree_row(f, .ReviewGrant, 7)
+        let more = tree_row(f, .ReviewGrant, 8)
+        assert disclosure.x + disclosure.w <= resend.x && resend.x + resend.w + 6.0 == more.x
+        assert f.scrollbars.len() == 1
+        let track = f.scrollbars[0].track
+        assert more.x + more.w <= track.x && track.x + track.w == table.x + width
+    }
+}

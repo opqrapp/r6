@@ -62,6 +62,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGCodeSelection = 96,
     HGOpening = 97,
     HGRestoreRefresh = 98,
+    HGInvitationReady = 99,
 };
 
 typedef NS_ENUM(uint64_t, HGQuitState) {
@@ -128,6 +129,7 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectChooseFile = HGChooseFile,
     HGEffectGallery = HGGallery,
     HGEffectProfiler = HGProfiler,
+    HGEffectLogs = HGLogs,
     HGEffectInspectUI = HGInspectUI,
     HGEffectInspectPoint = HGInspectPoint,
 };

@@ -4,7 +4,7 @@ namespace outline
 // by the command that owns it, including choices whose native code is zero.
 @derive(Copy, Eq)
 priv enum CommandArg {
-    Profile(ProfileAction), ToggleLive, CloseLive, LiveBody, OpenProfiler,
+    LogLevel(LogLevel), Profile(ProfileAction), ToggleLive, CloseLive, LiveBody, OpenProfiler,
     Feedback(FeedbackAction),
     None, Value(u64), Field(CommandOp), Invalid(u64),
     MoveCaret, ExtendSelection, SetAnchor, CollapseStart, CollapseEnd, MotionModifiers(u64),
@@ -51,7 +51,7 @@ priv enum CommandArg {
     FullStyleList,
     MoveBefore, MoveAfter, MoveInside, CopyBefore, CopyAfter, CopyInside,
     NewDocument,
-    ToggleTool, ShowTool, HideTool, RestoreTool,
+    ToggleTool, ShowTool, HideTool, RestoreTool, ShowInvitations,
     CloseOverlay,
     NumberedDocument, ExplicitTarget,
     OtherDock,
@@ -68,7 +68,7 @@ priv enum CommandArg {
     RecentSearch, PinnedSearch,
     ChildMenu,
     OrgFilter(OrganizationFilter), OrgMembers, OrgAgents, OrgSpaces, OrgInvitations, OrgTransfers,
-    Wizard(WizardAction)
+    Share(ShareControl), Wizard(WizardAction)
 }
 
 priv fn value_arg(value: u64) -> CommandArg {

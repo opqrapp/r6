@@ -8,10 +8,11 @@ priv struct ActionButton {
     kind: ui.kit.ButtonKind = .Secondary
     selected: bool = false
     enabled: bool = true
+    font_size: f64 = 0.0
 }
 
 priv fn draw_action_button(mut f: ShellFrame, rect: Box, button: ActionButton) {
-    paint_button(mut f, rect, button.title, button.kind, button.selected, button.enabled)
+    paint_button(mut f, rect, button.title, button.kind, button.selected, button.enabled, button.font_size)
     let hit = panel_hit(rect, button.command)
     if button.label.is_empty() {
         part(mut f, hit, button.title, BUTTON, button.selected, button.enabled)

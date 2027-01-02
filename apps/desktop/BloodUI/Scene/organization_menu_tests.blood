@@ -37,7 +37,7 @@ test "directory popup leaves tree positions alone and restores the opener on esc
     }
 }
 
-priv fn directory_subject_fixture() -> Editor needs { GlyphMeasure } {
+priv fn directory_subject_fixture(status: str = "sent") -> Editor needs { GlyphMeasure } {
     let app = directory_editor_fixture()
     let profile = account_test_profile()
     let group = profile.organizations[0].clone()
@@ -52,7 +52,7 @@ priv fn directory_subject_fixture() -> Editor needs { GlyphMeasure } {
     let invite = OrganizationInvitation {
         id: ACCOUNT_DOCUMENT, organizationID: group.id.clone(), organizationName: group.name.clone(),
         email: "invite@example.invalid", inviterEmail: profile.email.clone(), expiresAt: 100,
-        mailStatus: "sent", replacesShares: false
+        mailStatus: status.clone(), replacesShares: false
     }
     roster_rows(mut data, [other, admin], [invite], group, profile)
     directory_children(mut data, start, node, .Member)
@@ -199,4 +199,20 @@ test "a local account prefers a saved name and offers no synthetic address" {
     assert directory_menu_items(s, .Value(3)).is_empty()
     s.catalog.badge = badge_details(api, profile, "김하늘")
     assert frame_draws(directory_frame(s), "김하늘 (나)")
+}
+
+test "a disabled outgoing invitation still offers explicitly confirmed resend" {
+    provide { Store, GlyphMeasure } {
+        let app = directory_subject_fixture("disabled")
+        for i in 0..app.shell.organizations.len() {
+            if app.shell.organizations[i].op != .ResendInvite { continue }
+            let handle = app.shell.organizations[i].a
+            assert click_directory(mut app, .OrganizationMore, value_arg(i + 1))
+            assert click_directory(mut app, .ResendInvite, handle)
+            assert app.shell.field == .ResendInvite && app.shell.target == arg_value(handle)
+            assert app.shell.prompt.contains("재전송") && !app.panel_pending
+            return
+        }
+        assert false
+    }
 }
