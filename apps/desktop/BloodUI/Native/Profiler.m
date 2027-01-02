@@ -1,4 +1,5 @@
 #import "Profiler/Storage.h"
+#import "LiveFrames.h"
 #import <mach/mach.h>
 #import <malloc/malloc.h>
 #import <sys/resource.h>
@@ -80,6 +81,15 @@ static void recordHistory(HGProfilerReading current) {
     previous = current;
 }
 
+void HGRecordProfilerFrames(double time, HGLiveFrameSample frame) {
+    dispatch_async(profilerQueue(), ^{
+        if (!history) return;
+        if (!HGWriteFrameSample(history, time, frame.fps, frame.render, frame.peak, frame.gpu)) {
+            NSLog(@"Profiler frame write failed (%d)", sqlite3_errcode(history));
+        }
+    });
+}
+
 static dispatch_source_t startTimer(uint64_t seconds) {
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, profilerQueue());
     const uint64_t interval = seconds * NSEC_PER_SEC;
@@ -145,9 +155,8 @@ void HGQueryProfiler(HGProfilerRange range, NSTimeInterval end,
                      void (^completion)(NSData *, NSTimeInterval)) {
     dispatch_async(profilerQueue(), ^{
         double now = NSDate.date.timeIntervalSince1970;
+        // A full trailing interval includes frame ticks even when the two timers are out of phase.
         double until = end == 0 ? now : end;
-        // Keep the edges on whole seconds so query latency cannot shift older samples between bars.
-        if (end == 0 && range == HGProfilerFiveMinutes) until = ceil(now);
         NSData *result = HGReadHistory(history, range, sampleSeconds, until, now);
         dispatch_async(dispatch_get_main_queue(), ^{ completion(result, until); });
     });

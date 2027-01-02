@@ -1,11 +1,14 @@
 namespace outline
 
+priv const PROFILE_FIELDS: u64 = 22
+
 @derive(Copy, Eq)
-priv enum ProfileMetric { CPU, Footprint, Resident, Heap, Editor, Sent, Received }
+priv enum ProfileMetric { CPU, Footprint, Resident, Heap, Editor, Sent, Received, FPS, Render, GPU }
 
 priv struct ProfileTrack {
     metric: ProfileMetric
-    values: Vec<f64> = []
+    values: Vec<Option<f64>> = []
+    last: Option<u64> = .None
     peak: f64 = 0.0
     summary: f64 = 0.0
 }
@@ -17,23 +20,31 @@ priv fn profile_transfer(metric: ProfileMetric) -> bool {
 // Wire layout in HGPresentProfile. Means are weighted by sample count.
 // A transfer is the sum for that interval, not an instantaneous rate.
 priv fn profile_track(data: [f64], metric: ProfileMetric) -> ProfileTrack {
-    let offset: u64 = match metric {
-        .CPU => 1
-        .Footprint => 3
-        .Resident => 5
-        .Heap => 7
-        .Editor => 9
-        .Sent => 11
-        .Received => 12
+    let (count_offset, offset): (u64, u64) = match metric {
+        .CPU => (0, 1)
+        .Footprint => (0, 3)
+        .Resident => (0, 5)
+        .Heap => (0, 7)
+        .Editor => (0, 9)
+        .Sent => (0, 11)
+        .Received => (0, 12)
+        .FPS => (13, 14)
+        .Render => (16, 17)
+        .GPU => (19, 20)
     }
     let row = ProfileTrack { metric }
     let samples = 0.0f64
-    for i in 0..(data.len() / 13) {
-        let index = i * 13 + offset
-        let count = data[i * 13]
+    for i in 0..(data.len() / PROFILE_FIELDS) {
+        let base = i * PROFILE_FIELDS
+        let count = data[base + count_offset]
+        if count == 0.0 {
+            row.values.push(.None)
+            continue
+        }
+        let index = base + offset
         let value = data[index]
-        row.values.push(value)
-        if count == 0.0 { continue }
+        row.values.push(.Some(value))
+        row.last = .Some(i)
         samples += count
         if profile_transfer(metric) {
             row.summary += value
@@ -49,7 +60,7 @@ priv fn profile_track(data: [f64], metric: ProfileMetric) -> ProfileTrack {
 
 priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str) -> bool {
     let n: u64 = if s.span == .Minutes { 300 / profile_seconds(s.interval) } else { 120 }
-    if !s.active || data.len() != n * 13 || !std.f64.is_finite(end) || end <= 0.0 ||
+    if !s.active || data.len() != n * PROFILE_FIELDS || !std.f64.is_finite(end) || end <= 0.0 ||
        !std.f64.is_finite(now) || now <= 0.0 { return false }
     for value in data {
         if !std.f64.is_finite(value) || value < 0.0 || value > 1.0e20 { return false }
@@ -58,8 +69,12 @@ priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str)
     if labels.len() != n + 1 { return false }
     let counts = Vec.new<u64>()
     for i in 0..n {
-        if data[i * 13] > 1000000.0 { return false }
-        counts.push(data[i * 13].to_u64())
+        let base = i * PROFILE_FIELDS
+        for offset in [0u64, 13, 16, 19] {
+            let count = data[base + offset]
+            if count > 1000000.0 || count != std.f64.floor(count) { return false }
+        }
+        counts.push(data[base].to_u64())
     }
     // The old and new grids share the pinned time range. Map the old bar's midpoint.
     if s.selected is .Some(i) {
@@ -73,7 +88,7 @@ priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str)
     s.now = now
     s.failed = false
     s.tracks.clear()
-    for metric in [ProfileMetric.CPU, .Footprint, .Resident, .Heap, .Editor, .Sent, .Received] {
+    for metric in [ProfileMetric.CPU, .Footprint, .Resident, .Heap, .Editor, .Sent, .Received, .FPS, .Render, .GPU] {
         s.tracks.push(profile_track(data, metric))
     }
     true

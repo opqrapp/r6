@@ -2,8 +2,9 @@
 #import "LiveFrames.h"
 #import "Profiler/Storage.h"
 
-static void publishSample(HGInputView *view, double stamp, double memory, double cpu) {
+static void publishSample(HGInputView *view, double stamp, double memory, double cpu, HGLiveFrameSample *total) {
     HGLiveFrameSample frame = [(HGLiveLayer *)view.layer takeSample];
+    HGMergeFrameSample(total, frame);
     const double values[] = {memory, cpu, frame.metal, frame.fps, frame.render, frame.peak, frame.gpu};
     uint64_t session = view.sessionHandle;
     // Use the session handle here. Asking a view for its editor handle
@@ -24,6 +25,7 @@ NSTimer *HGStartLivePerformance(HGInputView *primary) {
         if (!session) { [tick invalidate]; return; }
         double stamp = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1e9;
         HGProfilerReading current = {0};
+        HGLiveFrameSample total = {.fps = -1, .render = -1, .peak = -1, .gpu = -1};
         BOOL read = NO;
         double cpu = -1, memory = -1;
         for (NSWindow *window in NSApp.windows) {
@@ -39,7 +41,10 @@ NSTimer *HGStartLivePerformance(HGInputView *primary) {
                     if (previous.uptime > 0) cpu = HGCPUPercent(previous, current);
                 }
             }
-            publishSample(view, stamp, memory, cpu);
+            publishSample(view, stamp, memory, cpu, &total);
+        }
+        if (total.fps >= 0 || total.submissions || total.completions) {
+            HGRecordProfilerFrames(NSDate.date.timeIntervalSince1970, total);
         }
         previous = current;
     }];

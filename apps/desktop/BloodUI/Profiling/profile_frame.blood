@@ -9,6 +9,9 @@ priv fn profile_legend(metric: ProfileMetric) -> (str, u64) {
         .Editor => ("편집 버퍼", 0xcf5697)
         .Sent => ("보낸 데이터", 0x15987f)
         .Received => ("받은 데이터", 0x0b95b0)
+        .FPS => ("표시 프레임률", 0x39964a)
+        .Render => ("렌더 준비 → 제출", 0xc96c36)
+        .GPU => ("GPU 실행", 0x9165cd)
     }
 }
 
@@ -20,6 +23,8 @@ priv fn profile_decimal(value: f64, suffix: str) -> str {
 
 priv fn profile_label(metric: ProfileMetric, value: f64) -> str {
     if metric == .CPU { return profile_decimal(std.f64.min(value, 1000000.0), "%") }
+    if metric == .FPS { return live_number(value, " FPS") }
+    if metric == .Render || metric == .GPU { return "${live_ms(value)} ms" }
     if value >= 1000000000.0 { return profile_decimal(value / 1000000000.0, " GB") }
     if value >= 1000000.0 { return profile_decimal(value / 1000000.0, " MB") }
     if value >= 1000.0 { return profile_decimal(value / 1000.0, " KB") }
@@ -62,7 +67,7 @@ priv fn profile_axis(mut f: ShellFrame, s: Profile, r: Box, i: u64) {
     let n = s.counts.len()
     let start = s.labels[i]
     let finish = s.labels[i + 1]
-    let status = "${start} – ${finish}   ·   ${s.counts[i]}개"
+    let status = "${start} – ${finish}   ·   프로세스 표본 ${s.counts[i]}개"
     caption(mut f, area(267.0, 58.0, r.w - 15.0, 28.0), status, 11.0, SECONDARY, false, true)
     caption(mut f, area(22.0, 98.0, 110.0, 30.0), "측정 항목", 12.0, SECONDARY, true, false)
     let steps: u64 = if r.w < 520.0 { 2 } else { 4 }
@@ -80,26 +85,31 @@ priv fn profile_axis(mut f: ShellFrame, s: Profile, r: Box, i: u64) {
     caption(mut f, area(x + 192.0, 98.0, 94.0, 30.0), "최대", 12.0, SECONDARY, true, true)
 }
 
-priv fn profile_row(mut f: ShellFrame, row: ProfileTrack, counts: [u64], r: Box, index: u64) {
+priv fn profile_row(mut f: ShellFrame, row: ProfileTrack, r: Box, index: u64) {
     let (name, rgb) = profile_legend(row.metric)
     let color = SYNTAX_PAIR | (rgb << 24) | rgb
     fill_shell(mut f, area(18.0, r.y, r.x + r.w + 272.0, 1.0), BORDER, 0.0)
     fill_shell(mut f, area(22.0, r.y + r.h * 0.5 - 4.0, 8.0, 8.0), color, 2.0)
     caption(mut f, area(40.0, r.y, 104.0, r.h), name, 13.0, INK, true, false)
-    let step = r.w / counts.len().to_f64()
+    let step = r.w / row.values.len().to_f64()
     let bar_width = std.f64.min(step, std.f64.max(1.0, step - 0.75))
-    for j in 0..counts.len() {
-        if counts[j] == 0 { continue }
-        let fraction = if row.peak > 0.0 { std.f64.min(1.0, row.values[j] / row.peak) } else { 0.0 }
+    for j in 0..row.values.len() {
+        let .Some(value) = row.values[j] else { continue }
+        let fraction = if row.peak > 0.0 { std.f64.min(1.0, value / row.peak) } else { 0.0 }
         let h = std.f64.max(1.0, (r.h - 18.0) * fraction)
         let x = r.x + step * j.to_f64()
         fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, bar_width, h), color, 0.0, .Some(.MetricBar))
     }
     let x = r.x + r.w + 8.0
-    let selected = if counts[index] == 0 { "—" } else { profile_label(row.metric, row.values[index]) }
+    let selected = match row.values[index] {
+        .Some(value) => profile_label(row.metric, value)
+        .None => "—"
+    }
+    let summary = if row.last.is_some() { profile_label(row.metric, row.summary) } else { "—" }
+    let peak = if row.last.is_some() { profile_label(row.metric, row.peak) } else { "—" }
     caption(mut f, area(x, r.y, 94.0, r.h), selected, 12.0, INK, true, true)
-    caption(mut f, area(x + 96.0, r.y, 94.0, r.h), profile_label(row.metric, row.summary), 12.0, SECONDARY, false, true)
-    caption(mut f, area(x + 192.0, r.y, 94.0, r.h), profile_label(row.metric, row.peak), 12.0, SECONDARY, false, true)
+    caption(mut f, area(x + 96.0, r.y, 94.0, r.h), summary, 12.0, SECONDARY, false, true)
+    caption(mut f, area(x + 192.0, r.y, 94.0, r.h), peak, 12.0, SECONDARY, false, true)
 }
 
 priv fn profile_frame(mut f: ShellFrame, s: Profile, width: f64, height: f64) {
@@ -108,8 +118,8 @@ priv fn profile_frame(mut f: ShellFrame, s: Profile, width: f64, height: f64) {
     profile_header(mut f, s, width)
     let r = profile_plot(width, height)
     let last: Option<u64> = .None
-    for j in 0..s.counts.len() {
-        if s.counts[j] > 0 { last = .Some(j) }
+    for row in s.tracks {
+        if row.last is .Some(j) { last = .Some(std.num.max(last ?? 0, j)) }
     }
     if last.is_none() || s.failed {
         let status = if s.failed { "기록을 읽을 수 없습니다. 실시간을 눌러 다시 시도하세요." }
@@ -126,11 +136,11 @@ priv fn profile_frame(mut f: ShellFrame, s: Profile, width: f64, height: f64) {
     let row_h = r.h / s.tracks.len().to_f64()
     for k in 0..s.tracks.len() {
         let row = area(r.x, r.y + row_h * k.to_f64(), r.w, row_h)
-        profile_row(mut f, s.tracks[k], s.counts, row, i)
+        profile_row(mut f, s.tracks[k], row, i)
     }
     fill_shell(mut f, area(18.0, r.y + r.h, width - 36.0, 1.0), BORDER, 0.0)
     caption(mut f, area(22.0, height - 61.0, width - 44.0, 24.0),
             "CPU 한 코어 = 100%   ·   메모리 항목은 서로 겹칩니다. 편집 버퍼는 본문과 편집 이력 등의 추정치입니다.", 12.0, SECONDARY, false, false)
     caption(mut f, area(22.0, height - 37.0, width - 44.0, 24.0),
-            "그래프를 눌러 구간 고정   ·   CPU와 메모리는 표본 평균, 송수신은 구간 합계입니다. 빈칸은 기록이 없는 시간입니다.", 12.0, SECONDARY, false, false)
+            "그래프를 눌러 구간 고정   ·   프레임 지표는 보이는 모든 문서 창을 집계합니다. 송수신은 구간 합계입니다.", 12.0, SECONDARY, false, false)
 }

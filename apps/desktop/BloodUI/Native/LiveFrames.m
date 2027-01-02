@@ -65,6 +65,7 @@ typedef struct {
     }
     HGLiveFrameSample result = {
         .metal = -1, .fps = -1, .render = -1, .peak = -1, .gpu = -1,
+        .submissions = interval.submissions, .completions = interval.completions,
         .idle = !interval.active
     };
     if (elapsed > 0 && (interval.presentations || interval.drops)) {
@@ -78,6 +79,21 @@ typedef struct {
     return result;
 }
 @end
+
+void HGMergeFrameSample(HGLiveFrameSample *total, HGLiveFrameSample frame) {
+    if (frame.fps >= 0) total->fps = fmax(0, total->fps) + frame.fps;
+    if (frame.submissions) {
+        double sum = total->render * total->submissions + frame.render * frame.submissions;
+        total->submissions += frame.submissions;
+        total->render = sum / total->submissions;
+        total->peak = fmax(total->peak, frame.peak);
+    }
+    if (frame.completions) {
+        double sum = total->gpu * total->completions + frame.gpu * frame.completions;
+        total->completions += frame.completions;
+        total->gpu = sum / total->completions;
+    }
+}
 
 @implementation HGLiveLayer {
     HGFrameStats *_stats;

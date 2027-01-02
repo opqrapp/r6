@@ -10,12 +10,15 @@ typedef NS_ENUM(NSInteger, HGProfilerRange) {
 
 enum { HGProfilerBucketCount = 120, HGProfilerMaxBuckets = 300 };
 
-// Empty buckets have count zero. CPU is percent of one core, memory is bytes.
+// count tracks process samples. CPU is percent of one core, memory is bytes.
 // elapsed (awake seconds), sent and received (HTTP bytes) are totals.
 typedef struct {
     uint64_t count;
     double elapsed, cpu, cpuMax, footprint, footprintMax, resident, residentMax;
     double heap, heapMax, editor, editorMax, sent, received;
+    // Independent one-second sample counts. Render and GPU times are milliseconds.
+    uint64_t fpsCount, renderCount, gpuCount;
+    double fps, fpsMax, render, renderMax, gpu, gpuMax;
 } HGProfilerBucket;
 
 void HGStartProfiler(void);
