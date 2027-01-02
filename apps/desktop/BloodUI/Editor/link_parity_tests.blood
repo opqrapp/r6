@@ -1,0 +1,107 @@
+namespace outline
+
+priv fn link_draws(layout: Layout) -> Vec<Draw> {
+    let out = Vec.new<Draw>()
+    let strikes = Vec.new<Draw>()
+    for i in 0..layout.lines.len() {
+        let line: view Fragment = layout.lines[i]
+        draw_fragment(mut out, mut strikes, line, layout.width, line.y, false, i + 1 == layout.lines.len())
+    }
+    for strike in strikes { out.push(strike.clone()) }
+    out
+}
+
+priv fn compare_link_draws(page: Layout, web: Layout) {
+    let actual = link_draws(page)
+    let expected = link_draws(web)
+    assert actual.len() == expected.len()
+    for i in 0..actual.len() {
+        let a: view Draw = actual[i]
+        let b: view Draw = expected[i]
+        assert a.text == b.text && a.symbol == b.symbol && a.color == b.color
+        assert a.rect == b.rect && a.face == b.face && a.size == b.size
+    }
+    assert page.height == web.height
+}
+
+test "link parity with HTTPS across mixed type, wrapping, trailing prose and cached rows" {
+    provide { GlyphMeasure } {
+        let before = "앞 "
+        let after = " 소개를 하게 되었습니다. https://r6.test"
+        for title in ["닷빔 소개", "A 한글 한 👩🏽‍💻 긴 문서 제목", "https://example.org/a"] {
+            let source = Buffer {
+                id: 1, input: ready_input("$before\u{e001}$after"),
+                tokens: [Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 2 }]
+            }
+            let text = "$before$title$after"
+            let linked = if title.starts_with("https://") { ready_input(text) }
+                         else { linked_sentence(text, units(before), units(title)) }
+            for hangul in [false, true] {
+                let page = empty_layout()
+                let web = empty_layout()
+                page.hangul = hangul
+                web.hangul = hangul
+                for width in [800.0f64, 174.0, 138.0, 240.0, 240.0] {
+                    layout_buffer(mut page, source, width, 18.0)
+                    layout_input(mut web, linked, width, 18.0)
+                    compare_link_draws(page, web)
+                    let start = units(before)
+                    assert range_boxes(page, Span { start, len: 1 }) == range_boxes(web, Span { start, len: units(title) })
+                    for delta in 0..=units(after) {
+                        assert caret_box(page, start + 1 + delta) == caret_box(web, start + units(title) + delta)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "link parity for text clicks and Command-clicks with repeated pages and adjacent web links" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let doc = Buffer {
+            id: 1, input: ready_input("\u{e001}\u{e001} https://r6.test"),
+            tokens: [Token { scalar: 0xe001, name: "한글 A", kind: 1, target: 2 }]
+        }
+        app.docs.push(move doc)
+        app.active = 1
+        app.ready = true
+        app.bounds = area(0.0, 0.0, 800.0, 400.0)
+        app.layout.hangul = true
+        layout_buffer(mut app.layout, app.docs[1], app.bounds.w, 18.0)
+        assert app.layout.lines[0].buttons.len() == 3
+        for column in [0u64, 1, 3] {
+            let box = caret_box(app.layout, column)
+            let x = box.x + 2.0
+            let y = box.y + box.h * 0.5
+            assert pointer_cursor(app, x, y, false) == 0 && pointer_cursor(app, x, y, true) == 1
+            assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+            assert app.effect == .Idle && app.docs[1].input.saved.selection.span == caret_at(column)
+            let event = marker_event(.MouseDown, 4, x, y)
+            assert branch_event(mut app, event, "").is_none()
+            assert pointer_down(mut app, event)
+            if column == 3 { assert app.effect == .OpenURL && app.payload == "https://r6.test" }
+            else { assert app.effect == .OpenToken && app.payload == "57345" }
+            app.effect = .Idle
+        }
+    }
+}
+
+test "link parity keeps the two caret stops of a wrapped reference reachable by arrow keys" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.docs.push(Buffer {
+            id: 1, input: ready_input("\u{e001}"),
+            tokens: [Token { scalar: 0xe001, name: "한글로 길게 쓴 페이지 제목 여러 줄", kind: 1, target: 2 }]
+        })
+        app.active = 1
+        app.ready = true
+        layout_buffer(mut app.layout, app.docs[1], 130.0, 18.0)
+        assert app.layout.lines.len() > 2
+        let down = visual_destination(mut app, 0, motion_event(.VisualMove, .VisualDown))
+        assert down.offset == 1
+        app.preferred = .None
+        let up = visual_destination(mut app, 1, motion_event(.VisualMove, .VisualUp))
+        assert up.offset == 0
+    }
+}

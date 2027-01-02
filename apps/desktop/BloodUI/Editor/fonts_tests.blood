@@ -91,3 +91,80 @@ test "italic fallback respects heading weights, bold and inline code" {
     assert draw_text_face(0, italic | inline_bit(.InlineCode)) == text_face(0, inline_bit(.InlineCode))
     assert draw_text_face(CODE_STYLE, italic) == text_face(CODE_STYLE, 0)
 }
+
+test "page titles use the web link's mixed Hangul faces and retain one stop per link" {
+    provide { GlyphMeasure } {
+        let title = "A가B한"
+        let page = Buffer {
+            id: 1, input: ready_input("\u{e001}\u{e002}"),
+            tokens: [
+                Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 2 },
+                Token { scalar: 0xe002, name: "다음", kind: 1, target: 3 }
+            ]
+        }
+        let web = Buffer { id: 2, input: ready_input(title) }
+        let marks = inline_bit(.Bold) | inline_bit(.Italic)
+        set_runs(mut page.input.saved.runs, 1, [Run { start: 0, len: 1, marks, href: "" }])
+        set_runs(mut web.input.saved.runs, 1, [Run { start: 0, len: units(title), marks, href: "https://example.org" }])
+        let actual = empty_layout()
+        let expected = empty_layout()
+        actual.hangul = true
+        expected.hangul = true
+        layout_buffer(mut actual, page, 600.0, 20.0)
+        layout_buffer(mut expected, web, 600.0, 20.0)
+        assert actual.lines[0].stops == [0, 1, 2]
+        assert caret_box(actual, 1).x == caret_box(expected, units(title)).x
+        let draws = Vec.new<Draw>()
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut draws, mut strikes, actual.lines[0], 600.0, 6.0, false, true)
+        let faces = Vec.new<u64>()
+        for item in draws {
+            if !item.editor { continue }
+            assert item.color == ACCENT
+            assert item.rect.x == expected.lines[0].x + expected.lines[0].positions[faces.len()]
+            faces.push(item.face)
+        }
+        assert faces == [3, HANGUL_BOLD_ITALIC, 3, HANGUL_BOLD_ITALIC, 5]
+    }
+}
+
+test "a long page title wraps every glyph with one clickable token and two caret stops" {
+    provide { GlyphMeasure } {
+        for title in ["A long Latin page title with several words", "프로젝트 A 한글 👩‍💻 2026 회의록 다음 주"] {
+            let page = Buffer {
+                id: 1, input: ready_input("\u{e001}"),
+                tokens: [Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 2 }]
+            }
+            let layout = empty_layout()
+            layout.hangul = true
+            layout_buffer(mut layout, page, 134.0, 18.0)
+            assert layout.length == 1 && layout.lines.len() > 1
+            let before = caret_box(layout, 0)
+            let after = caret_box(layout, 1)
+            let last: view Fragment = layout.lines[layout.lines.len() - 1]
+            assert before.x == layout.lines[0].x && before.y == layout.lines[0].y
+            assert after.x == last.x + last.positions[units(last.text)] && after.y == last.y
+            let boxes = range_boxes(layout, Span { start: 0, len: 1 })
+            assert boxes.len() == layout.lines.len()
+            let shown = ""
+            for i in 0..layout.lines.len() {
+                let line: view Fragment = layout.lines[i]
+                assert line.stops == [0, 1]
+                let draws = Vec.new<Draw>()
+                let strikes = Vec.new<Draw>()
+                draw_fragment(mut draws, mut strikes, line, 134.0, line.y, false, i + 1 == layout.lines.len())
+                let assert .Some(target) = link_hit(line, line.x + boxes[i].w * 0.5)
+                assert target == .Page(PageLink { scalar: 0xe001, at: 0 })
+                let length = shown.len()
+                for draw in draws {
+                    if draw.editor {
+                        assert draw.color == ACCENT
+                        shown.push(draw.text)
+                    }
+                }
+                assert shown.len() > length
+            }
+            assert shown == title
+        }
+    }
+}
