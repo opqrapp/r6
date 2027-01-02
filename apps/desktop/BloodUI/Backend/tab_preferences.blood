@@ -83,9 +83,9 @@ priv fn restore_tab_document(mut b: Backend, handle: u64, data: str) -> str
     let space = open_cached_space(mut b, key)?
     fresh_catalog_index(mut b, space)?
     let item = backend_entry(b, space, handle)?
+    let .Some(cache) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+    let entry = inactive_tab_entry(handle, space, cache.index, item)
     let body = backend_open_document(mut b, handle, false, true, true)?
-    let entry = Entry { id: handle, parent: u64.MAX, kind: 1, name: "${item.name} · ${space.name}",
-                        personal: item.personal || item.draft }
     let header = std.json.encode(RestoredWorkspaceTab { entry, revision: item.revision })
     "$header\n$body"
 }

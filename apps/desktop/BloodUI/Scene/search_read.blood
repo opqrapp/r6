@@ -3,6 +3,7 @@ namespace outline
 @derive(std.Json)
 priv struct SearchDocument {
     title: str
+    tabPath: str = ""
     detail: str
     document: u64 = 0
     revision: i64 = 0
@@ -18,6 +19,7 @@ priv struct SearchDocument {
 // geometry, scrolling, drawing and pointer handling for this tab.
 priv struct SearchTarget {
     title: str
+    tabPath: str = ""
     document: u64
     detached: Option<Buffer> = .None
     version: u64 = 0
@@ -190,7 +192,7 @@ priv fn accept_search_document(mut app: Editor, data: str) -> bool {
         detached = .Some(Buffer { id: page.document, input, tokens: move page.tokens })
     }
     app.shell.find.target = .Some(SearchTarget {
-        title: move page.title, detached, version, document: page.document, ticket: app.shell.find.ticket,
+        title: move page.title, tabPath: move page.tabPath, detached, version, document: page.document, ticket: app.shell.find.ticket,
         revision: page.revision, folds, focus, marks: move page.marks,
         matches, selected, folded, initial: .Some(offset)
     })

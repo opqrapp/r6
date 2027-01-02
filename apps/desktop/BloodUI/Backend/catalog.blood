@@ -46,7 +46,8 @@ priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<Works
         let kind = if item.kind == "document" { 1u64 } else if item.kind == "folder" { 2u64 } else { 3u64 }
         let heading = b.example_titles.lookup(item.id) ?? ""
         let excerpt = if b.documents.get_view(id) is .Some(doc) { document_excerpt(doc, item, heading) } else { "" }
-        items.push(Entry { id, parent, kind, name: item.name.clone(), heading, excerpt, personal: item.personal || item.draft })
+        let tabPath = if space.grant.is_empty() { "" } else { shared_tab_path(item) }
+        items.push(Entry { id, parent, kind, name: item.name.clone(), heading, excerpt, tabPath, personal: item.personal || item.draft })
     }
     (items, welcome)
 }
@@ -94,6 +95,32 @@ priv fn held_catalog(mut b: Backend, space: Workspace) -> str {
                               account: b.profile.email.clone(), badge: b.auth.badge.clone(), heldDocuments: .Some(move handles) })
 }
 
+priv fn shared_tab_path(item: WorkspaceEntry) -> str {
+    "공유받은 문서  ›  ${item.name}"
+}
+
+priv fn workspace_tab_path(workspace: str, grant: str, index: Map<str, WorkspaceEntry>, item: WorkspaceEntry) -> str {
+    if !grant.is_empty() { return shared_tab_path(item) }
+    let parts: Vec<str> = [item.name.clone()]
+    let parent = item.parent.clone()
+    while parts.len() < index.len() {
+        let .Some(key) = parent else { break }
+        let .Some(folder) = index.get_view(key) else { break }
+        if folder.kind != "folder" { break }
+        parts.push(folder.name.clone())
+        parent = folder.parent.clone()
+    }
+    parts.push(workspace.clone())
+    parts.reverse()
+    std.text.join(parts, "  ›  ")
+}
+
+priv fn inactive_tab_entry(id: u64, space: Workspace, index: Map<str, WorkspaceEntry>, item: WorkspaceEntry) -> Entry {
+    let tabPath = workspace_tab_path(space.name, space.grant, index, item)
+    Entry { id, parent: u64.MAX, kind: 1, name: "${item.name} · ${space.name}",
+            tabName: item.name.clone(), tabPath, personal: item.personal || item.draft }
+}
+
 priv fn backend_catalog(mut b: Backend, selected: u64, snapshots: str = "") -> str needs { SQLite, Disk, Defaults } fails { Issue } {
     if b.active == 0 && b.phase == "ready" && org_scoped(b) { return org_catalog(mut b) }
     let space = current_space(b)?
@@ -123,8 +150,7 @@ priv fn backend_catalog(mut b: Backend, selected: u64, snapshots: str = "") -> s
             if space_for(b, id) != cached.key { continue }
             let .Some(item) = other.index.get_view(uuid_for(b, id)) else { continue }
             if item.kind != "document" { continue }
-            items.push(Entry { id, parent: u64.MAX, kind: 1, name: "${item.name} · ${cached.name}",
-                               personal: item.personal || item.draft })
+            items.push(inactive_tab_entry(id, cached, other.index, item))
         }
     }
     b.changed = false

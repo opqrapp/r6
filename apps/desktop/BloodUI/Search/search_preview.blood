@@ -129,7 +129,7 @@ priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: F
     let body = document_body(doc)
     if body.is_empty() { fail bad_document() }
     SearchDocument {
-        title: now.title.clone(), detail: search_prefix(detail, 220), document: handle, revision: doc.revision, body,
+        title: now.title.clone(), tabPath: now.path.clone(), detail: search_prefix(detail, 220), document: handle, revision: doc.revision, body,
         line: spot.line, start: spot.start, length: spot.length, tokens: labels, marks
     }
 }
@@ -154,7 +154,7 @@ priv fn preview_file_name(session: FindSession, index: u64, handle: u64, item: W
     }
     let span = hit.ranges[0]
     std.json.encode(SearchDocument {
-        title: item.name.clone(), detail: file.path.clone(), document: handle, revision: doc.revision, body: document_body(doc),
+        title: item.name.clone(), tabPath: file.path.clone(), detail: file.path.clone(), document: handle, revision: doc.revision, body: document_body(doc),
         line: doc.tree.rows[0].id, start: span.start, length: span.len, tokens: [], marks
     })
 }

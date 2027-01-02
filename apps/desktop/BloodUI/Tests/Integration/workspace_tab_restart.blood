@@ -18,7 +18,9 @@ test "workspace tab restoration rebinds a cold package and rejects a different g
         let second = save_second_explorer(mut b)?
         let catalog = call_desktop(mut b, .Catalog)?
         let selected = named_item(catalog, "둘째 문서")?.id
-        let original = named_item(catalog, "다시 열 문서 · 개인 작업공간")?.id
+        let other = named_item(catalog, "다시 열 문서 · 개인 작업공간")?
+        assert other.tabName == "다시 열 문서" && other.tabPath == "개인 작업공간  ›  재시작 폴더  ›  다시 열 문서"
+        let original = other.id
         let opened: Vec<u64> = [original, selected, original]
         let _ = call_desktop(mut b, .SavePreferences, selected, .None, std.json.encode(RestartedTabs { opened }))?
         stop_backend(mut b)
@@ -45,6 +47,7 @@ test "workspace tab restoration rebinds a cold package and rejects a different g
         assert b.spaces[index].db == 0
         let result = call_desktop(mut b, .OpenDocument, id, .RestoreTab, request)?
         assert result.contains("다시 열 문서 · 개인 작업공간") && b.documents.contains(id)
+        assert result.contains(other.tabPath)
         assert b.active == active.key && b.spaces[index].db != 0
         let _ = call_desktop(mut b, .FollowTab, id)?
         assert b.active == home && b.selected == id
