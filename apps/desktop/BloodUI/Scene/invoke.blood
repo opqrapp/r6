@@ -55,6 +55,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     take_explorer_navigation(mut app.shell, op)
     let fold = invoked_fold_target(app, op, a)
     let keep_fold = if fold is .Some(target) { visible_fold(app, target) } else { false }
+    let focus = returning_focus(app, op, a)
     let ok = run_command(mut app, op, a, b, text)
     if ok && (is_dock_op(op) || (op == .Sidebar && a != .TrashTool) || op == .ToggleNavigation) {
         load_docked_trash(mut app)
@@ -90,6 +91,10 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if ok && keep_fold { return true }
     // The palette owns the layout until the document returns.
     if ok && field == .Palette && fold is .Some(id) && visible_fold(app, id) { return true }
+    if ok && tab == current_tab(app.shell) && before == app.shell.catalog.selected &&
+       focus is .Some((root, row, offset)) {
+        if restore_focus_scroll(mut app, root, row, offset) { return true }
+    }
     // Escape restores the document viewport, even when its caret is offscreen.
     if returning && app.shell.catalog.activeOrganization == arg_value(a) { return ok }
     if organization_field(field) && app.shell.field == .Idle { return ok }

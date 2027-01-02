@@ -99,7 +99,7 @@ priv fn restore_navigation(mut app: Editor, visit: NavigationVisit) -> bool need
     restore_view(mut app, current_tab(app.shell))
     if selected_index(app) is .Some(i) {
         navigation_projection(mut app.docs[i].input, visit.location)
-        commit_find_target(mut app.docs[i])
+        commit_edit_target(mut app.docs[i])
     }
     // A read can fail or wait for another panel. Retire the old action
     // keys before the request, using the restored selection for comments.

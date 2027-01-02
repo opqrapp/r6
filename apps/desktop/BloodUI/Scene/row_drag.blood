@@ -122,10 +122,13 @@ priv fn drop_row(mut app: Editor, e: Event) -> bool {
         let id = app.docs[i].input.saved.tree.rows[source.first].id
         let .Some(entry) = app.layout.cache.get_view(id) else { return false }
         let row = app.layout.lines[entry.first].row
-        app.docs[i].input.branches = BranchSelection {}
-        if disclosure { return toggle_fold(mut app.docs[i].input, id) }
-        if !move_input(mut app.docs[i].input, row.start, .MoveCaret) { return false }
-        return focus_selection(mut app.docs[i].input, .FocusBranch)
+        if disclosure {
+            app.docs[i].input.branches = BranchSelection {}
+            return toggle_fold(mut app.docs[i].input, id)
+        }
+        if !focus_selection(mut app.docs[i].input, .FocusBranch, .Some(row)) { return false }
+        commit_focus(mut app, i, .FocusBranch)
+        return true
     }
     let .Some(result) = row_destination(app, source, e) else { return false }
     let (target, side, _) = result

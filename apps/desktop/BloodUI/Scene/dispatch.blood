@@ -82,6 +82,12 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if app.shell.menu.mode == .Idle && name_event(mut app, e) is .Some(done) { return done }
     if update_popover_event(mut app, e) is .Some(done) { return done }
     if trash_event(mut app, e, text) is .Some(done) { return done }
+    if app.shell.held is .Some(held) && held.op == .FocusOut &&
+       (e.op == .Cancel || e.op == .CancelDrag || (e.op == .ControlKey && e.arg == .ControlCancel)) {
+        app.shell.held = .None
+        app.shell.pointer = ControlPointer {}
+        return true
+    }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
     if thumb_drag_event(mut app, e) is .Some(done) { return done }

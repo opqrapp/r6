@@ -4,6 +4,7 @@ priv fn edit_command(mut s: Input, op: CommandOp, a: CommandArg, b: CommandArg, 
     if !s.ready || s.base.lines.is_empty() || s.mark.is_some() { return false }
     if a is .Invalid(_) || b is .Invalid(_) { return false }
     if s.base.filtered_empty && op != .FindNext && op != .FocusBranch { return false }
+    if op == .FocusBranch { return focus_selection(mut s, a) }
     s.replaced = false
     s.slash = .None
     if op == .EditRow && a == .NewChild { return new_outline_row(mut s, true) }
@@ -17,7 +18,6 @@ priv fn edit_command(mut s: Input, op: CommandOp, a: CommandArg, b: CommandArg, 
         .InlineStyle => inline_command(mut s, a, text)
         .PlaceSelection => place_selection(mut s, arg_value(a), b)
         .SetLanguage => change_code_language(mut s, text)
-        .FocusBranch => focus_selection(mut s, a)
         .SelectRelative => select_relative(mut s, a)
         .AddSibling => add_sibling(mut s, a == .Before)
         .ToggleFold => {

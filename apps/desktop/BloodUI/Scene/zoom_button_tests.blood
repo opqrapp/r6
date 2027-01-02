@@ -1,0 +1,273 @@
+namespace outline
+
+priv fn zoom_button_click(mut app: Editor, x: f64, y: f64) needs { Store, GlyphMeasure } {
+    for op in [CommandOp.MouseDown, .MouseUp] {
+        assert dispatch(mut app, marker_event(op, 0, x, y), "")
+    }
+}
+
+priv fn zoom_button_icons(app: Editor) -> Vec<Box> {
+    let icons = Vec.new<Box>()
+    for draw in scene_commands(app) {
+        if draw.symbol == "arrow.up.left" { icons.push(draw.rect) }
+    }
+    icons
+}
+
+test "the zoomed title arrow shows its shortcut and restores the bullet height and saved caret" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let title = app.docs[1].input.base.lines[10].start
+        assert move_input(mut app.docs[1].input, title + 2, .MoveCaret)
+        assert zoom_button_icons(app).is_empty()
+        let bounds = app.bounds
+        app.layout.hover_row = hover_grip(app, bounds.x + 33.0, bounds.y + 120.0)
+        let disclosure = for draw in scene_commands(app) {
+            if draw.row_id == 11 && draw.symbol == "minus" { break draw.rect }
+        } else { area(0.0, 0.0, 0.0, 0.0) }
+        assert disclosure == area(bounds.x + 12.0, bounds.y + 114.0, 12.0, 12.0)
+        zoom_button_click(mut app, bounds.x + 33.0, bounds.y + 120.0)
+        assert app.docs[1].input.saved.focus == 11
+        let x = app.bounds.x + 18.0
+        let y = app.bounds.y + zoom_test_center(app, 11)
+        let icons = zoom_button_icons(app)
+        assert icons.len() == 1
+        assert icons[0] == area(app.bounds.x + 12.0, y - 6.0, disclosure.w, disclosure.h)
+        assert track_controls(mut app, x, y, false)
+        let plate = area(x - 9.0, y - 9.0, 18.0, 18.0)
+        let highlighted = for draw in scene_commands(app) {
+            if draw.rect == plate && draw.clip == .Some(app.bounds) { break true }
+        } else { false }
+        assert highlighted && inset_box(plate, 3.0) == icons[0]
+        assert pointer_cursor(app, x, y, false) == 1
+        assert reveal_control_hint(mut app, x, y)
+        assert draws_text(app, "줌아웃") && draws_text(app, "⌥⌘←")
+        zoom_button_click(mut app, x, y)
+        assert app.docs[1].input.saved.focus == 0 && zoom_test_center(app, 11) == 120.0
+        assert app.docs[1].input.saved.selection.span == caret_at(title + 2)
+        assert zoom_button_icons(app).is_empty()
+    }
+}
+
+test "the title has one zoom control and releasing outside it never folds the branch" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let bounds = app.bounds
+        zoom_button_click(mut app, bounds.x + 33.0, bounds.y + 120.0)
+        let x = app.bounds.x
+        let y = app.bounds.y + zoom_test_center(app, 11)
+        let before = app.docs[1].input.saved.selection
+        for px in [8.5f64, 9.0, 18.0, 26.5, 27.0, 33.0] {
+            let _ = track_controls(mut app, x + px, y, false)
+            app.layout.hover_row = hover_grip(app, x + px, y)
+            assert reveal_control_hint(mut app, x + px, y) == (px >= 9.0 && px < 27.0)
+            assert zoom_button_icons(app).len() == 1
+            let dots = 0u64
+            for draw in scene_commands(app) {
+                if draw.row_id != 11 { continue }
+                assert draw.symbol != "plus" && draw.symbol != "minus"
+                if draw.radius == 3.5 {
+                    assert draw.rect == area(x + 29.5, y - 3.5, 7.0, 7.0)
+                    dots += 1
+                }
+            }
+            assert dots == 1
+        }
+        assert dispatch(mut app, marker_event(.MouseDown, 0, x + 18.0, y), "")
+        assert app.docs[1].input.saved.focus == 11
+        let _ = dispatch(mut app, marker_event(.Drag, 0, x + 33.0, y), "")
+        let _ = dispatch(mut app, marker_event(.MouseUp, 0, x + 33.0, y), "")
+        assert app.docs[1].input.saved.focus == 11 && app.docs[1].input.saved.folded.is_empty()
+        assert app.docs[1].input.saved.selection == before
+
+        for dy in [-9.5f64, -9.0, 8.5, 9.0] {
+            let _ = track_controls(mut app, x + 18.0, y + dy, false)
+            let inside = dy >= -9.0 && dy < 9.0
+            assert reveal_control_hint(mut app, x + 18.0, y + dy) == inside
+            if inside { continue }
+            for op in [CommandOp.MouseDown, .MouseUp] {
+                let _ = dispatch(mut app, marker_event(op, 0, x + 18.0, y + dy), "")
+            }
+            assert app.docs[1].input.saved.focus == 11
+        }
+        // Both press and release must land inside the padded button.
+        for (down, up) in [(8.5f64, 8.5f64), (27.0, 27.0), (33.0, 33.0), (33.0, 18.0), (18.0, 27.0)] {
+            let _ = dispatch(mut app, marker_event(.MouseDown, 0, x + down, y), "")
+            let _ = dispatch(mut app, marker_event(.MouseUp, 0, x + up, y), "")
+            assert app.docs[1].input.saved.focus == 11 && app.docs[1].input.saved.folded.is_empty()
+            assert app.docs[1].input.base.lines.len() == 70
+        }
+        zoom_button_click(mut app, x + 26.5, y)
+        assert app.docs[1].input.saved.focus == 0 && zoom_test_center(app, 11) == 120.0
+        assert app.docs[1].input.saved.folded.is_empty()
+    }
+}
+
+test "a wrapped leaf offers zoom out only on its first visual line" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        app.docs[1].input.saved.tree.rows[11].text = std.text.repeat("시장 둘러보기 ", 200)
+        refresh_folds(mut app.docs[1].input, 0)
+        reflow(mut app)
+        let leaf = app.docs[1].input.base.lines[11].start
+        assert move_input(mut app.docs[1].input, leaf, .MoveCaret)
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert app.docs[1].input.base.lines.len() == 1 && app.layout.lines.len() > 2
+        assert zoom_button_icons(app).len() == 1
+        set_scroll(mut app, 60.0)
+        assert zoom_test_center(app, 12) < 0.0 && zoom_button_icons(app).is_empty()
+        set_scroll(mut app, 0.0)
+        let y = app.bounds.y + zoom_test_center(app, 12)
+        let x = app.bounds.x + 18.0
+        zoom_button_click(mut app, x, y)
+        assert app.docs[1].input.saved.focus == 0 && zoom_test_center(app, 12) == 150.0
+    }
+}
+
+test "a background pane zooms out only when its own arrow receives both press and release" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = zoom_return_editor()
+        let left = app.shell.active
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        let right = app.shell.active
+        set_scroll(mut app, 198.0)
+        let title = app.docs[1].input.base.lines[10].start
+        assert move_input(mut app.docs[1].input, title + 2, .MoveCaret)
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert focus_pane(mut app.shell, left)
+        reflow(mut app)
+        let tab = current_tab(app.shell)
+        let before = app.docs[1].input.saved.selection
+        let icons = zoom_button_icons(app)
+        assert icons.len() == 1 && icons[0].x == app.others[0].bounds.x + 12.0
+        let x = icons[0].x + 6.0
+        let y = icons[0].y + 6.0
+        assert dispatch(mut app, marker_event(.MouseDown, 0, x, y), "")
+        assert current_tab(app.shell) == tab
+        let _ = dispatch(mut app, marker_event(.MouseUp, 0, x, y + 30.0), "")
+        assert app.shell.active == left && current_tab(app.shell) == tab
+        assert app.docs[1].input.saved.selection == before && zoom_button_icons(app).len() == 1
+
+        let start = y - app.others[0].bounds.y
+        expect_store(.LoadPreferences, 0, .None, "")
+        advance_motion(mut app, 100, true)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert animated_dispatch(mut app, marker_event(op, 0, x, y), "")
+        }
+        assert StoreScript.finish() == 0
+        assert app.shell.active == right && app.docs[1].input.saved.focus == 0
+        advance_motion(mut app, 265, true)
+        let shown = presented_zoom_center(app)
+        assert shown > start && shown < 120.0
+        advance_motion(mut app, 430, true)
+        assert !motion_active(app.motion) && presented_zoom_center(app) == 120.0
+        assert zoom_test_center(app, 11) == 120.0
+        assert app.docs[1].input.saved.selection.span == caret_at(title + 2)
+        assert focus_pane(mut app.shell, left)
+        reflow(mut app)
+        assert current_tab(app.shell) == tab && app.docs[1].input.saved.selection == before
+    }
+}
+
+test "Backspace after arrow or shortcut zoom out edits the title and keeps the child substitution" {
+    provide { Store, GlyphMeasure } {
+        for shortcut in [false, true] {
+            let app = zoom_return_editor()
+            let title = app.docs[1].input.base.lines[10].start
+            assert move_input(mut app.docs[1].input, title + 2, .MoveCaret)
+            assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+            let child = app.docs[1].input.base.lines[1].start
+            assert move_input(mut app.docs[1].input, child, .MoveCaret)
+            keys(mut app, 1000, 50, ["-", ">"])
+            assert app.docs[1].input.saved.tree.rows[11].text == "→시장 둘러보기"
+            assert app.docs[1].input.replaced
+            if shortcut {
+                assert dispatch(mut app, body_event(.KeyStroke, 5, 0, 0), "\u{f702}")
+            } else {
+                let x = app.bounds.x + 18.0
+                let y = app.bounds.y + zoom_test_center(app, 11)
+                zoom_button_click(mut app, x, y)
+            }
+            assert app.docs[1].input.saved.selection.span == caret_at(title + 2)
+            assert press(mut app, 1100, .DeleteBackward, u64.MAX)
+            assert app.docs[1].input.saved.focus == 0
+            assert app.docs[1].input.saved.tree.rows[10].text == "여 준비"
+            assert app.docs[1].input.saved.tree.rows[11].text == "→시장 둘러보기"
+            assert app.docs[1].input.saved.selection.span == caret_at(title + 1)
+        }
+    }
+}
+
+test "a zoom shortcut and arrow return retire a parked section selection only after a successful zoom" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["이전"], 0)
+        app.docs[1].section = true
+        let selected = Span { start: 0, len: 2 }
+        assert select_input(mut app.docs[1].input, selected)
+        let next = SlideReply { body: document_data(ready_input("현재")), mapped: [0],
+                                first: false, last: true, parked: true }
+        expect_store(.AttachmentLabels, 2, .None, "")
+        assert install_slide(mut app, next, .SlideForward)
+        assert !navigate_command(mut app, .FocusOut)
+        let assert .Some(old) = app.docs[1].parked
+        assert old.saved.selection.span == selected && old.base.text == "이전"
+        let row = app.docs[1].input.base.lines[0].id
+        assert dispatch(mut app, body_event(.KeyStroke, 5, 0, 0), "\u{f703}")
+        assert app.docs[1].input.saved.focus == row && app.docs[1].parked.is_none()
+        let x = app.bounds.x + 18.0
+        let y = app.bounds.y + zoom_test_center(app, row)
+        zoom_button_click(mut app, x, y)
+        assert app.docs[1].input.saved.focus == 0 && app.docs[1].parked.is_none()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "새")
+        assert body(app) == "새현재" && StoreScript.finish() == 0
+    }
+}
+
+priv fn presented_zoom_center(app: Editor) -> f64 {
+    for draw in scene_commands(app) {
+        if draw.clip == .Some(app.bounds) && draw.row_id == 11 && draw.radius == 3.5 {
+            return draw.rect.y + draw.rect.h * 0.5 - app.bounds.y
+        }
+    }
+    assert false
+    -1.0
+}
+
+test "arrow and shortcut zoom out present the same moving bullet and respect reduced motion" {
+    provide { Store, GlyphMeasure } {
+        let midpoint = 0.0
+        for enabled in [true, false] {
+            for shortcut in [true, false] {
+                let app = zoom_return_editor()
+                let title = app.docs[1].input.base.lines[10].start
+                assert move_input(mut app.docs[1].input, title + 2, .MoveCaret)
+                assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+                let start = zoom_test_center(app, 11)
+                assert start < 120.0
+                advance_motion(mut app, 100, enabled)
+                if shortcut {
+                    assert animated_dispatch(mut app, body_event(.KeyStroke, 5, 0, 0), "\u{f702}")
+                } else {
+                    let x = app.bounds.x + 18.0
+                    let y = app.bounds.y + start
+                    for op in [CommandOp.MouseDown, .MouseUp] {
+                        assert animated_dispatch(mut app, marker_event(op, 0, x, y), "")
+                    }
+                }
+                assert app.docs[1].input.saved.focus == 0
+                if enabled {
+                    advance_motion(mut app, 265, true)
+                    let shown = presented_zoom_center(app)
+                    assert shown > start && shown < 120.0
+                    if shortcut { midpoint = shown } else { assert std.f64.abs(shown - midpoint) < 0.01 }
+                    advance_motion(mut app, 430, true)
+                }
+                assert !motion_active(app.motion) && presented_zoom_center(app) == 120.0
+                assert app.docs[1].input.saved.selection.span == caret_at(title + 2)
+            }
+        }
+    }
+}

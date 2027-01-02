@@ -2,7 +2,7 @@ namespace outline
 
 priv struct TabView {
     hide_completed: bool = false
-    focus_trail: Vec<u64> = []
+    focus_trail: Vec<FocusReturn> = []
     tab: u64
     document: u64
     offset: f64

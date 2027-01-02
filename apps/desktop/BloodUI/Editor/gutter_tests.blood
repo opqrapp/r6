@@ -91,7 +91,7 @@ test "disclosure folds while an ordinary bullet focuses without a drag below eig
         assert app.docs[1].input.saved.focus == 1 && app.docs[1].input.saved.folded.is_empty()
         assert app.docs[1].input.base.lines.len() == 2
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
-        assert row_grip(app.layout.lines[0], 1, 33.0, 18.0) == DISCLOSURE_GRIP
+        assert row_grip(app.layout.lines[0], 1, 33.0, 18.0) == 0
     }
 }
 

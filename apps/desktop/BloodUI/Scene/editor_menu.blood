@@ -55,7 +55,11 @@ priv fn editor_menu(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs
         if !app.shell.file { preferences(mut app, true) }
         return true
     }
-    if op == .FocusOut { return focus_selection(mut app.docs[i].input, .FocusOut) }
+    if op == .FocusOut {
+        if !focus_selection(mut app.docs[i].input, .FocusOut) { return false }
+        commit_focus(mut app, i, .FocusOut)
+        return true
+    }
     if app.docs[i].input.base.filtered_empty { return false }
     if op == .SelectText { return size_selection(mut app.docs[i].input, a) }
     if op == .OutlineMode {

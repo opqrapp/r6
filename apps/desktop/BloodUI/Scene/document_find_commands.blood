@@ -24,7 +24,7 @@ priv fn show_document_match(mut input: Input, hit: FindMark, f: DocumentFind) ->
 }
 
 // Backspace and selection expansion must operate at the new editing position.
-priv fn commit_find_target(mut doc: Buffer) {
+priv fn commit_edit_target(mut doc: Buffer) {
     doc.parked = .None
     doc.input.replaced = false
     doc.input.slash = .None
@@ -40,7 +40,7 @@ priv fn close_document_find(mut app: Editor) -> bool {
        current_document_match(f, app.docs[i].input) && document_find_hit(f) is .Some(hit) {
         jump = show_document_match(mut app.docs[i].input, hit, f)
         if jump {
-            commit_find_target(mut app.docs[i])
+            commit_edit_target(mut app.docs[i])
             app.navigation.jump = true
         }
     }
@@ -69,7 +69,7 @@ priv fn repeat_document_find(mut app: Editor, previous: bool) -> bool needs { Gl
     }
     if ordinal == 0 { ordinal = 1 }
     if !show_document_match(mut app.docs[i].input, hits[ordinal - 1], f) { return false }
-    commit_find_target(mut app.docs[i])
+    commit_edit_target(mut app.docs[i])
     app.navigation.jump = true
     true
 }
@@ -102,7 +102,7 @@ priv fn apply_document_replacement(mut app: Editor, i: u64, button: bool) -> boo
         app.shell.doc_find.notice = FIND_INVALID_RANGE
         return true
     }
-    commit_find_target(mut app.docs[i])
+    commit_edit_target(mut app.docs[i])
     if !restore { app.shell.doc_find.original_folds = move folds }
     app.shell.doc_find.applied_folds = app.docs[i].input.saved.folded.clone()
     app.shell.doc_find.fold_version = app.docs[i].input.version

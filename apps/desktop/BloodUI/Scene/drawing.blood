@@ -118,7 +118,8 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
             let start = out.len()
             let strike_start = strikes.len()
             draw_guides(mut out, line, tail, layout.font, dy)
-            draw_fragment(mut out, mut strikes, line, bounds.w, line.y + dy, layout.hover_row == line.row.id, tail, theme)
+            draw_fragment(mut out, mut strikes, line, bounds.w, line.y + dy, layout.hover_row == line.row.id, tail, theme,
+                          line.row.id == input.saved.focus)
             // An empty paragraph inside a multiline code row is only one of its fragments.
             if hint && line.first && tail && line.range == selected.span {
                 draw_style_hint(mut out, line, layout.font, bounds.w, dy)

@@ -87,6 +87,39 @@ test "inspection counts visible rows and distinguishes checkbox, bullet, measure
     }
 }
 
+test "inspection distinguishes the zoom out button from the focused row bullet" {
+    provide { Store, GlyphMeasure } {
+        let app = zoom_return_editor()
+        let title = app.docs[1].input.base.lines[10].start
+        assert move_input(mut app.docs[1].input, title, .MoveCaret)
+        app.layout.hover_row = 11
+        let before = app.bounds.y + zoom_test_center(app, 11)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 18.0, before), .Disclosure)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 33.0, before), .Bullet)
+
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        let x = app.bounds.x + 18.0
+        let y = app.bounds.y + zoom_test_center(app, 11)
+        let path = inspect_point(app, x, y)
+        assert !path.detail_missing && path.items.len() == 5
+        assert path.items[0].term == .Window && path.items[1].term == .Pane
+        assert path.items[2].term == .EditorBody && path.items[3].term == .OutlineRow
+        assert path.items[3].ordinal == 1 && inspect_name(path.items[4]) == "줌아웃 버튼"
+        assert path.items[4].rect == area(app.bounds.x + 9.0, y - 9.0, 18.0, 18.0)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 8.5, y), .Gutter)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 9.0, y - 9.0), .ZoomOut)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 26.5, y + 8.5), .ZoomOut)
+        assert inspection_contains(inspect_point(app, x, y + 9.0), .Gutter)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 27.0, y), .Gutter)
+        assert inspection_contains(inspect_point(app, app.bounds.x + 29.5, y), .Bullet)
+
+        let bullet = inspect_point(app, app.bounds.x + 33.0, y)
+        assert !bullet.detail_missing && bullet.items.len() == 5
+        assert bullet.items[4].term == .Bullet
+        assert bullet.items[4].rect == area(app.bounds.x + 29.5, y - 3.5, 7.0, 7.0)
+    }
+}
+
 test "inspection keeps disabled navigation and a presented slash menu above the underlying editor" {
     provide { GlyphMeasure } {
         let app = page_choice_fixture()

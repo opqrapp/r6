@@ -26,8 +26,44 @@ priv fn fold_selection(mut s: Input, mode: CommandArg) -> bool {
     changed
 }
 
-priv fn focus_selection(mut s: Input, mode: CommandArg) -> bool {
-    let current = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+// A zoom visit belongs to a tab, not to the document's undo history.
+priv struct FocusReturn {
+    root: u64
+    row: u64
+    offset: Option<f64> = .None
+    column: u64 = 0
+    affinity: Affinity = .Downstream
+    digest: str = ""
+}
+
+priv fn focus_return(s: Input, row: Line) -> FocusReturn {
+    let back = FocusReturn { root: s.saved.focus, row: row.id }
+    let selection = s.saved.selection
+    let at = selection.span.start
+    if !branch_mode(s) && selection.span.len == 0 && at > row.start &&
+       s.base.lines[line_at(s.base, at)].id == row.id {
+        back.column = at - row.start
+        back.affinity = selection.affinity
+        back.digest = sha_hex(std.bytes.of_str(s.saved.tree.rows[row.index].text))
+    }
+    move back
+}
+
+priv fn restore_focus_caret(mut s: Input, back: FocusReturn) {
+    if s.base.filtered_empty { return }
+    let .Some(i) = drop_line(s.base, back.row) else { return }
+    let row = s.base.lines[i]
+    s.saved.selection = Selection { span: caret_at(row.start) }
+    if back.column == 0 || back.digest != sha_hex(std.bytes.of_str(s.saved.tree.rows[row.index].text)) { return }
+    let .Ok(at) = try row.start.checked_add(back.column) else { return }
+    if valid_page_span(s.base, caret_at(at)) && line_at(s.base, at) == i {
+        s.saved.selection = Selection { span: caret_at(at), affinity: back.affinity }
+    }
+}
+
+priv fn focus_selection(mut s: Input, mode: CommandArg, clicked: Option<Line> = .None) -> bool {
+    let current = clicked ?? s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    let returning: Option<FocusReturn> = .None
     let focus = 0u64
     if mode == .FocusBranch { focus = current.id }
     else if mode == .FocusParent {
@@ -42,18 +78,30 @@ priv fn focus_selection(mut s: Input, mode: CommandArg) -> bool {
         }
     } else if mode == .FocusOut {
         if s.saved.focus == 0 { return false }
-        focus = s.focus_trail.try_pop() ?? 0
-        if focus != 0 && row_index(s.saved.tree, focus).is_none() { focus = 0 }
+        if s.focus_trail.try_pop() is .Some(back) {
+            if back.row == s.saved.focus && (back.root == 0 || row_index(s.saved.tree, back.root).is_some()) {
+                focus = back.root
+                returning = .Some(move back)
+            } else { s.focus_trail.clear() }
+        }
     } else if mode != .FocusHome { return false }
     if focus == s.saved.focus { return false }
     if mode == .FocusBranch {
+        let back = focus_return(s, current)
+        if clicked.is_some() && !move_input(mut s, current.start, .MoveCaret) { return false }
         if s.focus_trail.len() >= 256 { let _ = s.focus_trail.try_remove(0) }
-        s.focus_trail.push(s.saved.focus)
+        s.focus_trail.push(move back)
     } else if mode != .FocusOut { s.focus_trail.clear() }
+    // A missing return point must never leave a child range selected for replacement.
+    if mode == .FocusOut && s.saved.selection.span.len != 0 {
+        s.saved.selection = Selection { span: caret_at(active_end(s.saved.selection)) }
+    }
+    s.branches = BranchSelection {}
     s.saved.focus = focus
     let _ = unfold(mut s.saved.folded, focus)
     reveal_ancestors(mut s.saved, current.index)
     refresh_folds(mut s, 0)
+    if returning is .Some(back) { restore_focus_caret(mut s, back) }
     true
 }
 

@@ -1,0 +1,65 @@
+namespace outline
+
+priv fn visible_focus_offset(layout: Layout, row: u64, scroll: f64, height: f64) -> Option<f64> {
+    let entry = layout.cache.get_view(row)?
+    let first: view Fragment = layout.lines[entry.first]
+    let offset = first.y + first.h * 0.5 - scroll
+    if offset < 0.0 || offset >= height { return .None }
+    .Some(offset)
+}
+
+// Only a successful focus change retires the old section and substitution target.
+priv fn commit_focus(mut app: Editor, i: u64, mode: CommandArg) {
+    commit_edit_target(mut app.docs[i])
+    if mode != .FocusBranch { return }
+    // The old layout is still available until reflow, in a sheet for the palette.
+    let count = app.docs[i].input.focus_trail.len()
+    assert count > 0
+    let row = app.docs[i].input.saved.focus
+    assert app.docs[i].input.focus_trail[count - 1].row == row
+    let offset: Option<f64> = .None
+    if app.active == i {
+        offset = visible_focus_offset(app.layout, row, app.scroll, app.bounds.h)
+    } else {
+        for sheet in app.others {
+            if !sheet.search && sheet.tab == app.view_tab && sheet.index == .Some(i) {
+                offset = visible_focus_offset(sheet.layout, row, sheet.scroll, sheet.bounds.h)
+                break
+            }
+        }
+    }
+    app.docs[i].input.focus_trail[count - 1].offset = offset
+}
+
+priv fn returning_focus(app: Editor, op: CommandOp, a: CommandArg) -> Option<(u64, u64, f64)> {
+    if op == .Submit && app.shell.field == .Palette {
+        let hit = shell_submit(app.shell)?
+        if hit.op != .FocusOut { return .None }
+    } else if op != .FocusOut && !(op == .FocusBranch && a == .FocusOut) { return .None }
+    let i = selected_index(app)?
+    let input: view Input = app.docs[i].input
+    let count = input.focus_trail.len()
+    if count == 0 { return .None }
+    let back: view FocusReturn = input.focus_trail[count - 1]
+    if back.row != input.saved.focus { return .None }
+    let offset = back.offset?
+    .Some((back.root, back.row, offset))
+}
+
+// Reflow measured through the restored caret, including the row's first fragment.
+priv fn restore_focus_scroll(mut app: Editor, root: u64, row: u64, offset: f64) -> bool needs { GlyphMeasure } {
+    let i = app.active
+    if i == 0 || app.docs[i].input.saved.focus != root || app.docs[i].input.base.filtered_empty { return false }
+    let .Some(entry) = app.layout.cache.get_view(row) else { return false }
+    let first: view Fragment = app.layout.lines[entry.first]
+    let start = first.row.start
+    let center = first.y + first.h * 0.5
+    let target = if offset < app.bounds.h { offset } else { std.f64.max(0.0, app.bounds.h - first.h * 0.5) }
+    set_scroll(mut app, center - target)
+    let caret = app.docs[i].input.saved.selection
+    let box = caret_box(app.layout, caret.span.start, caret.affinity)
+    if box.y + box.h <= app.scroll || box.y >= app.scroll + app.bounds.h {
+        app.docs[i].input.saved.selection = Selection { span: caret_at(start) }
+    }
+    true
+}
