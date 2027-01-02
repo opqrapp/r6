@@ -130,7 +130,7 @@ func (s *server) planArchive(ctx context.Context, db *sql.DB, user string, ws ca
 	if root.Parent != nil {
 		path += " › " + archiveTitle(entries[*root.Parent].Name)
 	}
-	p.item.Detail = path + " · " + fmt.Sprintf("컬렉션 %d개 · 문서 %d개%s · 파일 %d개", folders, docs, archiveTitles(titles, docs), files)
+	p.item.Detail = path + " · " + fmt.Sprintf("폴더 %d개 · 문서 %d개%s · 파일 %d개", folders, docs, archiveTitles(titles, docs), files)
 	if comments > 0 {
 		p.item.Detail += " · 댓글 보관"
 	}

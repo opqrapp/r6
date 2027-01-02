@@ -126,7 +126,7 @@ func TestArchiveStalePreviewAndRestoreConflict(t *testing.T) {
 	in.Action = archiveRestore
 	in.Token = item.Token
 	archiveCall(t, h, testToken, in, 409)
-	in.Parent = "없는 컬렉션"
+	in.Parent = "없는 폴더"
 	archiveCall(t, h, testToken, in, 409)
 	if got := storedItem(t, h); got != item {
 		t.Fatal("archive lost on conflict", got)

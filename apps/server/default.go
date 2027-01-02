@@ -97,9 +97,9 @@ func (s *server) seedStarter(r *http.Request, id string, company bool) error {
 		{change{ID: guide, Kind: "folder", Name: "닷빔 가이드"}, nil},
 		{change{ID: derive("intro"), Kind: "document", Parent: &guide, Name: "닷빔 소개"}, []welcomeLine{
 			{-1, "닷빔에 오신 것을 환영합니다."},
-			{-1, "왼쪽에서 작업공간을 펼쳐 보세요."},
+			{-1, "공간 패널에서 워크스페이스를 펼쳐 보세요."},
 			{1, "문서를 누르면 바로 쓸 수 있습니다."},
-			{-1, "워크스페이스 안에는 컬렉션이 있고, 컬렉션 안에는 문서가 있습니다."},
+			{-1, "워크스페이스와 폴더 안에 새 폴더와 문서를 만들 수 있습니다."},
 			{3, "‘노트’에서 ‘첫 노트’를 열어 생각을 적어 보세요."},
 		}},
 		{change{ID: derive("outline"), Kind: "document", Parent: &guide, Name: "개요 작성하기"}, []welcomeLine{

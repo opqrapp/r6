@@ -151,7 +151,7 @@ func (s *server) spaceArchiveItem(ctx context.Context, db *sql.DB, user string, 
 		item.RestoreCount = 1 + folders + documents + files
 		item.Count = item.RestoreCount + stored.Entries
 		item.Nested = stored.Roots
-		item.Detail = fmt.Sprintf("컬렉션 %d개 · 문서 %d개 · 파일 %d개 · 별도 보관 %d개%s (하위 포함 %d개)", folders, documents, files, stored.Roots, archiveTitles(stored.Titles, stored.Roots), stored.Entries)
+		item.Detail = fmt.Sprintf("폴더 %d개 · 문서 %d개 · 파일 %d개 · 별도 보관 %d개%s (하위 포함 %d개)", folders, documents, files, stored.Roots, archiveTitles(stored.Titles, stored.Roots), stored.Entries)
 	}
 	if ws.Deleted {
 		item.Detail = fmt.Sprintf("보관 번호 #%d · %s", ws.RegistrationOrder, item.Detail)

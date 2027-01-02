@@ -76,7 +76,7 @@
 | 최근 행 서식 | [서식 단추](Editor/format_motion.blood)는 최근 항목 영역 안에서만 160ms 동안 움직인다. 이웃 단추와 클릭 위치는 움직이지 않는다. [서식 검사](Editor/selection_tools_tests.blood) |
 | 텍스트와 행 드래그 | 더블클릭 후에는 단어, 트리플클릭 후에는 문단을 기준으로 [선택을 확장](Scene/text_drag.blood)한다. [행 손잡이](Scene/row_drag.blood)는 8pt부터 이동하고 위아래 24pt 안에서는 초당 30회 자동 스크롤한다. ⌥는 복사, Control은 놓기 금지, Esc는 취소다. [선택과 이력 검사](Editor/row_drop_tests.blood) |
 | 탭과 패널 | [탭](Scene/tab_drag.blood)을 4pt 이상 끌어 탭 사이에 끼우거나 패널 가장자리에 분할한다. 다른 창은 탭 막대에서만 받는다. 창 밖에서는 [Blood로 그린 축소판](Scene/tab_thumbnail.blood)을 [별도 패널](Native/TabPreview.m)에서 130ms 동안 펼친다. [패널](Scene/pane_drag.blood)을 다른 패널 중앙에 놓으면 교환한다. [탭 검사](Scene/tab_drag_tests.blood) · [패널 검사](Scene/pane_drag_tests.blood) |
-| 탐색기와 즐겨찾기 | [목록](Scene/list_pointer.blood)은 4pt부터 드래그한다. 접힌 대상 컬렉션에 700ms 머무르면 임시로 펼친다. 컬렉션, 삽입선, 선택 개수와 가능 여부를 표시한다. 놓기 직전에 원래 항목과 대상을 다시 확인한다. [목록 검사](Scene/list_pointer_tests.blood) |
+| 탐색기와 즐겨찾기 | [목록](Scene/list_pointer.blood)은 4pt부터 드래그한다. 접힌 대상 폴더에 700ms 머무르면 임시로 펼친다. 폴더, 삽입선, 선택 개수와 가능 여부를 표시한다. 놓기 직전에 원래 항목과 대상을 다시 확인한다. [목록 검사](Scene/list_pointer_tests.blood) |
 
 ## 추가 동작과 알려진 차이
 
@@ -86,7 +86,7 @@
 - 검색 예시는 원본과 같은 일곱 문서를 매번 새로 만든다. 계정, 동기화, 사용자 설정, 일반 파일 열기 및 내보내기는 차단한다. 예시에서 편집한 내용은 워크트리의 전용 `.find-example-*` 폴더에 남는다.
 - 완료 처리와 같은 625ms를 [행별로 계산](Editor/completion_delay.blood)한다. 마지막 가지는 활성 편집 영역만 [190ms 동안 흐리게 한다](Editor/completion_fade.blood). 편집·실행 취소·탭 전환은 이전 효과를 취소한다. 여러 가지의 만료 시각이 겹치면 한 번에 배치를 갱신할 수 있다.
 - 기존 즐겨찾기 목록의 이동 메뉴는 [Blood 목록](Shell/pin_list.blood)에서 우클릭이나 ⌥↓로 연다. [즐겨찾기 저장](Backend/pin_collection.blood)은 공간별로 기존 순서와 구버전 Blood 문서 즐겨찾기를 한 번 읽어 계정별 목록에 합친다.
-- [공간 트리](Shell/space_tree.blood)에 문서와 파일이 함께 표시된다. 이름이나 화살표로 컬렉션을 펼치고 문서를 한 번 눌러 편집한다. [방향키](Scene/explorer_keys.blood)로 이동하고 Return으로 문서를 연다.
+- [공간 트리](Shell/space_tree.blood)에 문서와 파일이 함께 표시된다. 이름이나 화살표로 폴더를 펼치고 문서를 한 번 눌러 편집한다. [방향키](Scene/explorer_keys.blood)로 이동하고 Return으로 문서를 연다.
 - 기존 드롭 규칙에 따라 활성 공간 안에서는 한 항목을 다른 폴더나 최상위로 옮긴다. 본문으로는 활성 공간의 문서 한 개만 끌어 열 수 있다. 다른 공간으로 보낼 때는 여러 항목을 선택하거나 ⌥로 복사할 수 있다. 클립보드 명령과 드래그는 별개다.
 - [전송 검토](Components/transfer_sheet.blood)에서는 경로, 공유 범위, 항목과 원본에 미치는 영향을 표시한다. 항목을 추가하거나 제외하면 계획을 새로 계산한다. [전송 서비스](Account/transfer_plan.blood)는 검토 중 원래 작업 공간을 유지하고 확정 전에 권한과 변경 내용을 다시 확인한다. [다른 창으로 끌기](Scene/explorer_windows_tests.blood)는 다른 공간의 탐색기만 대상으로 삼는다.
 - 탭과 패널 메뉴는 Blood가 직접 그린다. 긴 제목의 생략 위치와 시스템 메뉴의 표시 효과는 다를 수 있다. 패널 머리에서 두 손가락을 벌리거나 오므리면 확대 또는 복원한다. [배치 복원](Scene/window_archive.blood)에서는 앞 창의 분할을 먼저 놓고 나머지 창의 분할을 옆에 붙인다. [기존 앱의 기대값과 비교](Tests/PaneParity/desktop_pane_tests.blood)할 때 연속 분할 64가지에 대해 순서와 포커스를 검사한다. 최대 16개 창과 총 128개 탭을 지원한다.
