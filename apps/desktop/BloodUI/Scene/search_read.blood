@@ -31,6 +31,7 @@ priv struct SearchTarget {
     folds: Vec<u64> = []
     reveal: bool = true
     initial: Option<f64> = .None
+    composition_context: Option<FindContextView> = .None
 }
 
 priv fn cancel_search_read(mut s: SearchState) needs { Store } {
@@ -143,6 +144,9 @@ priv fn validate_search_read(mut state: SearchState, expected: str = "") -> bool
 priv fn poll_search_read(mut app: Editor) -> bool needs { Store } {
     let ticket = app.shell.find.ticket
     if ticket == 0 { return false }
+    if app.shell.field == .Search && app.shell.find.composition.is_some() && app.shell.find.target.is_some() {
+        return !validate_search_read(mut app.shell.find)
+    }
     if app.shell.field != .Search || app.docs[0].input.mark.is_some() {
         cancel_search_read(mut app.shell.find)
         return false

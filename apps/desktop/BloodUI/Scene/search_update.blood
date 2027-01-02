@@ -16,6 +16,8 @@ priv enum SearchMsg {
     Panel(SearchIntent)
     Begin { term: str, activate: bool }
     Catalog { term: str, navigate: bool }
+    CompositionDue
+    ConfirmComposition
     Refresh
     RetryAccess
     OpenFailed { term: str, message: str }
@@ -57,10 +59,20 @@ priv fn search_update(mut state: SearchState, mut ctx: SearchContext, move msg: 
         .Panel(intent) => update_search_panel(mut state, mut ctx, intent)
         .Begin { term, activate } => update_search_query(mut state, mut ctx, move term, activate)
         .Catalog { term, navigate } => {
+            // Selection-only events can arrive without another native mark timer.
+            if ctx.composing && state.composition is .Some(q) && q.term == term && q.document == ctx.document {
+                return .Done
+            }
             let activate = navigate || state.options.term != term
             if !activate { retain_search_position(mut state, ctx) }
             update_search_query(mut state, mut ctx, move term, activate)
         }
+        .CompositionDue => {
+            if !ctx.composing || !state.composition_waiting || ctx.field != .Search { return .Ignore }
+            state.composition_waiting = false
+            .Save(.None)
+        }
+        .ConfirmComposition => confirm_composing_search(mut state, mut ctx)
         .Refresh => {
             retain_search_position(mut state, ctx)
             let term = state.options.term.clone()
@@ -104,11 +116,18 @@ priv fn search_update(mut state: SearchState, mut ctx: SearchContext, move msg: 
         }
         .Saved => .Start
         .Failed(notice) => {
+            if state.composition.is_some() {
+                state.notice = move notice
+                state.ticket = 0
+                state.target = .None
+                return .Done
+            }
             // Keep the original open failure if the replacement query also failed.
             if !state.lost || state.notice.is_empty() { state.notice = move notice }
             .Done
         }
         .Started(ticket) => {
+            if state.composition.is_some() { rebind_composing_preview(mut state, ticket) }
             state.ticket = ticket
             state.stale = false
             state.pending = true
@@ -117,11 +136,11 @@ priv fn search_update(mut state: SearchState, mut ctx: SearchContext, move msg: 
         }
         .Poll => .Poll(state.ticket)
         .Page { ticket, page } => {
-            if state.ticket != ticket { return .Ignore }
+            if state.ticket != ticket || state.composition_waiting { return .Ignore }
             update_search_page(mut state, mut ctx, move page)
         }
         .PollFailed { ticket, notice } => {
-            if state.ticket != ticket { return .Ignore }
+            if state.ticket != ticket || state.composition_waiting { return .Ignore }
             let preview = take_search_read(mut state)
             state.pending = false
             state.rows.clear()
@@ -141,11 +160,30 @@ priv fn search_update(mut state: SearchState, mut ctx: SearchContext, move msg: 
 
 priv fn update_search_query(mut state: SearchState, mut ctx: SearchContext, move term: str, activate: bool) -> SearchEffect {
     if ctx.composing { retain_search_position(mut state, ctx) }
-    let preview = take_search_read(mut state)
+    let keep = ctx.composing && state.target.is_some() && state.ticket != 0
+    if keep {
+        state.fetching = .None
+        // The cursor may already point at a request that never finished.
+        if state.composition.is_none() {
+            let assert .Some(target) = std.mem.replace(mut state.target, .None)
+            target.composition_context = find_context_view(state, state.selection)
+            state.target = .Some(move target)
+        }
+    }
+    let preview: Option<u64> = if keep { .None } else { take_search_read(mut state) }
     state.confirmed = .None
-    state.ticket = 0
+    if !keep { state.ticket = 0 }
+    state.composition = .None
+    state.composition_waiting = false
     let empty = term.trim().is_empty()
-    if !ctx.composing && state.options.term != term {
+    if ctx.composing {
+        state.composition = .Some(SearchOptions {
+            term: move term, flags: state.options.flags, kind: state.options.kind, limit: state.options.limit,
+            document: ctx.document, preview_ticket: state.ticket
+        })
+        state.composition_waiting = !empty
+        state.next.clear()
+    } else if state.options.term != term {
         reset_find_pages(mut state)
         state.options.occurrence = ""
         state.options.term = move term
@@ -168,8 +206,11 @@ priv fn update_search_query(mut state: SearchState, mut ctx: SearchContext, move
     state.retry_access = false
     state.invalid = false
     ctx.cursor = 0
-    // Composition invalidates the old ticket but keeps the validated catalog.
-    if ctx.composing { return .Cancel { mode: .KeepCatalog, preview } }
+    if ctx.composing {
+        state.manual_scroll = false
+        ctx.offset = 0
+        return .Cancel { mode: if keep { .KeepPreview } else { .KeepCatalog }, preview }
+    }
     if empty { return .Cancel { mode: .Clear, preview } }
     if (state.options.flags & 1) != 0 && state.options.document != ctx.document {
         state.options.occurrence = ""
@@ -191,6 +232,13 @@ priv fn update_search_page(mut state: SearchState, mut ctx: SearchContext, move 
     state.invalid = page.invalid
     state.identities = move page.identities
     for row in move page.rows { state.rows.push(move row) }
+    if state.composition.is_some() {
+        if !page.pending && state.rows.is_empty() && state.notice.is_empty() {
+            state.notice = "일치하는 결과가 없습니다."
+        }
+        state.next = move page.next
+        return .Done
+    }
     if page.pending && (state.rows.is_empty() || !state.options.occurrence.is_empty()) { return .Done }
     if state.rows.is_empty() {
         if state.notice.is_empty() { state.notice = "일치하는 결과가 없습니다." }

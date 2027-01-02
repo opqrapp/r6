@@ -2,6 +2,7 @@ namespace outline
 
 priv fn document_search_count(state: SearchState, index: u64 = 0) -> str {
     if !state.rows.is_empty() && state.rows[0].op == .RecentDocument { return "최근 문서" }
+    if state.composition.is_some() { return "" }
     if state.history || state.options.term.trim().is_empty() { return "" }
     let count = find_count(state)
     if count == 0 { return "" }
@@ -39,7 +40,7 @@ priv fn active_find_result(s: Shell) -> bool {
 }
 
 priv fn search_result_active(state: SearchState, field: CommandOp) -> bool {
-    field == .Search && !state.lost && (state.current_title || state.target.is_some() || state.fetching.is_some())
+    field == .Search && state.composition.is_none() && !state.lost && (state.current_title || state.target.is_some() || state.fetching.is_some())
 }
 
 priv fn find_indent(row: PanelRow) -> f64 {

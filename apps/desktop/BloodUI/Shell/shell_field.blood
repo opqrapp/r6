@@ -18,6 +18,15 @@ priv fn dismiss_field(mut shell: Shell) {
         shell.orgTree.error = ""
     }
     if shell.field == .Search {
+        if shell.find.composition.is_some() {
+            shell.find.composition = .None
+            shell.find.composition_waiting = false
+            shell.find.ticket = 0
+            shell.find.pending = false
+            shell.find.rows.clear()
+            shell.find.identities.clear()
+            shell.find.notice = ""
+        }
         shell.find.selection = shell.cursor
         shell.find.activate_result = false
         shell.find.queued_move = .None

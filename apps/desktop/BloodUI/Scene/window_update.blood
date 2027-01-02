@@ -129,6 +129,9 @@ priv fn run_window_effect(mut app: Editor, effect: WindowEffect, e: Event) -> bo
         }
         .CommitBlur => {
             if !finish_on_blur(mut app) { return false }
+            if app.shell.field == .Search && app.shell.find.composition.is_some() {
+                search_catalog(mut app)
+            }
             if shortcut_has_focus(app.shell) {
                 commit_shortcut_search(mut app)
                 yield_shortcut_focus(mut app.shell)
