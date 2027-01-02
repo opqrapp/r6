@@ -80,6 +80,7 @@ priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64, docu
         let page = preview_file_name(b.finding.windows[i], index, handle, item)?
         clear_find_preview(mut b.finding.windows[i])
         b.finding.windows[i].viewing = .Some(index)
+        b.finding.windows[i].view_document = .Some(move doc)
         b.finding.windows[i].asset_space = space.key
         return page
     }

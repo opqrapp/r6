@@ -54,6 +54,8 @@ priv struct FindSession {
     pending: bool = false
     preview: Option<FindPreviewJob> = .None
     viewing: Option<u64> = .None
+    // A displayed title or a preview from a previous query has no current hit.
+    view_document: Option<FindDocument> = .None
     assets: Map<u64, str> = Map.new<u64, str>()
     asset_space: u64 = 0
     asset_personal: bool = false
@@ -79,6 +81,7 @@ priv fn find_session(state: FindSessions, ticket: u64, revision: u64) -> u64 fai
 priv fn clear_find_preview(mut session: FindSession) {
     session.preview = .None
     session.viewing = .None
+    session.view_document = .None
     session.assets = Map.new<u64, str>()
     session.asset_space = 0
     session.asset_personal = false
@@ -87,16 +90,22 @@ priv fn clear_find_preview(mut session: FindSession) {
 priv fn end_find_session(mut state: FindSessions, window: u64, reason: SearchCancellation) {
     for i in 0..state.windows.len() {
         if state.windows[i].window != window { continue }
-        // Closing the panel preserves the handle used by Find Next. IME
-        // composition invalidates the old ticket but can reuse the local catalog.
-        if reason == .ClosePanel {
+        if reason == .KeepPreview && state.windows[i].view_document.is_some() {
+            state.windows[i].worker = 0
+            state.windows[i].preview = .None
+            state.windows[i].viewing = .None
+            state.windows[i].results = FindResults {}
+            state.windows[i].online.clear()
+            state.windows[i].ready = false
+            state.windows[i].pending = false
+        } else if reason == .ClosePanel {
             state.windows[i].closed = true
             if state.windows[i].preview is .Some(job) && job.opening { break }
             clear_find_preview(mut state.windows[i])
         } else { let _ = state.windows.try_remove(i) }
         break
     }
-    if reason == .ClosePanel || (reason != .KeepCatalog && state.windows.is_empty()) { state.cache.clear() }
+    if reason == .ClosePanel || (reason == .Clear && state.windows.is_empty()) { state.cache.clear() }
 }
 
 priv fn begin_find_session(mut state: FindSessions, move session: FindSession) fails { Issue } {

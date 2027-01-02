@@ -78,14 +78,19 @@ priv fn reset_search(mut b: Backend) needs { Workers } {
 }
 
 priv fn cancel_search(mut b: Backend, window: u64, reason: SearchCancellation) needs { Workers } {
+    let mode = reason
     for session in b.finding.windows {
         if session.window != window { continue }
         // Leaving the field after Return closes the preview, but the panel owns the open.
         if reason == .ClosePanel && session.preview is .Some(job) && job.opening { break }
         cancel_find_jobs(session, reason == .ClosePanel)
+        if reason == .KeepPreview && ((try search_index_for(b, session.ticket)).is_err() ||
+           (try validate_find_view(b, session)).is_err()) {
+            mode = .KeepCatalog
+        }
         break
     }
-    end_find_session(mut b.finding, window, reason)
+    end_find_session(mut b.finding, window, mode)
 }
 
 priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
@@ -104,8 +109,8 @@ priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
         home = find_source_id(space)
     }
     if b.finding.revision != b.access_revision { reset_search(mut b) }
-    cancel_search(mut b, window, .KeepCatalog)
-    if b.finding.windows.len() >= 16 { cancel_find_jobs(b.finding.windows[0], false) }
+    let previous = options.preview_ticket
+    options.preview_ticket = 0
     let ticket = issue_id(mut b)
     let worker = issue_id(mut b)
     let selected = uuid_for(b, preferred)
@@ -113,6 +118,19 @@ priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
         window, ticket, worker, origin: b.active, revision: b.access_revision, options: options.clone(),
         home, selected: selected.clone(), network_at: FindText.clock() + 110_000_000
     }
+    if previous != 0 {
+        let i = search_index_for(b, previous)?
+        if b.finding.windows[i].window != window { fail find_revoked() }
+        let .Some(old) = b.finding.windows.try_remove(i) else { fail find_revoked() }
+        cancel_find_jobs(old, false)
+        if old.view_document.is_none() || old.home != session.home { fail find_revoked() }
+        validate_find_view(b, old)?
+        session.asset_space = old.asset_space
+        session.asset_personal = old.asset_personal
+        session.assets = move old.assets
+        session.view_document = move old.view_document
+    } else { cancel_search(mut b, window, .KeepCatalog) }
+    if b.finding.windows.len() >= 16 { cancel_find_jobs(b.finding.windows[0], false) }
     let batch = FindBatch { home: session.home.clone(), selected, options }
     let seen = Set.new<str>()
     for space in b.spaces {

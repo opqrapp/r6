@@ -1,9 +1,9 @@
 namespace outline
 
-// Closing a panel preserves Find Next. Composition invalidates the old
-// ticket but keeps the catalog. Clearing the query discards both.
+// A composing query can retain just the displayed preview and catalog.
+// Closing the panel preserves Find Next instead.
 @derive(Copy, Eq)
-priv enum SearchCancellation { Clear, KeepCatalog, ClosePanel }
+priv enum SearchCancellation { Clear, KeepCatalog, ClosePanel, KeepPreview }
 
 @derive(Copy)
 priv enum StoreArg {
@@ -37,6 +37,7 @@ priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue
             0 => .Cancel(.Clear)
             1 => .Cancel(.KeepCatalog)
             2 => .Cancel(.ClosePanel)
+            3 => .Cancel(.KeepPreview)
             _ => fail invalid_entry()
         }
         .OpenDocument | .ReloadDocument => match raw {
@@ -58,6 +59,7 @@ priv fn store_argument_code(arg: StoreArg) -> Option<u64> {
         .Panel(kind) => .Some(panel_code(kind))
         .RetryStartup | .AllowSection | .WaitForSave | .KeepHistory | .Cancel(.KeepCatalog) => .Some(1)
         .RestoreTab | .Cancel(.ClosePanel) => .Some(2)
+        .Cancel(.KeepPreview) => .Some(3)
         .Path(_) | .Picture(_) => .None
     }
 }

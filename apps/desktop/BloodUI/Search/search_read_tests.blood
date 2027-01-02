@@ -19,6 +19,7 @@ test "a failed search destination leaves the previous grant and image assets bou
             window: 1, ticket: 42, revision: b.access_revision, origin: 1, options: SearchOptions {},
             home: "home", results, viewing: .Some(0), asset_space: 1
         }
+        session.view_document = .Some(search_metadata(session.results.documents[0]))
         session.assets.insert(7, "그림")
         b.finding.windows.push(move session)
         assert (try search_select(mut b, .PreviewResult, 42, 2)).is_err()
@@ -31,5 +32,25 @@ test "a failed search destination leaves the previous grant and image assets bou
         assert (try search_select(mut b, .CancelPreview, 42, 0)).is_ok()
         assert b.finding.windows[0].viewing.is_none() && b.finding.windows[0].assets.is_empty()
         assert (try search_service(mut b, .ValidatePreview, 0, 42, "1")).is_err()
+    }
+}
+
+test "a grant revoked during composition prevents reusing a title preview and its assets" {
+    provide { Workers, SQLite, Disk, Defaults, FindText } {
+        let b = Backend { phase: "ready", active: 1 }
+        b.spaces.push(Workspace { id: "home", name: "공간", key: 1, root: "", db: 0 })
+        let doc = FindDocument { workspace: "home", id: "first", title: "제목", path: "공간" }
+        let session = FindSession {
+            window: 1, ticket: 42, revision: b.access_revision, origin: 1, options: SearchOptions {},
+            home: "home", view_document: .Some(doc), asset_space: 1
+        }
+        session.assets.insert(7, "그림")
+        b.finding.windows.push(move session)
+        cancel_search(mut b, 1, .KeepPreview)
+        assert b.finding.windows.len() == 1
+        b.spaces[0].grant = "different"
+        let query = std.json.encode(SearchOptions { term: "ㅈ", preview_ticket: 42 })
+        assert (try start_search(mut b, 1, 0, query)).is_err()
+        assert b.finding.windows.is_empty()
     }
 }

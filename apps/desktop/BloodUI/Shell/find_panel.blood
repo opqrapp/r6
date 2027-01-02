@@ -3,6 +3,7 @@ namespace outline
 @derive(std.Json)
 priv struct SearchOptions {
     term: str = ""
+    preview_ticket: u64 = 0
     flags: u64 = 0
     kind: u64 = 0
     limit: u64 = 500
