@@ -10,7 +10,7 @@ priv const WINDOW_BUTTONS_END: f64 = 88.0
 priv const NAVIGATION_START: f64 = WINDOW_BUTTONS_END
 priv const ACCOUNT_SIZE: f64 = 34.0
 priv const ACCOUNT_MARGIN: f64 = 5.0
-priv const TITLE_ACCOUNT_SPACE: f64 = ACCOUNT_SIZE + ACCOUNT_MARGIN
+priv const TITLE_ACCOUNT_SPACE: f64 = ACCOUNT_SIZE + ACCOUNT_MARGIN + 30.0
 priv const NAVIGATION_SIZE: f64 = 26.0
 priv const NAVIGATION_END: f64 = NAVIGATION_START + 2.0 * NAVIGATION_SIZE
 priv const TITLE_TABS_START: f64 = NAVIGATION_END + 8.0
@@ -69,7 +69,13 @@ priv fn title_tabs_end(s: Shell, end: f64) -> f64 {
 }
 
 // Move the right dock's header below the title row if the first tab would be crowded.
-priv fn separate_right_header(s: Shell, body: Box) -> bool {
+priv fn separate_right_header(s: Shell, body: Box, width: f64) -> bool {
+    let right = width - body.x - body.w
+    if right > 0.0 && right < TITLE_ACCOUNT_SPACE + 131.0 {
+        // Leave room for the title drag handle alongside the full set of tools.
+        let parts = shown_tools(s, s.left)
+        if !parts.is_empty() && (explorer_library(s) || can_restore_tool(s, parts[0].mode)) { return true }
+    }
     if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
     title_tabs_end(s, body.w) < TITLE_TABS_START + min_tab_strip(s.theme.style)
 }
@@ -88,11 +94,18 @@ priv fn draw_pane_action(mut f: ShellFrame, rect: Box, button: deskui.PanelButto
     pane_button(mut f, panel_hit(rect, button.command), button.icon, button.label, size, button.selected, button.enabled)
 }
 
+priv fn feedback_button(width: f64) -> Box {
+    area(width - TITLE_ACCOUNT_SPACE, 7.0, 26.0, 26.0)
+}
+
 priv fn account_rect(width: f64) -> Box {
-    area(width - TITLE_ACCOUNT_SPACE, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE)
+    area(width - ACCOUNT_SIZE - ACCOUNT_MARGIN, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE)
 }
 
 priv fn draw_account_badge(mut f: ShellFrame, s: Shell, width: f64) {
+    let bubble = feedback_button(width)
+    pane_button(mut f, Hit { rect: bubble, op: .Feedback, a: .Feedback(.Open) },
+                "exclamationmark.bubble", "피드백 보내기", 17.0, s.feedback.open, s.field == .Idle || s.feedback.open)
     let rect = account_rect(width)
     let icon = inset_box(rect, 5.0)
     if s.account_menu != .Closed || over_control(f, rect) {
@@ -104,7 +117,7 @@ priv fn draw_account_badge(mut f: ShellFrame, s: Shell, width: f64) {
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
-    let end = if separate_right_header(s, body) { width } else { body.x + body.w }
+    let end = if separate_right_header(s, body, width) { width } else { body.x + body.w }
     fill_shell(mut f, area(0.0, 0.0, width, TITLE_BAR_HEIGHT), BROWSE_SIDE, 0.0)
     if f.style != .Figma {
         fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)

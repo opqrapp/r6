@@ -34,6 +34,10 @@ priv fn unavailable_store(mut app: Editor, move reason: str) -> bool {
 }
 
 priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let unlocked = app.ready && !app.locked
+    defer {
+        if unlocked && app.locked { feedback_lock_session(mut app) }
+    }
     // A pending panel may receive the timer on behalf of a different key window.
     let selected = publication_document(app.shell)
     if !app.focused {

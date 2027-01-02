@@ -1,0 +1,91 @@
+namespace outline
+
+priv fn feedback_photo(mut app: Editor) needs { Store, GlyphMeasure } {
+    if app.shell.feedback.photo != 0 {
+        feedback_clear_photo(mut app.shell.feedback)
+        return
+    }
+    let documents = Vec.new<u64>()
+    for sheet in app.others {
+        if sheet.search || sheet.document == 0 { continue }
+        if !documents.contains(sheet.document) { documents.push(sheet.document) }
+    }
+    if !feedback_photo_allowed(app.shell.catalog, documents) {
+        app.shell.feedback.error = "열려 있는 노트의 권한을 확인한 뒤 다시 시도해 주세요."
+        return
+    }
+    app.shell.feedback.open = false
+    let shot = feedback_capture(app)
+    app.shell.feedback.open = true
+    feedback_photo_result(mut app, shot, move documents)
+}
+
+priv fn feedback_photo_result(mut app: Editor, shot: Option<u64>, move documents: Vec<u64>) {
+    let .Some(key) = shot else {
+        app.shell.feedback.error = "창 사진을 준비하지 못했습니다. 사진당 8MB, 전체 16장까지 가능합니다."
+        return
+    }
+    app.shell.feedback.photo = key
+    app.shell.feedback.photo_documents = move documents
+    app.shell.feedback.aspect = app.width / std.f64.max(1.0, app.height)
+}
+
+priv fn feedback_text(mut app: Editor) {
+    if !app.shell.feedback.text.is_empty() {
+        app.shell.feedback.text = ""
+        return
+    }
+    let text = feedback_visible_text(app)
+    if text.is_empty() || text.len() > 65536 {
+        app.shell.feedback.error = "보이는 글자가 없거나 글자 첨부 한도를 넘었습니다."
+        return
+    }
+    app.shell.feedback.text = move text
+}
+
+priv fn feedback_action(mut app: Editor, action: FeedbackAction) -> bool needs { Store, GlyphMeasure } {
+    if action == .Open { return feedback_open(mut app) }
+    if !app.shell.feedback.open || app.shell.field != .Feedback || app.active != 0 ||
+       app.docs[0].input.mark.is_some() { return false }
+    let choices = app.shell.feedback.choices
+    if choices != .None {
+        match action {
+            .Category | .Details => return feedback_close_choices(mut app)
+            .Up | .Down => return feedback_scroll_choices(mut app, action == .Down)
+            .Choose(_) => {}
+            .Metric(i) => {
+                if choices != .Details || i >= app.shell.feedback.metrics.len() ||
+                   app.shell.feedback.metrics[i].key == "history" { return false }
+            }
+            _ => return false
+        }
+    }
+    if action == .Close || action == .Dismiss { feedback_hide(mut app, false); return true }
+    if action == .Send { return feedback_submit(mut app) }
+    if action == .Up || action == .Down { return feedback_scroll(mut app, action == .Down) }
+    if feedback_locked(app.shell.feedback) || !feedback_target(app) { return false }
+    if choices == .None { app.shell.controls.active = false }
+    app.shell.feedback.error = ""
+    match action {
+        .Category => return feedback_open_choices(mut app, .Category)
+        .Details => return feedback_open_choices(mut app, .Details)
+        .Choose(kind) => {
+            if choices != .Category { return false }
+            app.shell.feedback.kind = kind
+            return feedback_close_choices(mut app)
+        }
+        .Diagnostics => feedback_toggle_all(mut app.shell.feedback)
+        .Metric(i) => {
+            if i >= app.shell.feedback.metrics.len() || app.shell.feedback.metrics[i].value.is_empty() { return false }
+            app.shell.feedback.metrics[i].selected = !app.shell.feedback.metrics[i].selected
+            if choices == .Details { feedback_focus_choice(mut app, action); return true }
+        }
+        .Photo => feedback_photo(mut app)
+        .Text => feedback_text(mut app)
+        .Enlarge => if app.shell.feedback.photo != 0 { app.shell.feedback.preview = .Photo }
+        .Back => app.shell.feedback.preview = .None
+        _ => return false
+    }
+    reflow(mut app)
+    true
+}

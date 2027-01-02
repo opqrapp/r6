@@ -2,7 +2,7 @@ namespace outline
 
 // The move menu and direct manipulation both use the saved groups and the
 // same minimum heights. Rebuild the choices before applying a native menu.
-priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
+priv fn dock_menu(s: Shell, mode: u64, body: Box, width: f64 = 0.0) -> Vec<SidebarItem> {
     if !is_dock_tool(mode) { return [] }
     let rows = Vec.new<SidebarItem>()
     let source = s.dock.other.icons.contains(mode)
@@ -18,7 +18,7 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
             rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: .ExpandDock, a: tool_arg(mode), b: if other { .OtherDock } else { .None } })
         }
         let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
-        let bounds = if separate_right_header(s, body) { body } else { stack_bounds(body, left) }
+        let bounds = if separate_right_header(s, body, width) { body } else { stack_bounds(body, left) }
         if stack_minimum(parts) + extra > bounds.h { continue }
         for part in parts {
             if part.mode == mode || !is_dock_tool(part.mode) { continue }
@@ -58,14 +58,14 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
 priv fn present_dock_menu(mut app: Editor, mode: u64) -> bool {
     if app.docs[app.active].input.mark.is_some() { return false }
     let body = pane_bounds(app.shell, app.width, app.height)
-    let rows = dock_menu(app.shell, mode, body)
+    let rows = dock_menu(app.shell, mode, body, app.width)
     present_sidebar_menu(mut app, rows)
 }
 
 priv fn move_dock_tool(mut app: Editor, op: CommandOp, tool: CommandArg, target: CommandArg) -> bool needs { Store } {
     let body = pane_bounds(app.shell, app.width, app.height)
     let mode = sidebar_tool(tool)
-    let allowed = for item in dock_menu(app.shell, mode, body) {
+    let allowed = for item in dock_menu(app.shell, mode, body, app.width) {
         if item.op == op && item.b == target { break true }
     } else { false }
     if !allowed { return false }

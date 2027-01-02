@@ -22,6 +22,7 @@ priv struct ShellFrame {
     block_hover: bool = false
     key_popup: Option<Box> = .None
     draws: Vec<Draw> = []
+    above_field: Option<u64> = .None
     hits: Vec<Hit> = []
     scrollbars: Vec<SideBarTrack> = []
     panes: Vec<Viewport> = []

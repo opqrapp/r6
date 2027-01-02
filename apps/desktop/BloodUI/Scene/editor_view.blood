@@ -25,13 +25,13 @@ priv struct EditorView {
 }
 
 priv fn active_page_view(app: Editor, body_focus: bool) -> Option<PageView> {
-    if !editable_area(app) { return .None }
+    if feedback_field_hidden(app.shell) || !editable_area(app) { return .None }
     let s: view Shell = app.shell
     let field = app.active == 0
     let parked = app.docs[app.active].parked.is_some()
     let finding = document_finding(s)
     let floating = finding || s.rename.is_some() || s.attachment_form.is_some() || editing_link(s) ||
-        editing_account(s) || (field && (overlay_mode(s) || s.space_share.is_some()))
+        editing_account(s) || (field && (overlay_mode(s) || s.space_share.is_some() || s.feedback.open))
     let plane: EditorPlane = if !floating { .Body } else if field && !finding { .Field } else { .Floating }
     .Some(.{
         plane, field, focused: app.focused && !s.controls.active && (field || body_focus)

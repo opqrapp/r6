@@ -112,7 +112,7 @@ sudo flock -n /run/r6-sync.lock sudo -u r6-sync /usr/local/sbin/r6-data \
 
 [저장소의 Settings → Environments](https://github.com/opqrapp/r6/settings/environments)에서 `beta`와 `prod`를 만듭니다. [배포 대상](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)은 `beta`에 브랜치 `main`, `prod`에 태그 `server-v*`만 허용하세요. 저장소 규칙에서 이 브랜치와 태그의 변경 권한도 제한하세요.
 
-각 환경의 secrets에 `EXE_TOKEN`, `R6_PROBE_TOKEN`을 등록합니다. 비공개 환경에는 `EXE_VM_TOKEN`도 필요합니다. variables에 `R6_VM_VISIBILITY`를 지정합니다. 운영 승격 검사는 GitHub가 제공하는 토큰을 사용합니다.
+각 환경의 Secrets에 `EXE_TOKEN`, `R6_PROBE_TOKEN`과 [피드백용 GitHub App 정보 세 개 및 첨부 열람용 토큰](feedback.md#github-actions와-서버-설정)을 등록합니다. 비공개 환경에는 `EXE_VM_TOKEN`도 필요합니다. Variables에 `R6_VM_VISIBILITY`를 지정합니다. 운영 승격 검사는 GitHub가 제공하는 토큰을 사용합니다.
 
 **배포 키 발급**은 exe.dev에 SSH로 접속 가능한 Mac에서 진행합니다. 아래 예시는 [명령과 대상 VM을 제한](https://exe.dev/docs/https-api-run-on-vm#quick-start)하고 만료 기간을 1년으로 설정합니다. 각 발급 결과를 해당 환경의 `EXE_TOKEN`에 등록하세요.
 

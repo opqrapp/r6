@@ -1,0 +1,76 @@
+namespace outline
+
+@derive(std.Json)
+priv struct FeedbackEnvironment { app: str, sync: str, local: bool }
+
+// A sync error's free-form message can include document or account details.
+priv fn feedback_sync_summary(b: Backend) -> str {
+    if b.offline { return "오프라인" }
+    if b.paused { return "일시 정지" }
+    let .Some(job) = b.sync.jobs.get_view(b.active) else { return "" }
+    if job.last_error is .Some(code) {
+        let state = if job.blocked { "중단" } else { "재시도 대기" }
+        return "$state ($code)"
+    }
+    if job.poll { "동기화됨" } else { "동기화 중" }
+}
+
+priv fn feedback_device_info() -> Map<str, str> needs { Store } {
+    let bytes = Vec.filled<u8>(4096, 0)
+    let n = Store.feedback_info(mut bytes)
+    if n > 0 && n <= bytes.len() {
+        bytes.truncate(n)
+        if (try std.json.decode_bytes<Map<str, str>>(bytes)) is .Ok(info) {
+            return info.clone()
+        }
+    }
+    Map.new<str, str>()
+}
+
+priv fn feedback_native() -> Map<str, str> needs { Store } {
+    let info = feedback_device_info()
+    let (ok, channel) = request(.FeedbackEnvironment, 0, .None, "")
+    if ok && (try std.json.decode<FeedbackEnvironment>(channel)) is .Ok(env) {
+        let version = info.lookup("app") ?? ""
+        info.insert("app", if version.is_empty() { env.app.clone() } else { "$version · ${env.app}" })
+        if !env.sync.is_empty() { info.insert("sync", env.sync.clone()) }
+    }
+    info
+}
+
+priv fn feedback_environment(b: Backend) -> str {
+    let channel = channel_number(b.library.app.bundle, !b.api.worktree.is_empty())
+    let build = match channel {
+        CHANNEL_PROD => "배포"
+        CHANNEL_BETA => "베타"
+        CHANNEL_DEV => "개발"
+        _ => "기타"
+    }
+    let local = valid_loopback(std.bytes.of_str(b.api.server))
+    let server = if b.api.server == channel_origin(CHANNEL_PROD) { "운영" }
+        else if b.api.server == channel_origin(CHANNEL_BETA) { "베타" }
+        else if local { "로컬" }
+        else { "기타" }
+    std.json.encode(FeedbackEnvironment { app: "$build · $server 서버", sync: feedback_sync_summary(b), local })
+}
+
+// Render only this editor's scene. No screen recording or pasteboard.
+priv fn feedback_capture(app: Editor) -> Option<u64> needs { Store } {
+    if !app.ready || app.locked || app.shell.feedback.open { return .None }
+    let canvas = Store.feedback_canvas(app.width, app.height)
+    if canvas == 0 { return .None }
+    let shot = std.hot.box_new(snapshot_scene(app))
+    let key = Store.feedback_finish(canvas, app.window, shot)
+    if key == 0 { .None } else { .Some(key) }
+}
+
+priv fn feedback_release(key: u64) needs { Store } {
+    if key != 0 { Store.feedback_release(key) }
+}
+
+
+@export("hg_render_feedback")
+pub fn render_feedback(handle: u64, canvas: u64) -> bool {
+    let .Some(shot) = std.hot.try_box_take<SceneSnapshot>(handle) else { return false }
+    provide { Surface } { submit_snapshot(shot, canvas) }
+}

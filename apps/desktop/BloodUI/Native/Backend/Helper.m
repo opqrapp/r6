@@ -88,6 +88,11 @@ uint64_t dp_helper_start(const uint8_t *dir, size_t n, const uint8_t *key, size_
         helper.executableURL = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/r6-sync-server"];
 #endif
         helper.arguments = local ? @[@"-worktree", @"-data", path, @"-local-only"] : @[@"-worktree", @"-data", path];
+#if !defined(R6_RELEASE) && !defined(R6_BLOOD_UNIT) && !defined(R6_BLOOD_DEMO) && !defined(R6_NATIVE_CHECKS)
+        if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"R6DevFeedback"] boolValue]) {
+            helper.arguments = [helper.arguments arrayByAddingObject:@"-dev-feedback"];
+        }
+#endif
         helper.environment = @{@"R6_SYNC_TOKEN":token, @"HOME":NSFileManager.defaultManager.homeDirectoryForCurrentUser.path};
         helper.standardInput = input;
         helper.standardOutput = output;

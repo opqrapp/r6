@@ -4,7 +4,7 @@ namespace outline
 priv fn native_command(op: CommandOp) -> bool {
     if trash_action(op) || op == .ArchiveCommit { return false }
     match op {
-        .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
+        .Idle | .Feedback | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
         .ToggleNameNotice | .OpenPanePublication | .BodyThumb | .SheetThumb | .ShortcutThumb |
         .OrganizationFilter | .OrganizationToggle | .OrganizationMore | .OrganizationResume |
         .OrganizationConfirm | .RenameOrganization | .Wizard | .WizardInvite | .CopyDirectoryEmail => false
@@ -28,7 +28,7 @@ priv fn is_control_or_tree_op(op: CommandOp) -> bool {
 }
 
 priv fn is_prompt_field(field: CommandOp) -> bool {
-    field != .Idle && !is_shell_op(field)
+    field != .Idle && field != .Feedback && !is_shell_op(field)
 }
 
 // A keyboard shortcut stores only its primary argument.

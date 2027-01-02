@@ -42,7 +42,7 @@ echo "$1" >> verify-order
 [[ -f "$2/Contents/MacOS/r6" && -f "$2/Contents/Helpers/r6-sync-server" ]]
 [[ $(tail -2 signed) == "$2/Contents/Helpers/r6-sync-server"$'\n'"$2" ]]
 info="$2/Contents/Info.plist"
-for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
+for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes R6DevFeedback; do
   if plutil -extract "$key" xml1 -o - "$info" >/dev/null 2>&1; then exit 1; fi
 done
 plutil -extract CFBundleIdentifier raw "$info" > verify-id
@@ -170,6 +170,7 @@ check_app_names "$sync" "dotbeam Dev Sync · ${PWD##*/}"
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
   check_dev_icon "$bundle"
+  [[ $(value "$bundle" R6DevFeedback) == true ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]
   for type in 0 1 2; do

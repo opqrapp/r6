@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn stop_jobs(mut b: Backend) needs { SQLite, Disk, Workers } {
+    feedback_interrupt(mut b)
     for key in [b.startup, b.refresh, b.admin.worker] { if key != 0 { worker_cancel(key) } }
     reset_publication(mut b)
     release_admin_leases(mut b.admin)
@@ -75,6 +76,7 @@ priv fn command_sync(mut b: Backend, retry: bool)
 
 priv fn poll_backend(mut b: Backend)
     needs { AuthHost, Workers, Disk, Defaults, RankEntropy, SQLite } fails { Issue } {
+    if b.phase == "ready" && !b.feedback.is_empty() { feedback_background(mut b) }
     if b.archive.pending.is_some() { return }
     let ready = b.phase == "ready"
     if account_poll(mut b)? {

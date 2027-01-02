@@ -10,7 +10,7 @@ move=-Tf
 if [[ $(uname) == Darwin ]]; then move=-fh; fi
 for script in install.sh r6-backup; do
     bash -n "$script"
-    sed -E -e 's#/(var|etc|run|usr/local|proc|opt)/#"$root"/\1/#g' -e "s/mv -Tf/mv $move/g" \
+    sed -E -e '/R6_FEEDBACK_GITHUB_PRIVATE_KEY_FILE/b' -e 's#/(var|etc|run|usr/local|proc|opt)/#"$root"/\1/#g' -e "s/mv -Tf/mv $move/g" \
         "$script" > "$root/release/$script"
 done
 python3 -I test-data.py
@@ -29,7 +29,7 @@ set -euo pipefail
 case ${0##*/} in
     flock) [[ ! -f $root/locked && ( ${!#} != 8 || ! -f $root/r2-busy ) ]] ;;
     id) [[ -f $root/user ]] ;;
-    chown) : ;;
+    chown) echo "$*" >> "$root/ownership" ;;
     useradd) touch "$root/user" ;;
     systemctl)
         echo "$*" >> "$root/calls"
@@ -57,8 +57,10 @@ case ${0##*/} in
                         [[ -x $binary ]] || exit 1
                         mkdir -p "$root/var/lib/r6-sync"
                         cp "$root/etc/r6-sync.env" "$root/active.env"
-                        if [[ $(cat "$binary") == wrong-exe ]]; then binary=/wrong; fi
+                        version=$(cat "$binary")
+                        if [[ $version == wrong-exe ]]; then binary=/wrong; fi
                         ln -sfn "$binary" "$root/proc/123/exe"
+                        if [[ $version == interrupted ]]; then kill -TERM "$PPID"; fi
                     fi
                     touch "$root/$unit"
                 done ;;
@@ -87,6 +89,14 @@ case ${0##*/} in
         activity=0
         if [[ -f $root/activity ]]; then activity=$(<"$root/activity"); fi
         printf 'X-R6-Transfer-Active: %s\r\n' "$activity" > "$2"
+        case $(cat "$root/proc/123/exe") in
+            feedback)
+                cmp -s feedback.env "$root/etc/r6-feedback.env"
+                cmp -s feedback.pem "$root/etc/r6-feedback-github.pem"
+                printf 'X-R6-Feedback: ready\r\n' >> "$2" ;;
+            duplicate)
+                printf 'X-R6-Feedback: ready\r\nX-R6-Feedback: disabled\r\n' >> "$2" ;;
+        esac
         if [[ -f $root/reject || $(cat "$root/proc/123/exe") == broken ]]; then echo 401; else echo 204; fi ;;
     tar)
         [[ ! -f $root/r6-litestream.service ]] || exit 1
@@ -101,7 +111,7 @@ export PATH="$root/mocks:$PATH"
 
 deploy() {
     : > "$root/calls"
-    bash install.sh beta "${1:-handoff}" > "$root/out" 2>> "$root/log"
+    bash install.sh beta "${1:-handoff}" "${@:2}" > "$root/out" 2>> "$root/log"
 }
 
 backup="$root/usr/local/sbin/r6-backup"
@@ -190,6 +200,73 @@ done
 [[ $(find "$base/releases" -name r6-server | wc -l) -eq 3 ]] || exit 1
 if grep -Eq '[0-9]{64}' "$root/log" "$root/out"; then exit 1; fi
 
+# A local handoff preserves the VM's configuration; only CI stages a new pair.
+feedback_env="$root/etc/r6-feedback.env"
+feedback_key="$root/etc/r6-feedback-github.pem"
+echo feedback > r6-server
+if deploy handoff feedback; then exit 1; fi
+cat > feedback.env <<CONFIG
+R6_FEEDBACK_GITHUB_APP_ID=42
+R6_FEEDBACK_GITHUB_INSTALLATION_ID=99
+R6_FEEDBACK_GITHUB_PRIVATE_KEY_FILE=/etc/r6-feedback-github.pem
+R6_FEEDBACK_ORIGIN=https://r6-beta.exe.xyz
+R6_FEEDBACK_REVIEW_TOKEN=$(printf '%064d' 5)
+CONFIG
+chmod 0600 feedback.env
+if deploy handoff feedback; then exit 1; fi
+openssl genrsa -out feedback.pem 2048 2>/dev/null
+chmod 0600 feedback.pem
+cp -p feedback.env "$root/config"
+cp -p feedback.pem "$root/key"
+for reason in symlink hardlink destination mode origin extra key locked; do
+    case $reason in
+        symlink) rm feedback.pem; ln -s "$root/key" feedback.pem ;;
+        hardlink) rm feedback.env; ln "$root/config" feedback.env ;;
+        destination) ln -s "$root/key" "$feedback_key.next" ;;
+        mode) chmod 0644 feedback.env ;;
+        origin) sed 's/r6-beta/r6-prod/' "$root/config" > feedback.env ;;
+        extra) echo 'OTHER=$(touch injected)' >> feedback.env ;;
+        key) echo invalid > feedback.pem ;;
+        locked) touch "$root/locked" ;;
+    esac
+    if deploy handoff feedback; then exit 1; fi
+    [[ ! -e injected && ! -s $root/calls && ! -e $feedback_env && ! -e $feedback_key ]] || exit 1
+    rm -f "$root/locked" "$feedback_key.next" feedback.pem feedback.env
+    cp -p "$root/config" feedback.env
+    cp -p "$root/key" feedback.pem
+done
+
+# A missing or ambiguous ready header and a termination during restart roll back.
+for version in disabled duplicate interrupted; do
+    echo "$version" > r6-server
+    if deploy handoff feedback; then exit 1; fi
+    [[ $(grep -c '^restart r6-sync.service' "$root/calls") == 2 ]] || exit 1
+    [[ $(cat "$root/proc/123/exe") == version2 && ! -e $feedback_env && ! -e $feedback_key ]] || exit 1
+    echo old-config > "$feedback_env"
+    echo old-key > "$feedback_key"
+    chmod 0600 "$feedback_env" "$feedback_key"
+    if deploy handoff feedback; then exit 1; fi
+    [[ $(cat "$feedback_env") == old-config && $(cat "$feedback_key") == old-key ]] || exit 1
+    [[ $(cat "$root/proc/123/exe") == version2 ]] || exit 1
+    echo version2 > r6-server
+    deploy
+    [[ $(cat "$feedback_env") == old-config && $(cat "$feedback_key") == old-key ]] || exit 1
+    rm "$feedback_env" "$feedback_key"
+done
+echo feedback > r6-server
+: > "$root/ownership"
+deploy handoff feedback
+cmp feedback.env "$feedback_env"
+cmp feedback.pem "$feedback_key"
+grep -Fxq "root:root $feedback_env.next" "$root/ownership"
+grep -Fxq "root:r6-sync $feedback_key.next" "$root/ownership"
+python3 -I - "$feedback_env" "$feedback_key" <<'PYTHON'
+import os, stat, sys
+assert stat.S_IMODE(os.stat(sys.argv[1]).st_mode) == 0o600
+assert stat.S_IMODE(os.stat(sys.argv[2]).st_mode) == 0o640
+PYTHON
+if grep -Eq '[0-9]{64}|PRIVATE KEY' "$root/log" "$root/out"; then exit 1; fi
+
 # R2 provisioning is explicit. A handoff must preserve credentials and a running replica.
 cmp r2/backup.py "$base/r2/backup.py"
 cmp r2/r6-r2@.service "$root/etc/systemd/system/r6-r2@.service"
@@ -230,4 +307,4 @@ rm "$root/r6-litestream.service"
 if "$backup" >> "$root/log" 2>&1; then exit 1; fi
 [[ ! -f $root/r6-litestream.service ]] || exit 1
 [[ -f $root/r6-sync.service && -f $root/r6-sync.socket && $(find "$backups" -type f | wc -l) -eq 3 ]] || exit 1
-echo '동기화 서버 최초 설치, 소켓 인계, 실패 복귀, 백업 복구 검사 통과'
+echo '동기화 서버 최초 설치, 소켓 인계, 피드백 설정, 실패 복귀, 백업 복구 검사 통과'

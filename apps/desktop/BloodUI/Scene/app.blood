@@ -178,7 +178,7 @@ priv fn contains_point(rect: Box, x: f64, y: f64) -> bool {
 }
 
 priv fn inside(app: Editor, x: f64, y: f64) -> bool {
-    editable_area(app) && contains_point(displayed_input(app), x, y)
+    editable_area(app) && app.shell.feedback.choices == .None && contains_point(displayed_input(app), x, y)
 }
 
 priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
@@ -329,15 +329,17 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let standard = if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
     let size = if current != 0 { app.shell.font } else { navigation_size(app.shell.theme.style, standard) }
     let instructions = current == 0 && app.shell.field == .AgentInstructions && agent_wizard(app.shell.orgTree.wizard)
-    let width = if instructions { bounds.w + 2.0 * EDITOR_INSET - 3.0 }
+    let width = if instructions || app.shell.field == .Feedback { bounds.w + 2.0 * EDITOR_INSET - 3.0 }
                 else if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
     layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
-    app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }
+    app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { EDITOR_VERTICAL_INSET }
     app.layout.resize = app.resizing.clone()
     let request = initial_layout(app)
     layout_region(mut app.layout, app.docs[current].input, width, size, app.docs[current].tokens, request)
     if instructions {
         resize_agent_instructions(mut app)
+    } else if app.shell.field == .Feedback {
+        if !feedback_field_hidden(app.shell) { resize_feedback_message(mut app) }
     } else if current == 0 {
         let caret = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
         app.scroll = caret.y - (bounds.h - caret.h) * 0.5

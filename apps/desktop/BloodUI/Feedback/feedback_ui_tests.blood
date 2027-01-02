@@ -1,0 +1,366 @@
+namespace outline
+
+priv fn feedback_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["일정 다시 확인", "다음 문장"], 3)
+    let info = Map.new<str, str>()
+    info.insert("app", "1.4.2")
+    info.insert("history", "CPU 7%")
+    info.insert("performance", "[{}]")
+    let note = feedback_note(app)
+    feedback_begin(mut app, "sample", info, note)
+    assert app.active == 0 && app.shell.feedback.open && app.shell.field == .Feedback
+    app
+}
+
+test "feedback typing, marked Return, escape and draft restoration leave the note intact" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "봄")
+        assert !feedback_action(mut app, .Send)
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.query == "봄" && app.shell.feedback.open
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "둘째 줄")
+        assert app.shell.query == "봄\n둘째 줄"
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "사")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.feedback.open && app.docs[0].input.mark.is_none()
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.active == 1 && app.docs[1].input.saved.selection.span == caret_at(3)
+        assert app.docs[1].input.base.text == "일정 다시 확인\n다음 문장"
+        assert app.shell.feedback.draft == "봄\n둘째 줄" && app.shell.query.is_empty()
+        let note = feedback_note(app)
+        feedback_begin(mut app, "new", Map.new<str, str>(), note)
+        assert app.shell.query == "봄\n둘째 줄"
+        assert app.docs[0].input.saved.selection.span == caret_at(6)
+        assert !feedback_valid(" \t") && !feedback_valid(std.text.join(Vec.filled<str>(2731, "가"), ""))
+    }
+}
+
+test "feedback excludes performance history unless separately selected" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let initial = feedback_diagnostics(app.shell.feedback)
+        assert initial.lookup("history").is_none() && initial.lookup("app") == .Some("1.4.2")
+        assert initial.lookup("note").is_some()
+        assert feedback_action(mut app, .Diagnostics)
+        assert !feedback_selected(app.shell.feedback)
+        assert feedback_action(mut app, .Diagnostics)
+        assert feedback_diagnostics(app.shell.feedback).lookup("history").is_none()
+        assert feedback_action(mut app, .Metric(8))
+        assert feedback_diagnostics(app.shell.feedback).lookup("history") == .Some("CPU 7%")
+        assert feedback_action(mut app, .Metric(7))
+        assert feedback_diagnostics(app.shell.feedback).lookup("note").is_none()
+    }
+}
+
+test "feedback toggles visible note text without interrupting the message" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert feedback_action(mut app, .Text)
+        assert app.shell.feedback.text == "일정 다시 확인\n다음 문장"
+        assert app.shell.feedback.preview == .None && !feedback_field_hidden(app.shell)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "내 초안")
+        assert feedback_action(mut app, .Text)
+        assert app.shell.feedback.text.is_empty() && app.shell.query == "내 초안"
+        assert feedback_action(mut app, .Text)
+        assert app.shell.feedback.text == "일정 다시 확인\n다음 문장"
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert !app.shell.feedback.open && app.shell.feedback.text.is_empty()
+        assert app.shell.feedback.draft == "내 초안"
+    }
+}
+
+test "feedback in short windows retains controls and pending replies cannot replace newer focus" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        app.height = 300.0
+        app.width = 490.0
+        reflow(mut app)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "test")
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for p in frame.parts {
+            assert p.op == .Feedback && p.y >= 40.0 && p.y + p.h <= app.height
+        }
+        assert feedback_action(mut app, .Down)
+        assert app.shell.feedback.offset == 1
+        feedback_result(mut app, FeedbackReply { state: .Failed, error: "연결 실패" })
+        assert app.shell.controls.active && app.shell.controls.stop.a == .Feedback(.Send)
+        feedback_result(mut app, FeedbackReply { state: .Checking })
+        assert !feedback_action(mut app, .Send)
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "duplicate")
+        assert app.shell.query == "test"
+        assert feedback_action(mut app, .Close)
+        app.docs[1].input.saved.selection.span = caret_at(1)
+        feedback_result(mut app, FeedbackReply { state: .Accepted, receipt: "FB-2184" })
+        assert !app.shell.feedback.open && app.shell.feedback.draft.is_empty()
+        assert app.shell.orgTree.notice.contains("FB-2184") && app.docs[1].input.saved.selection.span == caret_at(1)
+    }
+}
+
+test "feedback pointer release selects only the pressed option and an outside click restores the editor" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let target: Option<Box> = for p in frame.parts {
+            if p.a == .Feedback(.Diagnostics) { break .Some(part_rect(p)) }
+        } else { .None }
+        let assert .Some(check) = target
+        let down = marker_event(.MouseDown, 0, check.x + 8.0, check.y + 12.0)
+        assert dispatch(mut app, down, "")
+        assert dispatch(mut app, Event { op: .MouseUp, y: check.y + 46.0, ..down }, "")
+        assert feedback_selected(app.shell.feedback)
+        assert dispatch(mut app, down, "")
+        assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+        assert !feedback_selected(app.shell.feedback)
+        assert dispatch(mut app, marker_event(.MouseDown, 0, 26.0, 92.0), "")
+        assert !app.shell.feedback.open && app.active == 1
+        assert app.docs[1].input.saved.selection.span == caret_at(3)
+    }
+}
+
+test "feedback stale permission or tab invalidates attachments before transmission without losing the draft" {
+    provide { Store, GlyphMeasure } {
+        for revoked in [true, false] {
+            let app = feedback_fixture()
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "내 초안")
+            assert feedback_action(mut app, .Text)
+            assert !app.shell.feedback.text.is_empty()
+            if revoked { app.writable = false } else { app.shell.catalog.selected = 3 }
+            assert feedback_action(mut app, .Send)
+            assert !app.shell.feedback.open && app.shell.feedback.id.is_empty()
+            assert app.shell.feedback.draft == "내 초안" && app.shell.feedback.text.is_empty()
+            assert app.shell.feedback.metrics.is_empty()
+        }
+    }
+}
+
+test "feedback photo preview uses the original aspect and bounds and hides the message field" {
+    let s = shell_fixture()
+    s.field = .Feedback
+    s.feedback = FeedbackState { open: true, photo: 73, aspect: 2.0, preview: .Photo }
+    let f = shell_frame(s, 900.0, 640.0)
+    assert f.field.is_none() && feedback_field_hidden(s)
+    for d in f.draws {
+        if d.picture != 73 { continue }
+        assert d.document == u64.MAX && d.floating && d.clip == .Some(d.rect)
+        assert d.rect.w == 2.0 * d.rect.h && d.rect.w > 0.0
+        return
+    }
+    assert false
+}
+
+test "feedback keeps consent controls visible without a storage notice or diagnostic summary" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        let f = shell_frame(app.shell, 600.0, 540.0)
+        let assert .Some(panel) = f.side
+        let last = 0.0f64
+        let send = 0.0f64
+        let actions: Vec<FeedbackAction> = [.Category, .Diagnostics, .Details, .Metric(8), .Photo, .Text, .Send]
+        for action in actions {
+            let target: Option<Box> = for p in f.parts {
+                if p.a == .Feedback(action) { break .Some(part_rect(p)) }
+            } else { .None }
+            let assert .Some(part) = target
+            if action == .Text { last = part.y + part.h }
+            if action == .Send { send = part.y }
+        }
+        assert send > last && send - last <= 18.0 && panel.y + panel.h <= 540.0
+        for draw in f.draws {
+            assert !draw.text.contains("GitHub") && !draw.text.contains("14일")
+            assert !draw.text.contains("보관합니다") && !draw.text.contains("닷빔 서버")
+            assert !draw.text.contains("앱 · ") && !draw.text.contains("노트 2행")
+        }
+        feedback_result(mut app, FeedbackReply { state: .Accepted, receipt: "LOCAL-42" })
+        let notice = app.shell.orgTree.notice
+        assert notice.contains("LOCAL-42") && notice.contains("이 Mac") && !notice.contains("GitHub")
+    }
+}
+
+test "feedback nested popovers are painted above the field on a short window" {
+    provide { Store, GlyphMeasure } {
+        for action in [FeedbackAction.Category, FeedbackAction.Details] {
+            let app = feedback_fixture()
+            app.width = 490.0
+            app.height = 300.0
+            reflow(mut app)
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "초안")
+            let before = app.bounds
+            assert feedback_action(mut app, action)
+            let field = false
+            let popup = false
+            for draw in scene_commands(app) {
+                if draw.popup_layer == .Field { assert !popup; field = true }
+                if draw.widget is .Popover { group } && group == FEEDBACK_CHOICES_GROUP {
+                    assert field
+                    popup = true
+                }
+            }
+            assert popup && app.bounds == before
+            if action == .Details {
+                let row = feedback_choice_rect(app, .Metric(0))
+                let x = row.x + 20.0
+                let y = row.y + row.h * 0.5
+                assert within(before, x, y) && !inside(app, x, y)
+                assert track_controls(mut app, x, y, false)
+                let assert .Some(hit) = app.shell.pointer.target
+                assert hit.a == .Feedback(.Metric(0))
+                feedback_choice_click(mut app, .Metric(0))
+                assert !feedback_diagnostics(app.shell.feedback).contains("app") && app.shell.query == "초안"
+            }
+        }
+    }
+}
+
+test "feedback draft preserves diagnostic exclusions through Escape or failure and uses fresh values" {
+    provide { Store, GlyphMeasure } {
+        for all in [true, false] {
+            let app = feedback_fixture()
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "내 초안")
+            if all { assert feedback_action(mut app, .Diagnostics) }
+            else { assert feedback_action(mut app, .Metric(7)) }
+            assert feedback_action(mut app, .Metric(8))
+            if !all { feedback_result(mut app, FeedbackReply { state: .Failed, error: "잠시 후 다시 시도해 주세요." }) }
+            assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+            let note = feedback_note(app)
+            let info = Map.new<str, str>()
+            info.insert("app", "2.0")
+            info.insert("history", "CPU 14%")
+            info.insert("performance", "[{}]")
+            info.insert("device", "새로 측정한 기기")
+            feedback_begin(mut app, "retry", info, note)
+            let sent = feedback_diagnostics(app.shell.feedback)
+            assert app.shell.query == "내 초안" && !sent.contains("history") && !sent.contains("note")
+            assert !sent.contains("device")
+            if all { assert !feedback_selected(app.shell.feedback) }
+            else { assert sent.lookup("app") == .Some("2.0") }
+            feedback_result(mut app, FeedbackReply { state: .Accepted, receipt: "FB-42" })
+            feedback_begin(mut app, "fresh", info, note)
+            let fresh = feedback_diagnostics(app.shell.feedback)
+            assert fresh.contains("device") && fresh.contains("note") && !fresh.contains("history")
+        }
+    }
+}
+
+test "feedback reopened during delivery clears optional attachments when the pending request fails" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "재전송")
+        assert feedback_action(mut app, .Diagnostics) && feedback_action(mut app, .Metric(8))
+        app.shell.feedback.photo = 811
+        app.shell.feedback.text = "화면에 보인 글자"
+        feedback_result(mut app, FeedbackReply { state: .Checking })
+        assert feedback_action(mut app, .Close)
+        let note = feedback_note(app)
+        feedback_begin(mut app, "unused", Map.new<str, str>(), note)
+        assert feedback_locked(app.shell.feedback)
+        feedback_result(mut app, FeedbackReply { state: .Failed, error: "다시 시도하세요." })
+        assert !feedback_selected(app.shell.feedback) && app.shell.feedback.text.is_empty()
+        assert app.shell.feedback.photo == 0 && app.shell.query == "재전송"
+    }
+}
+
+test "feedback pending retry drops a photo when a sibling workspace disappears" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "전송")
+        app.shell.catalog.spaces = tree_shell_fixture().catalog.spaces
+        app.shell.feedback.photo = 123
+        app.shell.feedback.photo_documents = [2]
+        feedback_result(mut app, FeedbackReply { state: .Sending })
+        let next = app.shell.catalog.clone()
+        let _ = next.spaces.try_remove(1)
+        assert catalog_access_changed(app.shell.catalog, next)
+        forget_lost_access(mut app, next)
+        feedback_result(mut app, FeedbackReply { state: .Failed, error: "다시 시도하세요." })
+        assert app.shell.feedback.photo == 0 && app.shell.feedback.photo_documents.is_empty()
+        assert app.shell.query == "전송" && !feedback_locked(app.shell.feedback)
+    }
+}
+
+test "feedback session expiry clears window and parked attachments while preserving request lookup" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "상태 확인")
+        feedback_result(mut app, FeedbackReply { state: .Checking })
+        app.shell.feedback.photo = 173
+        app.shell.feedback.text = "원문"
+        let other = create_window(mut app)
+        assert other != 0
+        app.windows[0].shell.feedback = app.shell.feedback.clone()
+        app.stashes.push(OrganizationStash { window: 0, organization: 9, shell: app.shell.clone() })
+        expect_store(.PollFeedback, 0, .None, "sample")
+        reply_store(std.json.encode(FeedbackReply { state: .Checking }))
+        expect_store(.Poll, 0, .None, "")
+        reply_store("연결 끊김", true)
+        assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+        assert !app.shell.feedback.open && app.shell.feedback.draft == "상태 확인"
+        assert !app.windows[0].shell.feedback.open
+        assert app.locked && app.shell.feedback.photo == 0 && app.shell.feedback.text.is_empty()
+        assert app.shell.feedback.id == "sample" && feedback_busy(app.shell.feedback)
+        assert app.windows[0].shell.feedback.photo == 0 && app.windows[0].shell.feedback.text.is_empty()
+        assert app.stashes[0].shell.feedback.photo == 0 && app.stashes[0].shell.feedback.text.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "feedback timer lock keeps typing and failed drafts only for the returning account" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for failed in [false, true] {
+            for same in [false, true] {
+                let app = empty_editor()
+                app.ready = true
+                app.shell.catalog = organization_catalog(8, 11, 0)
+                app.shell.catalog.badge.key = "same"
+                let info = Map.new<str, str>()
+                info.insert("app", "1.0")
+                info.insert("history", "7%")
+                info.insert("performance", "[{}]")
+                let note = FeedbackNote { editor: "", sync: "", note: "" }
+                feedback_begin(mut app, "sample", info, note)
+                assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "피드백 초안")
+                assert feedback_action(mut app, .Diagnostics) && feedback_action(mut app, .Metric(8))
+                app.shell.feedback.photo = 173
+                app.shell.feedback.text = "원문"
+                if failed {
+                    feedback_result(mut app, FeedbackReply { state: .Sending })
+                    expect_store(.PollFeedback, 0, .None, "sample")
+                    reply_store(std.json.encode(FeedbackReply { state: .Failed, error: "401" }))
+                }
+                let login = LoginPrompt { subtitle: "베타 서버", server: CHANNEL_BETA }
+                expect_store(.Poll, 0, .None, "")
+                reply_store(std.json.encode(State { phase: "login", login: .Some(login), message: "", sync: "",
+                                                   writable: false, changed: false, stale: [] }))
+                assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+                assert app.locked && !app.shell.feedback.open && app.shell.field == .Idle
+                assert app.shell.feedback.draft == "피드백 초안" && app.shell.feedback.text.is_empty()
+                assert app.shell.feedback.photo == 0 && app.shell.feedback.error == (if failed { "401" } else { "" })
+                assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+                assert app.login_focus.active
+                let account = if same { "same" } else { "new" }
+                expect_store(.Poll, 0, .None, "")
+                reply_store(std.json.encode(State { phase: "ready", accountKey: account.clone(), message: "",
+                                                   sync: "", writable: true, changed: false, stale: [] }))
+                if same {
+                    expect_store(.BindWindow, 8, .Value(11), "0")
+                    reply_store("1")
+                    expect_store(.Catalog, 0, .None, "")
+                    reply_store(std.json.encode(app.shell.catalog))
+                    expect_store(.RetainOpen, 0, .None, "[11]")
+                } else {
+                    expect_store(.Catalog, 0, .None, "")
+                    reply_store(r#"{"workspace":"","selected":0,"entries":[],"badge":{"key":"new"},"activeOrganization":10,"organizationChoices":[{"id":10,"title":"빈 조직","role":"admin"}]}"#)
+                    expect_store(.RetainOpen, 0, .None, "[]")
+                }
+                assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "") && StoreScript.finish() == 0
+                assert !app.locked && app.shell.catalog.badge.key == account
+                feedback_begin(mut app, "fresh", info, note)
+                if same { assert app.shell.query == "피드백 초안" && !feedback_selected(app.shell.feedback) }
+                else { assert app.shell.query.is_empty() && feedback_selected(app.shell.feedback) }
+            }
+        }
+    }
+}

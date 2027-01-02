@@ -1,0 +1,72 @@
+namespace outline
+
+test "feedback split photo accepts a readable foreign tab and checks it again before every send" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["현재 공간"], 0)
+        let active = current_tab(app.shell)
+        assert split_pane(mut app.shell, .Right)
+        let pane = app.shell.active
+        assert open_tab(mut app.shell, 3, pane, false)
+        app.docs.push(Buffer { id: 3, input: ready_input("다른 공간") })
+        assert select_tab(mut app.shell, active)
+        let assert .Some(i) = entry_index(app.shell.catalog, 3)
+        app.shell.catalog.entries[i].parent = u64.MAX
+        app.shell.catalog.accessRevision = 42
+        reflow(mut app)
+        let note = feedback_note(app)
+        feedback_begin(mut app, "split", Map.new<str, str>(), note)
+        assert app.others.len() == 2 && other_space(app.shell, 3)
+        let documents: Vec<u64> = [app.others[0].document, app.others[1].document]
+        assert documents.contains(2) && documents.contains(3)
+        let panes = std.json.encode(documents)
+        expect_store(.FeedbackPhotoAccess, 42, .None, panes)
+        reply_store("allowed")
+        assert feedback_photo_allowed(app.shell.catalog, documents)
+        feedback_photo_result(mut app, .Some(73), documents.clone())
+        assert app.shell.feedback.photo_documents == documents && feedback_target(app)
+        assert app.shell.feedback.preview == .None && !feedback_field_hidden(app.shell)
+        assert feedback_send_title(app.shell.feedback) == "사진 1장과 함께 보내기"
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "권한 검사")
+        assert feedback_action(mut app, .Diagnostics)
+        expect_store(.FeedbackPhotoAccess, 42, .None, panes)
+        reply_store("allowed")
+        let task = FeedbackRequest { id: "split", message: "권한 검사", photo: 73 }
+        expect_store(.SendFeedback, 0, .None, std.json.encode(task))
+        reply_store(std.json.encode(FeedbackReply { state: .Failed, error: "잠시 후 다시 시도하세요." }))
+        assert feedback_action(mut app, .Send) && app.shell.feedback.status == .Some(.Failed)
+        assert app.shell.feedback.photo == 73
+        expect_store(.FeedbackPhotoAccess, 42, .None, panes)
+        reply_store("접근 해제", true)
+        assert feedback_action(mut app, .Send)
+        assert app.shell.feedback.photo == 0 && app.shell.feedback.error.contains("권한")
+        assert app.shell.query == "권한 검사"
+        app.shell.catalog.heldDocuments = .Some(documents)
+        assert !feedback_photo_allowed(app.shell.catalog, app.shell.feedback.photo_documents)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "feedback photo attachment stays on the form until enlarge and can be unchecked without preview" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "초안")
+        let before = app.bounds
+        feedback_photo_result(mut app, .Some(73), [2])
+        reflow(mut app)
+        assert app.bounds == before && app.shell.feedback.preview == .None
+        let f = shell_frame(app.shell, app.width, app.height)
+        for d in f.draws { assert d.picture != 73 }
+        let checked = for p in f.parts {
+            if p.a == .Feedback(.Photo) { break p.selected && p.enabled }
+        } else { false }
+        assert checked
+        feedback_choice_click(mut app, .Photo)
+        assert app.shell.feedback.photo == 0 && app.shell.feedback.photo_documents.is_empty()
+        assert app.shell.query == "초안" && app.shell.feedback.open && feedback_send_title(app.shell.feedback) == "보내기"
+        feedback_photo_result(mut app, .None, [2])
+        assert app.shell.feedback.photo == 0 && !app.shell.feedback.error.is_empty()
+        let after = shell_frame(app.shell, app.width, app.height)
+        for p in after.parts { assert p.a != .Feedback(.Enlarge) }
+    }
+}

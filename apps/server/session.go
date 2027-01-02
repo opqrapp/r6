@@ -66,6 +66,9 @@ func (s *server) probe(w http.ResponseWriter, r *http.Request) {
 			active = "1"
 		}
 		w.Header().Set("X-R6-Transfer-Active", active)
+		if s.feedback.submissions != nil && s.feedback.reviewToken != "" {
+			w.Header().Set("X-R6-Feedback", "ready")
+		}
 		w.WriteHeader(204)
 		return
 	}

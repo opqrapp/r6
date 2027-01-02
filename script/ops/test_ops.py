@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 import httpx
 
 from test_beta_login import ExerciseLogin
+from test_feedback import FeedbackDeploy, test_secrets
 import handoff
 import release
 import server
@@ -28,7 +29,7 @@ def mock_go(command, **kwargs):
 
 class DeployCredentials(unittest.TestCase):
     def setUp(self):
-        env = dict(GITHUB_ACTIONS="true", R6_CI_DEPLOY="beta", EXE_TOKEN="infra",
+        env = dict(test_secrets(), GITHUB_ACTIONS="true", R6_CI_DEPLOY="beta", EXE_TOKEN="infra",
                    R6_VM_VISIBILITY="private", EXE_VM_TOKEN="proxy", R6_PROBE_TOKEN="a"*64)
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch.object(server.sys, "argv", ["server.py", "beta", "deploy"]))
@@ -42,7 +43,7 @@ class DeployCredentials(unittest.TestCase):
         self.receipt = self.enterContext(patch.object(server, "record_handoff"))
 
     def test_ci_requires_explicit_matching_deploy_and_all_secrets(self):
-        for key in ("GITHUB_ACTIONS", "R6_CI_DEPLOY", "R6_VM_VISIBILITY", *server.KEYS):
+        for key in ("GITHUB_ACTIONS", "R6_CI_DEPLOY", "R6_VM_VISIBILITY", *server.KEYS, *test_secrets()):
             with self.subTest(missing=key), patch.dict(os.environ), self.assertRaises(SystemExit):
                 del os.environ[key]
                 server.main()
@@ -104,7 +105,7 @@ class DeployCredentials(unittest.TestCase):
             self.assertTrue(ci)
             self.assertEqual(channel, "prod")
             self.assertEqual(len(probes), 4)
-            self.assertTrue(set(server.KEYS).isdisjoint(os.environ))
+            self.assertTrue(set((*server.KEYS, *test_secrets())).isdisjoint(os.environ))
             return {}, "hash"
 
         clients = [httpx.Client(base_url="https://test.invalid", transport=httpx.MockTransport(check))
@@ -113,7 +114,10 @@ class DeployCredentials(unittest.TestCase):
         with patch.object(httpx, "Client", side_effect=clients):
             server.main()
         self.client.assert_called_once_with(token="infra")
-        self.deploy.assert_called_once_with(self.vm, {}, "proxy", "a"*64)
+        self.deploy.assert_called_once()
+        self.assertEqual(self.deploy.call_args.args, (self.vm, {}, "proxy", "a"*64))
+        self.assertIn(b"R6_FEEDBACK_ORIGIN=https://r6-prod.exe.xyz\n",
+                      self.deploy.call_args.kwargs["feedback"].environment)
         expected = [(None, None), ("Bearer proxy", None), ("Bearer proxy", "Bearer " + "a"*64)]
         self.assertEqual(probes, (expected + expected[-1:]) * 2)
         self.receipt.assert_not_called()
@@ -136,7 +140,7 @@ class DeployCredentials(unittest.TestCase):
               patch.object(httpx, "Client"), patch.object(server, "verify")):
             (Path(folder) / "r6-server").write_bytes(b"stale")
             for channel in ("beta", "prod"):
-                server.run(Mock(), channel, "deploy", ci_tokens=("proxy", "a"*64))
+                server.run(Mock(), channel, "deploy", ci_tokens=("proxy", "a"*64), feedback=Mock())
             self.assertEqual(len(set(checked)), 2)
             self.assertTrue(all(not binary.exists() for binary in checked))
             self.assertEqual(self.deploy.call_count, 2)
@@ -155,7 +159,7 @@ class DeployCredentials(unittest.TestCase):
         for step, fail in [("build", subprocess.CalledProcessError(1, "go")), ("handoff", fail_handoff)]:
             with (self.subTest(step=step), patch.object(httpx, "Client"), patch.object(server, "verify"),
                   patch.object(subprocess, "run", side_effect=fail), self.assertRaises(subprocess.CalledProcessError)):
-                server.run(Mock(), "prod", "deploy", ci_tokens=("proxy", "a"*64))
+                server.run(Mock(), "prod", "deploy", ci_tokens=("proxy", "a"*64), feedback=Mock())
         self.deploy.assert_not_called()
 
 

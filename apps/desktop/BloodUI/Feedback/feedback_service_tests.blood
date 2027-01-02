@@ -1,0 +1,127 @@
+namespace outline
+
+test "feedback draft is bound to the original account server window and request" {
+    provide { RankEntropy, Workers } {
+        let b = Backend { phase: "ready", api: AccountAPI { user: "user", token: "token", server: channel_origin(CHANNEL_DEV) } }
+        let .Ok(id) = try feedback_service(mut b, .NewFeedback, 31, "") else { std.test.fail_msg("draft"); return }
+        let task = FeedbackRequest { id: id.clone(), message: "입력 오류" }
+        let data = std.json.encode(task)
+        b.api.user = "other"
+        assert (try feedback_service(mut b, .SendFeedback, 31, data)).is_err()
+        assert (try feedback_service(mut b, .CheckFeedback, 31, id)).is_err()
+        b.api.user = "user"
+        b.api.server = channel_origin(CHANNEL_BETA)
+        assert (try feedback_service(mut b, .SendFeedback, 31, data)).is_err()
+        assert (try feedback_service(mut b, .CheckFeedback, 31, id)).is_err()
+        b.api.server = channel_origin(CHANNEL_DEV)
+        assert (try feedback_service(mut b, .SendFeedback, 98, data)).is_err()
+        assert (try feedback_service(mut b, .PollFeedback, 31, uuid())).is_err()
+        assert valid_feedback(task)
+        task.diagnostics.insert("token", "never")
+        assert !valid_feedback(task)
+        feedback_reset(mut b)
+        assert (try feedback_service(mut b, .SendFeedback, 31, data)).is_err()
+    }
+}
+
+test "feedback only permits retry for a rejection or confirmed absence" {
+    assert feedback_response(503, [], false).state == .Failed
+    assert feedback_response(503, [], true).state == .Unknown
+    assert feedback_response(500, [], false).state == .Unknown
+    assert feedback_response(200, [], false).state == .Unknown
+    assert feedback_response(409, [], false).state == .Failed
+    assert feedback_response(404, [], true).state == .Failed
+    assert feedback_response(401, [], true).state == .Unknown
+}
+
+test "feedback capture renders the original note and never the draft or submission controls" {
+    provide { Store, GlyphMeasure } {
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "private-draft")
+        app.shell.feedback.open = false
+        let shot = snapshot_scene(app)
+        let found = false
+        for draw in shot.content.commands {
+            assert !draw.text.contains("private-draft") && !draw.text.contains("진단 정보 포함")
+            if draw.text.contains("일정") { found = true }
+        }
+        assert found
+    }
+}
+
+test "feedback attachment storage follows the server for both development origins and hosted channels" {
+    for (server, token, local) in [(channel_origin(CHANNEL_DEV), "", true), ("http://127.0.0.1:12345", "token", true),
+                                   (channel_origin(CHANNEL_BETA), "", false), (channel_origin(CHANNEL_PROD), "", false)] {
+        let b = Backend { api: AccountAPI { server: server.clone(), worktree: token.clone() } }
+        let .Ok(env) = try std.json.decode<FeedbackEnvironment>(feedback_environment(b)) else {
+            std.test.fail_msg("feedback environment")
+            return
+        }
+        assert env.local == local
+    }
+}
+
+test "feedback sends only the explicitly selected snapshot and drops it when deselected" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = feedback_fixture()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "속도")
+        let frame = shell_frame(app.shell, 600.0, 540.0)
+        let visible = for p in frame.parts {
+            if p.a == .Feedback(.Metric(8)) && p.enabled { break true }
+        } else { false }
+        assert visible
+        for chosen in [true, false] {
+            assert feedback_action(mut app, .Metric(8))
+            let task = FeedbackRequest { id: "sample", message: "속도", diagnostics: feedback_diagnostics(app.shell.feedback),
+                performance: if chosen { "[{}]" } else { "" } }
+            assert !task.diagnostics.contains("performance") && task.diagnostics.contains("history") == chosen
+            assert feedback_send_title(app.shell.feedback).contains("CSV") == chosen
+            expect_store(.SendFeedback, 0, .None, std.json.encode(task))
+            reply_store(std.json.encode(FeedbackReply { state: .Failed, error: "실패" }))
+            assert feedback_action(mut app, .Send) && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "feedback HTTP omits new fields without consent even for a legacy summary" {
+    provide { DocumentImages, RankEntropy } {
+        let task = FeedbackRequest { id: uuid(), message: "hello", performance: "[{}]" }
+        assert !valid_feedback(task)
+        let assert .Ok(unselected) = try feedback_upload(0, task)
+        assert !unselected.contains("githubPhoto") && !unselected.contains("performance")
+        task.performance = ""
+        task.diagnostics.insert("history", "summary")
+        assert valid_feedback(task)
+        let assert .Ok(legacy) = try feedback_upload(0, task)
+        assert !legacy.contains("githubPhoto") && !legacy.contains("performance")
+    }
+}
+
+test "feedback fifth option needs both performance samples and the summary at opening" {
+    provide { GlyphMeasure } {
+        for summary in [false, true] {
+            for samples in [false, true] {
+                let app = undo_editor(["노트"], 0)
+                let info = Map.new<str, str>()
+                if summary { info.insert("history", "CPU 7%") }
+                if samples { info.insert("performance", "[{}]") }
+                let note = feedback_note(app)
+                feedback_begin(mut app, "sample", info, note)
+                let f = shell_frame(app.shell, app.width, app.height)
+                let found = false
+                for p in f.parts {
+                    if p.a != .Feedback(.Metric(8)) { continue }
+                    assert p.label.contains("직전 30초 상세 성능 CSV") && !p.selected
+                    assert p.enabled == (summary && samples)
+                    let path = inspection_center(app, part_rect(p))
+                    assert inspection_contains(path, .Feedback) && inspection_contains(path, .ChoiceLabel)
+                    assert inspection_contains(path, .Disabled) == !p.enabled
+                    assert path.items[2].term == .Button && path.items[2].ordinal == 5
+                    found = true
+                }
+                assert found
+            }
+        }
+    }
+}

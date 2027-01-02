@@ -112,7 +112,10 @@ if [[ $mode == --verify ]]; then
   done
 else
   scheme=r6-dev
-  if [[ -n $profile_id ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
+  if [[ -n $profile_id ]]; then
+    plutil -insert R6DevFeedback -bool true "$info"
+    scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"
+  fi
   plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
   for type in 0 1 2; do
     plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"

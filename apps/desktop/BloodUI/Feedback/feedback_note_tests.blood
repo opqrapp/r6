@@ -1,0 +1,69 @@
+namespace outline
+
+test "feedback counts the whole note without exposing collapsed children or another pane" {
+    provide { GlyphMeasure } {
+        let app = org_view_app()
+        reflow(mut app)
+        assert toggle_fold(mut app.docs[app.active].input, 2)
+        reflow(mut app)
+        let note = feedback_note(app)
+        assert note.note == "5행 · 9단어 · 화면 4행"
+        assert !note.editor.contains("원래") && !note.sync.contains("묶음")
+        assert feedback_visible_text(app) == "묶음\n접을 가지\n바꿀 단어\n원래 문장"
+        app.docs[app.active].section = true
+        assert feedback_note(app).note == "전체 미측정 · 화면 4행"
+        app.shell.field = .Search
+        reflow(mut app)
+        assert app.active == 0
+        assert feedback_visible_text(app) == "묶음\n접을 가지\n바꿀 단어\n원래 문장"
+        app.shell.active = 999
+        assert feedback_visible_text(app).is_empty()
+    }
+}
+
+test "feedback captures only displayed fragments and no hidden link target" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["숨김", "한글 👩🏽‍💻 화면", "다른 행"], 0)
+        let row = app.docs[1].input.saved.tree.rows[1].id
+        app.docs[1].input.saved.runs.insert(row, [Run {
+            start: 0, len: 2, marks: 0, href: "https://private.invalid/"
+        }])
+        reflow(mut app)
+        let y = app.layout.lines[1].y
+        let h = app.layout.lines[1].h
+        app.scroll = y
+        app.bounds.h = h
+        assert feedback_visible_text(app) == "한글 👩🏽‍💻 화면"
+        app.bounds.w = app.layout.lines[1].x + app.layout.lines[1].positions[2] + 0.1
+        assert feedback_visible_text(app) == "한글"
+        app.locked = true
+        assert feedback_visible_text(app).is_empty()
+    }
+}
+
+test "feedback keeps words across graphemes and drops inline tokens and filtered notes" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["첫째\t둘째", "셋째\u{e000}끝"], 0)
+        assert feedback_words(app.docs[1].input.saved.tree.rows) == .Some(4)
+        let visible = feedback_visible_text(app)
+        assert !visible.contains("\u{e000}") && visible.contains("셋째") && visible.ends_with("끝")
+        app.docs[1].input.base.filtered_empty = true
+        assert feedback_visible_text(app).is_empty()
+    }
+}
+
+test "feedback sync diagnostics include state but never a raw server message or address" {
+    let b = Backend { active: 1 }
+    b.api.server = "https://private.invalid/"
+    let job = SyncJob {}
+    sync_result(mut job, SyncReport { error: .Some(Issue { code: 400, message: "비공개 제목" }) })
+    b.sync.jobs.insert(1, job.clone())
+    assert feedback_sync_summary(b) == "중단 (400)"
+    let env = feedback_environment(b)
+    assert !env.contains("비공개") && !env.contains("private.invalid")
+    sync_result(mut job, SyncReport {})
+    b.sync.jobs.insert(1, move job)
+    assert feedback_sync_summary(b) == "동기화됨"
+    b.paused = true
+    assert feedback_sync_summary(b) == "일시 정지"
+}

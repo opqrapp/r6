@@ -40,6 +40,7 @@ var (
 )
 
 type server struct {
+	feedback  feedbackService
 	root      string
 	localOnly bool
 	// Serialize trash, membership and sharing changes with the final authorization and commit of writes.
@@ -74,10 +75,14 @@ func main() {
 	activated := flag.Bool("systemd-socket", false, "use the listening socket passed by systemd at -addr")
 	data := flag.String("data", "r6-data", "workspace directory")
 	worktree := flag.Bool("worktree", false, "serve a private loopback address until stdin closes")
+	devFeedback := flag.Bool("dev-feedback", false, "publish development feedback from a loopback server")
 	localOnly := flag.Bool("local-only", false, "disable changes and assets in the local worktree app")
 	config := flag.String("google-oauth", "", "path to a Google Desktop OAuth JSON file")
 	migrate := flag.Bool("sync-attachments", false, "offline upload of existing attachments to R2")
 	flag.Parse()
+	if *devFeedback && (*activated || *migrate || (!*worktree && *addr != "127.0.0.1:8787")) {
+		log.Fatal("-dev-feedback requires a development server on loopback")
+	}
 	if *migrate && (*worktree || *activated || *localOnly) {
 		log.Fatal("-sync-attachments requires offline access")
 	}
@@ -90,6 +95,9 @@ func main() {
 	handler, err := newHandler(*data, *localOnly)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *devFeedback {
+		handler.feedback.mode = feedbackDev
 	}
 	if !*worktree {
 		store, err := r2store.Open(handler.traffic.remote)
@@ -149,6 +157,12 @@ func main() {
 	defer handler.catalog.Close()
 	defer handler.journalTraffic()()
 	defer handler.startAgents()()
+	if *activated {
+		handler.feedback.mode = feedbackHosted
+		defer handler.startFeedback("/var/lib/r6-feedback")()
+	} else if *devFeedback {
+		defer handler.startFeedback(filepath.Join(filepath.Dir(handler.root), "feedback"))()
+	}
 	if err := handler.run(httpServer, *addr, *activated); err != nil {
 		log.Fatal(err)
 	}
@@ -224,6 +238,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace)
 	s.mux.HandleFunc("GET /v1/workspaces/{workspace}", s.details)
 	s.mux.HandleFunc("PATCH /v1/workspaces/{workspace}", s.updateWorkspace)
+	s.mux.HandleFunc("POST /v1/feedback", s.receiveFeedback)
+	s.mux.HandleFunc("GET /v1/feedback/{id}", s.receiveFeedback)
 	if localOnly {
 		return s, nil
 	}
@@ -285,6 +301,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-s.requests }()
 	default:
 		fail(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, feedbackFiles) {
+		s.feedbackFile(w, r)
 		return
 	}
 	if reader {

@@ -38,7 +38,7 @@ priv fn shell_layout(s: Shell, width: f64, height: f64) -> ShellLayout {
     let a = placed_box(layout, start, origin)
     let body = placed_box(layout, start + 1, origin)
     let right_box = placed_box(layout, start + 2, origin)
-    let b = if separate_right_header(s, body) { right_box } else { stack_bounds(right_box, false) }
+    let b = if separate_right_header(s, body, width) { right_box } else { stack_bounds(right_box, false) }
     ShellLayout {
         body,
         main: if s.left { a } else { b }

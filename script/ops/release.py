@@ -54,7 +54,7 @@ def release(channel, *, ci=False):
 
 
 @contextmanager
-def staged(vm, bundle, token):
+def staged(vm, bundle, token, *, feedback=None):
     if vm.run(["uname", "-m"], check=True).stdout.strip() != "x86_64":
         raise SystemExit("이 배포 파일은 Linux x86_64 VM용입니다.")
     stage = vm.run("mktemp -d /tmp/r6.XXXXXXXXXX", check=True).stdout.strip()
@@ -79,6 +79,9 @@ def staged(vm, bundle, token):
         vm.write_file(f"{stage}/sealed", encrypted, mode=0o600)
         vm.run("umask 077 && openssl pkeyutl -decrypt -inkey key -in sealed -out token "
                + " ".join(PADDING), cwd=stage, check=True)
+        if feedback is not None:
+            from feedback import stage_feedback
+            stage_feedback(vm, stage, feedback)
         yield stage
     finally:
         vm.run(["rm", "-r", "--", stage], check=True)

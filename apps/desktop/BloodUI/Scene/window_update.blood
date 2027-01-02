@@ -109,12 +109,14 @@ priv fn run_window_effect(mut app: Editor, effect: WindowEffect, e: Event) -> bo
             true
         }
         .Refresh { repaint } => {
-            let updates = refresh_updates(mut app)
+            let feedback = poll_feedback(mut app)
+            let updates = refresh_updates(mut app) || feedback
             let writing = app.writing.is_some()
             // A failed write must not hide remote revisions or revoked access.
             let _ = finish_write(mut app, false)
             if app.writing.is_some() { return repaint || updates }
             let changed = poll_store(mut app, e)
+            if feedback_reconcile(mut app) { return true }
             if changed { reflow(mut app); track_peer(mut app) }
             if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
             changed || repaint || writing || updates

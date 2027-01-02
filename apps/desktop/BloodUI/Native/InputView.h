@@ -38,11 +38,11 @@ static inline BOOL fieldAllowsNewline(HGAction field, NSEventType type, unsigned
 
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
     return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter ||
-           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
+           field == HGFeedback || field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
 }
 
 static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
-    return enter && repeat && (inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
+    return enter && repeat && (field == HGFeedback || inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
 }
 
 @interface HGInputView : NSView <NSTextInputClient>

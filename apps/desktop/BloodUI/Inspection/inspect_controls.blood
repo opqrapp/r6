@@ -37,6 +37,7 @@ priv fn inspect_command(hit: Hit) -> Option<UITerm> {
         .SelectTab => .Some(.Tab)
         .NavigateBack => .Some(.Back)
         .NavigateForward => .Some(.Forward)
+        .Feedback => if hit.a == .Feedback(.Open) { .Some(.Feedback) } else { .None }
         .Account => if hit.a == .AccountMenu { .Some(.Account) } else { .None }
         .Sidebar => {
             if hit.a == .Sharing && hit.b == .ToggleTool { return .Some(.Share) }

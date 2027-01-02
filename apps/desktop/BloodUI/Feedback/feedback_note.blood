@@ -1,0 +1,146 @@
+namespace outline
+
+// Summaries contain counts and typed state only. In particular neither the
+// document's first line nor the free-form save error is a diagnostic.
+priv struct FeedbackNote {
+    editor: str
+    sync: str
+    note: str = ""
+}
+
+priv fn feedback_words(rows: Vec<Row>) -> Option<u64> {
+    // Do not force a large document load or long scan on the input thread.
+    if rows.len() > 65536 { return .None }
+    let budget = 4194304u64
+    let words = 0u64
+    for row in rows {
+        if row.text.len() > budget { return .None }
+        budget -= row.text.len()
+        let in_word = false
+        for c in row.text.chars() {
+            let plain = !std.text.is_whitespace(c) && (c < 0xe000 || c > 0xf8ff)
+            if plain && !in_word { words += 1 }
+            in_word = plain
+        }
+    }
+    .Some(words)
+}
+
+priv fn feedback_on_screen(line: Fragment, scroll: f64, height: f64) -> bool {
+    // An inline image can make a fragment much taller than the text itself.
+    let baseline = line.y + line.baseline
+    baseline >= scroll && baseline < scroll + height
+}
+
+priv fn feedback_row_count(layout: Layout, scroll: f64, height: f64) -> u64 {
+    if layout.lines.is_empty() || height <= 0.0 { return 0 }
+    let first = fragment_at_y(layout, scroll)
+    let last = fragment_at_y(layout, scroll + height)
+    let count = 0u64
+    let prior = 0u64
+    for i in first..=last {
+        let line: view Fragment = layout.lines[i]
+        if line.row.id == prior || !feedback_on_screen(line, scroll, height) { continue }
+        count += 1
+        prior = line.row.id
+    }
+    count
+}
+
+priv fn feedback_statistics(doc: Buffer, visible: u64) -> str {
+    if !doc.input.ready { return "" }
+    if doc.section && (!doc.at_first || !doc.at_last) {
+        return "전체 미측정 · 화면 ${visible}행"
+    }
+    let rows: view Vec<Row> = doc.input.saved.tree.rows
+    let total = rows.len()
+    let words = if feedback_words(rows) is .Some(n) { "${n}단어" } else { "단어 수 미측정" }
+    "${total}행 · $words · 화면 ${visible}행"
+}
+
+priv fn feedback_note(app: Editor) -> FeedbackNote {
+    let s: view Shell = app.shell
+    let panels = s.panes.len()
+    let size = profile_decimal(s.font, "pt")
+    let mode = if s.theme.writing { "야간 집필" } else if s.night { "다크" } else { "라이트" }
+    let editor = "패널 $panels · $size · $mode"
+    let state = save_indicator(app)
+    let mode_sync = if s.catalog.synced { "서버 동기화" } else { "로컬" }
+    let saved = if !state.visible { "문서 없음" } else if state.failed { "저장 실패" }
+        else if !state.writable { "보기 전용" } else if state.dirty { "저장 대기" } else { "저장됨" }
+    let result = FeedbackNote { editor, sync: "$mode_sync · $saved" }
+    let .Some(index) = selected_index(app) else { return result }
+    if index == 0 || app.locked || app.switching || app.unbound { return result }
+    if app.active == index {
+        let count = if app.docs[index].input.base.filtered_empty { 0u64 }
+                    else { feedback_row_count(app.layout, app.scroll, app.bounds.h) }
+        result.note = feedback_statistics(app.docs[index], count)
+    } else {
+        for sheet in app.others {
+            if sheet.search || sheet.pane != s.active || sheet.tab != current_tab(s) || sheet.index != .Some(index) { continue }
+            let count = feedback_row_count(sheet.layout, sheet.scroll, sheet.bounds.h)
+            result.note = feedback_statistics(app.docs[index], count)
+            break
+        }
+    }
+    result
+}
+
+// Walk only the glyph fragments of the active pane, never backing row text,
+// link destinations, attachment captions or the text in another split.
+priv fn feedback_fragment(line: Fragment, width: f64) -> str {
+    if line.text.len() > 65536 || line.stops.len() < 2 { return "" }
+    let out = std.text.with_capacity(line.text.len())
+    let offset = 0u64
+    for i in 1..line.stops.len() {
+        let left = line.x + line.positions[line.stops[i - 1]]
+        let right = line.x + line.positions[line.stops[i]]
+        let end = std.text.next_grapheme(line.text, offset)
+        let cluster = line.text[offset..end]
+        if std.f64.min(left, right) >= 0.0 && std.f64.max(left, right) <= width &&
+           left != right && !has_tokens(cluster) {
+            out.push(cluster)
+        }
+        offset = end
+    }
+    out
+}
+
+priv fn feedback_excerpt(input: Input, layout: Layout, bounds: Box, scroll: f64) -> str {
+    if !input.ready || input.base.filtered_empty || input.mark.is_some() ||
+       layout.field || layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return "" }
+    let first = fragment_at_y(layout, scroll)
+    let last = fragment_at_y(layout, scroll + bounds.h)
+    let text = std.text.with_capacity(1024)
+    for i in first..=last {
+        let line: view Fragment = layout.lines[i]
+        if !feedback_on_screen(line, scroll, bounds.h) { continue }
+        if line.text.len() > 65536 { return "" }
+        let part = feedback_fragment(line, bounds.w)
+        if part.len() > 65536 - text.len() { return "" }
+        text.push(part)
+        if line.hard_break && i < last {
+            if text.len() == 65536 { return "" }
+            text.push("\n")
+        }
+    }
+    text.trim().clone()
+}
+
+priv fn feedback_visible_text(app: Editor) -> str {
+    if !app.ready || app.locked || app.switching || app.unbound { return "" }
+    let .Some(index) = selected_index(app) else { return "" }
+    if index == 0 { return "" }
+    let doc: view Buffer = app.docs[index]
+    if app.active == index { return feedback_excerpt(doc.input, app.layout, app.bounds, app.scroll) }
+    let tab = current_tab(app.shell)
+    for sheet in app.others {
+        if sheet.search || sheet.pane != app.shell.active || sheet.tab != tab ||
+           sheet.index != .Some(index) || sheet.document != doc.id { continue }
+        if sheet.local is .Some(input) {
+            return feedback_excerpt(input, sheet.layout, sheet.bounds, sheet.scroll)
+        }
+        return feedback_excerpt(doc.input, sheet.layout, sheet.bounds, sheet.scroll)
+    }
+    ""
+}

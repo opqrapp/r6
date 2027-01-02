@@ -4,12 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ./r6-backup
 
-if [[ $# != 2 || ! $1 =~ ^(beta|prod)$ || ! $2 =~ ^(transition|handoff)$ ]]; then
-    echo "usage: install.sh beta|prod transition|handoff" >&2
+if [[ ! ${1-} =~ ^(beta|prod)$ || ! ${2-} =~ ^(transition|handoff)$ ]] ||
+   [[ $# != 2 && ! ( $# == 3 && $2 == handoff && $3 == feedback ) ]]; then
+    echo "usage: install.sh beta|prod transition|handoff [feedback]" >&2
     exit 2
 fi
 channel=$1
 mode=$2
+requested=${3-}
 for file in r6-server r6-sync.service r6-sync.socket r6-data token /etc/r6-google-oauth.json; do
     [[ -f $file && ! -L $file && -s $file ]] || { echo "$file 파일을 확인하세요." >&2; exit 1; }
 done
@@ -35,6 +37,11 @@ targets=("$service" "$socket" "$environment" "$backup" "$data_tool")
 r2_targets=("$base/r2/"{assets.py,backup.py,configure.py,restore.py,setup.sh,install-litestream.sh,litestream.yml}
             /etc/systemd/system/{r6-litestream.service,r6-r2@.service,r6-r2.timer})
 targets+=("${r2_targets[@]}")
+feedback_env=/etc/r6-feedback.env
+feedback_key=/etc/r6-feedback-github.pem
+if [[ $requested == feedback ]]; then
+    targets+=("$feedback_env" "$feedback_key")
+fi
 for target in "${r2_targets[@]}"; do
     file=r2/${target##*/}
     [[ -f $file && ! -L $file && -s $file ]] || { echo "$file 파일을 확인하세요." >&2; exit 1; }
@@ -47,6 +54,67 @@ replace_file() {
     if ! cmp -s "$1" "$2"; then
         install -m "$3" "$1" "$2.next"
         mv -Tf "$2.next" "$2"
+    fi
+}
+
+# Validate the exact bytes we will install. Never evaluate the staged environment.
+prepare_feedback() {
+    python3 -I - "$channel" "$previous" "$feedback_env" "$feedback_key" <<'PYTHON'
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+channel, scratch, env, key = sys.argv[1:]
+invalid = "피드백 설정 파일을 확인하세요."
+
+def read_private(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise SystemExit(invalid) from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            raise SystemExit(invalid)
+        value = stream.read(32769)
+        if not value or len(value) > 32768:
+            raise SystemExit(invalid)
+        return value
+
+for path in (env, key):
+    if os.path.lexists(path + ".next"):
+        raise SystemExit(invalid)
+    if os.path.lexists(path):
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise SystemExit(invalid)
+
+config = read_private("feedback.env")
+pem = read_private("feedback.pem")
+lines = config.removesuffix(b"\n").split(b"\n")
+fields = dict(line.partition(b"=")[::2] for line in lines)
+if len(lines) != 5 or len(fields) != 5:
+    raise SystemExit(invalid)
+for field in (b"R6_FEEDBACK_GITHUB_APP_ID", b"R6_FEEDBACK_GITHUB_INSTALLATION_ID"):
+    value = fields.get(field, b"")
+    if not re.fullmatch(rb"[1-9][0-9]{0,18}", value) or int(value) >= 2**63:
+        raise SystemExit(invalid)
+if (fields.get(b"R6_FEEDBACK_GITHUB_PRIVATE_KEY_FILE") != b"/etc/r6-feedback-github.pem"
+        or fields.get(b"R6_FEEDBACK_ORIGIN") != f"https://r6-{channel}.exe.xyz".encode()
+        or not re.fullmatch(rb"[0-9a-f]{64}", fields.get(b"R6_FEEDBACK_REVIEW_TOKEN", b""))):
+    raise SystemExit(invalid)
+if not re.fullmatch(rb"-----BEGIN ((?:RSA )?PRIVATE KEY)-----\r?\n"
+                    rb"[a-zA-Z0-9+/=\r\n]+-----END \1-----\r?\n?", pem):
+    raise SystemExit(invalid)
+Path(scratch, "feedback.env").write_bytes(config)
+Path(scratch, "feedback.pem").write_bytes(pem)
+PYTHON
+    if ! openssl rsa -in "$previous/feedback.pem" -passin pass: -check -noout >/dev/null 2>&1; then
+        echo '피드백 개인 키를 확인하세요.' >&2
+        exit 1
     fi
 }
 
@@ -111,6 +179,16 @@ verify() {
         echo '서버의 인증 응답을 확인할 수 없습니다.' >&2
         return 1
     fi
+    if [[ ${2-} == feedback ]] && ! awk '
+        tolower($1) == "x-r6-feedback:" {
+            count++
+            if (NF == 2 && $2 ~ /^ready\r?$/) ready++
+        }
+        END { exit !(count == 1 && ready == 1) }
+    ' "$previous/headers"; then
+        echo '새 서버의 피드백 설정을 확인할 수 없습니다.' >&2
+        return 1
+    fi
     systemctl is-active --quiet "$unit"
     if ! running "$1"; then
         echo '실행 중인 서버가 설치한 버전과 다릅니다.' >&2
@@ -150,7 +228,9 @@ finish_install() (
 )
 
 previous=$(mktemp -d /run/r6-sync-XXXXXXXX)
-trap finish_install EXIT
+trap 'trap "" HUP INT TERM; finish_install' EXIT
+trap 'exit 1' HUP INT TERM
+if [[ $requested == feedback ]]; then prepare_feedback; fi
 for target in "${targets[@]}"; do
     if [[ -f $target ]]; then cp -p "$target" "$previous/"; fi
 done
@@ -218,6 +298,14 @@ if [[ $r2_changed == yes ]] || ! cmp -s r6-sync.service "$service" || ! cmp -s r
     systemctl daemon-reload >&2
 fi
 replace_file "$previous/new.env" "$environment" 0600
+if [[ $requested == feedback ]]; then
+    install -m 0600 "$previous/feedback.env" "$feedback_env.next"
+    install -m 0640 "$previous/feedback.pem" "$feedback_key.next"
+    chown root:root "$feedback_env.next"
+    chown root:r6-sync "$feedback_key.next"
+    mv -Tf "$feedback_key.next" "$feedback_key"
+    mv -Tf "$feedback_env.next" "$feedback_env"
+fi
 link_release "$release" current
 if [[ $mode == transition ]]; then
     systemctl start "$socket_unit" "$unit" >&2
@@ -225,7 +313,7 @@ else
     systemctl restart "$unit" >&2
 fi
 systemctl is-active --quiet "$socket_unit"
-verify "$release/r6-server"
+verify "$release/r6-server" "$requested"
 refresh_r2
 if [[ $mode == transition ]]; then systemctl enable "$socket_unit" "$unit" >&2; fi
 rollback=no
