@@ -111,7 +111,9 @@ test "trash reload matches only failed identities and keeps the edited draft thr
     assert trash_toggle(mut t, 1, false) && trash_toggle(mut t, 3, false)
     t.pending = trash_restore_query(mut t, 0)
     trash_finish(mut t, ArchiveResult { failed: [3], message: "부분 실패" })
-    assert t.busy && t.items.is_empty() && t.checked.is_empty()
+    assert t.busy && t.restoring_list && t.items.len() == 4 && t.items[0].key == 2
+    assert t.focus == 3 && t.checked.len() == 1 && t.checked.contains(3) && t.failed.contains(3)
+    assert !trash_toggle(mut t, 2, false) && trash_restore_query(mut t, 0).is_none()
     let row = trash_sample(3, "ABC")
     row.key = 23
     trash_load(mut t, ArchiveResult { items: [trash_sample(18, "ABC"), row.clone()], scopes: t.scopes.clone() })
@@ -131,6 +133,7 @@ test "trash reload matches only failed identities and keeps the edited draft thr
     assert t.focus == 33 && t.editing == 33 && t.name == " 새 이름 " && t.parent == " / "
     t.pending = trash_restore_query(mut t, 33)
     trash_finish(mut t, ArchiveResult { failed: [33], locked: true })
+    assert t.busy && t.items.len() == 1 && t.items[0].key == 33 && t.checked.is_empty()
     trash_load(mut t, ArchiveResult { items: [row], scopes: t.scopes.clone() })
     assert t.editing == 0 && t.checked.is_empty() && t.failed.is_empty()
 }
@@ -257,4 +260,38 @@ test "restoring the active draft keeps other checks and drafts under their new k
     trash_load(mut t, ArchiveResult { items: [first, third], scopes: t.scopes.clone() })
     assert t.checked.len() == 2 && t.checked.contains(11) && t.checked.contains(13)
     assert trash_edit(mut t, 11) && t.name == "다음 초안"
+}
+
+test "restore keeps the next visible row or falls back to the previous row without checking it" {
+    let t = trash_list_fixture()
+    t.filter = "ABC"
+    trash_filter(mut t)
+    assert trash_toggle(mut t, 3, false)
+    t.offset = 1
+    t.pending = trash_restore_query(mut t, 0)
+    trash_finish(mut t, ArchiveResult {})
+    assert t.rows == [0] && t.offset == 0 && t.focus == 1 && t.checked.is_empty()
+    let row = trash_sample(1, "ABC")
+    row.key = 21
+    trash_load(mut t, ArchiveResult { scopes: t.scopes.clone(), items: [row] })
+    assert !t.busy && !t.restoring_list && t.focus == 21 && t.checked.is_empty()
+    assert trash_toggle(mut t, 21, false)
+    t.pending = trash_restore_query(mut t, 0)
+    trash_finish(mut t, ArchiveResult {})
+    assert t.rows.is_empty() && t.busy && t.notice == "목록 확인 중…"
+    trash_load(mut t, ArchiveResult { scopes: t.scopes.clone() })
+    assert !t.busy && t.notice == "검색 결과가 없습니다."
+}
+
+test "restoring the viewport anchor keeps its successor across a reordered reply" {
+    let t = trash_list_fixture()
+    assert trash_toggle(mut t, 2, false)
+    t.offset = 1
+    t.pending = trash_restore_query(mut t, 0)
+    trash_finish(mut t, ArchiveResult {})
+    assert t.busy && t.focus == 3 && t.offset == 1 && t.checked.is_empty()
+    let row = trash_sample(3, "ABC")
+    row.key = 23
+    trash_load(mut t, ArchiveResult { scopes: t.scopes.clone(), items: [row, trash_sample(10, "ABC")] })
+    assert t.offset == 0 && t.focus == 23 && t.checked.is_empty()
 }

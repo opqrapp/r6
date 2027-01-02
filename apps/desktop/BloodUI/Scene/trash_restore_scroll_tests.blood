@@ -1,0 +1,26 @@
+namespace outline
+
+test "refresh after restore preserves the viewport even when focus is far above it" {
+    let app = space_drag_fixture()
+    focus_tool(mut app.shell, TRASH_TOOL)
+    app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
+    assert trash_frame(app).is_some()
+    let t = TrashPanel { open: true, list_focus: true }
+    let before = ArchiveResult { scopes: [ArchiveScope { scope: 0, group: "개인" }] }
+    let after = ArchiveResult { scopes: before.scopes.clone() }
+    for key in 1u64..101u64 {
+        before.items.push(trash_sample(key, "문서 $key"))
+        if key != 1 { after.items.push(ArchiveItem { key: key + 100, ..trash_sample(key, "문서 $key") }) }
+    }
+    trash_load(mut t, move before)
+    assert trash_toggle(mut t, 1, false)
+    t.offset = 50
+    t.pending = trash_restore_query(mut t, 0)
+    trash_finish(mut t, ArchiveResult {})
+    assert t.focus == 2 && t.offset == 49 && t.items[t.rows[t.offset]].key == 51
+    app.shell.trash = move t
+    receive_trash_list(mut app, move after)
+    let list: view TrashPanel = app.shell.trash
+    assert !list.busy && list.focus == 102 && list.checked.is_empty()
+    assert list.offset == 49 && list.items[list.rows[list.offset]].key == 151
+}

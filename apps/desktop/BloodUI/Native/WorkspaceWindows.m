@@ -156,6 +156,16 @@ static void refreshView(HGInputView *view, HGAction op) {
 void syncWorkspaceWindows(HGInputView *source, HGAction op) {
     if (refreshing || !primary || source.sessionHandle != primary.sessionHandle) return;
     uint64_t handle = source.sessionHandle;
+    // The restore receipt has already been painted. Refresh its owner on the
+    // next main queue turn, with the regular timer as a fallback.
+    if (hg_query(handle, HGRestoreRefresh) && hg_query(handle, HGPanelOwner) == source.workspaceID) {
+        __weak HGInputView *owner = source;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            HGInputView *view = owner;
+            if (view.window && view.sessionHandle == handle && hg_query(handle, HGRestoreRefresh) &&
+                hg_query(handle, HGPanelOwner) == view.workspaceID) [view poll];
+        });
+    }
     uint64_t target = hg_query(handle, HGWindowTarget);
     if (target == UINT64_MAX && !detached.count) return;
     if (source.handle) {

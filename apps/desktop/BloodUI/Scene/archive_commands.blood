@@ -78,8 +78,8 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
         receive_trash_list(mut app, move result)
         return true
     }
+    let requested_here = app.archive_surface is .Some(source) && current_archive_surface(app, source)
     if result.refreshAccess {
-        let requested_here = app.archive_surface is .Some(source) && current_archive_surface(app, source)
         refresh_window_access(mut app, true)
         if op == .ArchiveList && requested_here && !app.catalog_stale {
             // The response was filtered using the new grants. An unrelated
@@ -105,11 +105,33 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
         app.archive_next = .None
         if result.message.is_empty() { result.message = "처리 결과를 확인한 뒤 대상을 다시 선택하세요." }
     }
+    if app.shell.trash.open && app.shell.trash.pending is .Some(query) && query.action == "restore" &&
+       !result.switched && result.removed.is_empty() && requested_here &&
+       app.archive_surface is .Some(owner) && owns_archive_surface(app, owner) {
+        app.archive_next = .None
+        app.shell.message = result.message.clone()
+        trash_finish(mut app.shell.trash, result)
+        if result.refreshAccess {
+            discard_restored_rows(mut app.shell.trash)
+            update_archive_surface(mut app)
+        }
+        if !result.locked && result.failed.is_empty() && result.message.is_empty() {
+            app.shell.trash.restored = true
+            app.shell.trash.restored_at = app.motion.now
+        }
+        app.archive_job = .ArchiveList
+        app.restore_refresh = true
+        return true
+    }
     if !refresh_after_archive(mut app, result) {
         result.message.push(" 처리 후 목록을 새로고침하지 못했습니다. 결과를 먼저 확인하세요.")
     }
     app.archive_next = .None
     app.shell.message = result.message.clone()
+    if app.shell.trash.pending is .Some(submitted) && submitted.action == "restore" {
+        // The old surface is no longer eligible for display.
+        close_trash(mut app.shell)
+    }
     // Preserve per-item failures even after a successful catalog refresh.
     update_archive_surface(mut app)
     if app.shell.trash.open {
@@ -131,6 +153,11 @@ priv fn archive_poll_owner(app: Editor, e: Event) -> bool {
 
 priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if archive_poll_owner(app, e) {
+        if app.restore_refresh {
+            refresh_restored_trash(mut app)
+            reflow(mut app)
+            return .Some(true)
+        }
         let (ok, data) = request(.PollArchive, app.window, .None, "")
         if !archive_response(mut app, ok, data) { return .Some(false) }
         reflow(mut app)
@@ -183,6 +210,7 @@ priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64) 
 }
 
 priv fn send_archive_request(mut app: Editor, op: CommandOp, query: str) -> bool needs { Store } {
+    if op == .ArchiveCommit { app.shell.trash.restored = false }
     app.shell.trash.busy = true
     app.panel_owner = app.window
     app.archive_job = op
