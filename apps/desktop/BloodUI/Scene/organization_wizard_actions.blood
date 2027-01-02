@@ -138,12 +138,6 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     if agent_wizard(app.shell.orgTree.wizard) { return agent_wizard_action(mut app, op, a, b) }
     let step = app.shell.orgTree.wizard.step
     let confirm = app.shell.orgTree.wizard.confirm != 0
-    if step == .Members && confirm {
-        if op == .Dismiss { return send_wizard_step(mut app, .CancelAdmin) }
-        if op != .Wizard || b != .None { return false }
-        let .Wizard(action) = a else { return false }
-        return send_wizard_step(mut app, action)
-    }
     if op == .Dismiss {
         if confirm { cancel_wizard_review(mut app); return true }
         return wizard_close(mut app)

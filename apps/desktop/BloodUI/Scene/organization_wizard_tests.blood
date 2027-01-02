@@ -117,13 +117,8 @@ test "organization wizard queues one invite at a time and only resends the faile
         assert app.shell.orgTree.wizard.recipients[0].role == .Member
         assert !invoke(mut app, .Wizard, .Wizard(.InviteAdmin), .Value(3), "")
         assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
-        assert app.shell.orgTree.wizard.confirm == 1 && app.shell.field == .Idle
-        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
-        assert !invoke(mut app, .Wizard, .Wizard(.Remove), .Value(1), "")
-        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
-        assert app.shell.orgTree.wizard.recipients[0].role == .Member && app.shell.field == .InviteEmail
-        assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
-        assert click_directory(mut app, .Wizard, .Wizard(.ConfirmAdmin))
+        assert app.shell.orgTree.wizard.step == .Members && app.shell.field == .InviteEmail
+        assert app.shell.orgTree.wizard.confirm == 0 && !app.panel_pending
         assert app.shell.orgTree.wizard.recipients[0].role == .Admin
         assert app.shell.orgTree.wizard.recipients[1].role == .Member
         assert click_directory(mut app, .Wizard, .Wizard(.Previous))
@@ -223,7 +218,6 @@ test "organization wizard confirms a corrected destination and leaves edits unse
         let app = wizard_members_fixture()
         wizard_add_fixture(mut app, "wrong@example.com")
         assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
-        assert click_directory(mut app, .Wizard, .Wizard(.ConfirmAdmin))
         wizard_submit_fixture(mut app)
         expect_wizard_send(app, "wrong@example.com", .Invite, "", .Admin)
         assert poll_panel(mut app)

@@ -6,10 +6,11 @@ test "wizard actions are local controls with typed arguments" {
     }
     for action in [WizardAction.Name, .Email, .Message, .Next, .Previous, .Add, .Remove, .Create,
                    .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review,
-                   .InviteMember, .InviteAdmin, .ConfirmAdmin, .CancelAdmin,
+                   .InviteMember, .InviteAdmin,
                    .AgentName, .AgentInstructions, .AgentHost, .AgentModel, .AgentKey, .AgentSubmit] {
         assert command_arg(.Wizard, arg_code(.Wizard(action))) == .Wizard(action)
     }
+    assert command_arg(.Wizard, 27) == .Invalid(27) && command_arg(.Wizard, 28) == .Invalid(28)
     assert command_arg(.Wizard, 0) == .Invalid(0) && command_arg(.Wizard, u64.MAX) == .Invalid(u64.MAX)
     assert command_arg(.WizardInvite, 1) == .Invalid(1) && command_option(.WizardInvite, 1) == .Invalid(1)
 }

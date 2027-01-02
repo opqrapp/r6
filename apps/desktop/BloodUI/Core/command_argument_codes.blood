@@ -35,8 +35,6 @@ priv fn arg_code(arg: CommandArg) -> u64 {
             .AgentSubmit => 29
             .InviteMember => 25
             .InviteAdmin => 26
-            .ConfirmAdmin => 27
-            .CancelAdmin => 28
         }
         .MoveCaret => 0
         .ExtendSelection => 1
