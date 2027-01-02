@@ -44,7 +44,13 @@ var accessSchema string
 //go:embed invitation_role.sql
 var invitationRoleSchema string
 
-type Store struct{ db *sql.DB }
+//go:embed workspace_invitations.sql
+var workspaceInvitationsSchema string
+
+type Store struct {
+	db          *sql.DB
+	adminEmails map[string]bool
+}
 
 func Open(root string) (*Store, error) {
 	dir, err := filepath.Abs(filepath.Join(root, "v2"))
@@ -65,7 +71,7 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db}, nil
+	return &Store{db: db}, nil
 }
 
 func migrate(db *sql.DB) error {
@@ -123,7 +129,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(invitationRoleSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 9:
+		if _, err = tx.Exec(workspaceInvitationsSchema); err != nil {
+			return err
+		}
+	case 10:
 	default:
 		return errors.New("unsupported catalog version")
 	}
@@ -182,8 +193,16 @@ func (s *Store) Login(ctx context.Context, sub, email, token string, now, expire
 	if err != nil {
 		return "", err
 	}
+	if err := bindWorkspaceInvitations(ctx, tx, id, now); err != nil {
+		return "", err
+	}
 	// Bind pre-signup invitations once. Login itself never enrolls a member.
 	if sub != "" && email != "" {
+		if s.adminEmails[strings.ToLower(email)] {
+			if err := bindServerAdmin(ctx, tx, email); err != nil {
+				return "", err
+			}
+		}
 		// A newly verified address may have been invited to an organization
 		// this user already belongs to. Do not leave a second route back in.
 		_, err = tx.ExecContext(ctx, `DELETE FROM organization_invitations WHERE email=?1 AND recipient_id IS NULL

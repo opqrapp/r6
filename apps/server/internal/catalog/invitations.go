@@ -9,11 +9,15 @@ import (
 type InvitationRole string
 
 const (
+	InviteViewer InvitationRole = "viewer"
+	InviteEditor InvitationRole = "editor"
 	InviteMember InvitationRole = "member"
 	InviteAdmin  InvitationRole = "admin"
 )
 
 type Invitation struct {
+	WorkspaceID      string         `json:"workspaceID,omitempty"`
+	WorkspaceName    string         `json:"workspaceName,omitempty"`
 	Role             InvitationRole `json:"role"`
 	ID               string         `json:"id"`
 	OrganizationID   string         `json:"organizationID"`
@@ -29,7 +33,7 @@ type Invitation struct {
 // Parameter 1 is the recipient's authenticated ID, or empty for admin views.
 // Only the recipient sees whether accepting would replace direct grants.
 const invitationQuery = `SELECT i.id,o.id,o.name,i.email,` + publicEmail + `,
-        i.role,i.message,i.mail_status,i.created_at,i.expires_at,EXISTS(
+        i.role,i.message,i.mail_status,i.created_at,i.expires_at,'','',EXISTS(
             SELECT 1 FROM grants g JOIN workspaces w ON w.id=g.workspace_id
             WHERE g.user_id=?1 AND w.organization_id=i.organization_id
               AND NOT EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id))
@@ -40,16 +44,17 @@ const invitationQuery = `SELECT i.id,o.id,o.name,i.email,` + publicEmail + `,
 
 // An invitee must still own the same unambiguous verified address, including
 // on a different device or after another sign-in changed a user's email.
-const addressedToActor = ` AND i.recipient_id=?1 AND EXISTS(
+const verifiedRecipient = ` AND i.recipient_id=?1 AND EXISTS(
         SELECT 1 FROM users r WHERE r.id=?1 AND r.email_verified=1 AND i.email=r.email
-        AND NOT EXISTS(SELECT 1 FROM users x WHERE x.email_verified=1 AND i.email=x.email AND x.id<>?1))
-    AND NOT EXISTS(SELECT 1 FROM memberships a WHERE a.organization_id=i.organization_id AND a.user_id=?1)`
+        AND NOT EXISTS(SELECT 1 FROM users x WHERE x.email_verified=1 AND i.email=x.email AND x.id<>?1))`
+
+const addressedToActor = verifiedRecipient + ` AND NOT EXISTS(SELECT 1 FROM memberships a WHERE a.organization_id=i.organization_id AND a.user_id=?1)`
 
 func scanInvitation(row interface{ Scan(...any) error }, now time.Time) (Invitation, error) {
 	var i Invitation
 	var createdAt int64
 	err := row.Scan(&i.ID, &i.OrganizationID, &i.OrganizationName, &i.Email, &i.InviterEmail,
-		&i.Role, &i.Message, &i.MailStatus, &createdAt, &i.ExpiresAt, &i.ReplacesShares)
+		&i.Role, &i.Message, &i.MailStatus, &createdAt, &i.ExpiresAt, &i.WorkspaceID, &i.WorkspaceName, &i.ReplacesShares)
 	// A process interruption after committing the invite must not leave the
 	// UI permanently waiting for a delivery callback.
 	if i.MailStatus == "sending" && createdAt <= now.Add(-2*time.Minute).Unix() {

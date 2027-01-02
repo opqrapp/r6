@@ -7,7 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 )
+
+var ErrUnregisteredEmail = fmt.Errorf("unregistered email: %w", sql.ErrNoRows)
 
 // Existing personal shares carry their workspace-scoped grant ID. Only new
 // invitations resolve an address. Team names are display-only.
@@ -216,6 +219,9 @@ func accessRecipient(ctx context.Context, tx *sql.Tx, source, actor string, entr
 		return id, err
 	}
 	id, err := recipient(ctx, tx, entry.Email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrUnregisteredEmail
+	}
 	if err != nil {
 		return "", err
 	}

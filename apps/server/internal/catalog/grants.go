@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 const MaxGrants = 128
@@ -244,7 +245,10 @@ func (change *GrantChange) putGrant(ctx context.Context, tx *sql.Tx, source, doc
 	snapshot func(string) error) error {
 	var blocked bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM organization_blocks b JOIN workspaces w ON w.organization_id=b.organization_id
-        WHERE w.id=? AND b.user_id=?)`, source, change.UserID).Scan(&blocked)
+        WHERE w.id=?1 AND b.user_id=?2)
+        OR (?3='' AND EXISTS(SELECT 1 FROM workspace_invitations
+            WHERE workspace_id=?1 AND recipient_id=?2 AND expires_at>?4))`,
+		source, change.UserID, document, time.Now().Unix()).Scan(&blocked)
 	if err != nil {
 		return err
 	}
