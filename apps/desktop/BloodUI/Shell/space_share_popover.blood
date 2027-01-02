@@ -48,7 +48,7 @@ priv fn prepare_space_share_rows(mut s: Shell) needs { GlyphMeasure } {
                 content.lines.push(PanelText { value: text.clone(), role: .Body })
             }
         }
-        if !inline { panel_paragraph(mut content, row.detail, .Note, 3) }
+        if !inline { panel_paragraph(mut content, row.detail, .Note, 5) }
         sheet.rows[i].content = move content
     }
     s.space_share = .Some(move sheet)

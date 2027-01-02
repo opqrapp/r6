@@ -145,6 +145,7 @@ static void viewMenu(NSMenu *view) {
     command(view, inspectionTitle(HGInspectUI), @"I", HGInspectUI, HGNoArgument);
     modified(view, inspectionTitle(HGInspectPoint), @"i", HGInspectPoint, HGNoArgument,
              NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
+    command(view, @"로그", @"", HGLogs, HGNoArgument);
     command(view, @"성능 프로파일러", @"", HGProfiler, HGNoArgument);
     command(view, @"뒤로 가기", @"", HGNavigateBack, HGNoArgument);
     command(view, @"앞으로 가기", @"", HGNavigateForward, HGNoArgument);

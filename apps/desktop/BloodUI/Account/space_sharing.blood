@@ -71,16 +71,13 @@ priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, 
     result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), shareKind, op, a: value_arg(handle) })
 }
 
-priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bool = false) -> SpaceSharing needs { HTTP } fails { Issue } {
+priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bool = false,
+                           change: ShareChange = .Existing) -> SpaceSharing needs { HTTP } fails { Issue } {
     if !is_uuid(id) { fail invalid_account() }
     let method = if body.is_empty() { "GET" } else if preview { "POST" } else { "PUT" }
     let bytes = match try account_http(api, method, "workspaces/$id/access", body) {
         .Ok(value) => value
-        .Err(issue) => {
-            if issue.code == 409 { fail Issue { message: "공유 대상이나 권한이 바뀌었습니다. 다시 확인하세요." } }
-            if issue.code == 404 && !body.is_empty() { fail Issue { message: "공유할 계정이나 조직을 확인하세요." } }
-            fail issue
-        }
+        .Err(issue) => { fail space_sharing_error(move issue, if body.is_empty() { .None } else { .Some(change) }) }
     }
     let current = account_decode<SpaceSharing>(bytes)?
     if current.revision.len() != 64 || current.access.len() > 160 { fail invalid_account() }
@@ -285,7 +282,7 @@ priv fn workspace_sharing_panel(key: u64, task: OrganizationTask) -> Organizatio
         .CommitGrant => {
             if edit.preview.is_none() { fail invalid_account() }
             let changes = SpaceSharing { revision: current.revision.clone(), access: space_changes(current, edit)?, preview: edit.preview.clone() }
-            let updated = read_space_sharing(task.api, task.workspace, std.json.encode(changes))?
+            let updated = read_space_sharing(task.api, task.workspace, std.json.encode(changes), false, share_change(edit))?
             space_access_rows(task, profile, updated)
         }
         .ReviewManager | .CommitManager => manage_space(task, profile, current, move edit)?

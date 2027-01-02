@@ -1,0 +1,78 @@
+namespace outline
+
+priv fn log_fixture(id: u64, level: str) -> LogEntry {
+    LogEntry { id, time: "01/01 21:00:44.232", level: level.clone(), area: "공간 공유",
+               source: "서버", method: "POST", status: "HTTP 404", message: "공유 실패", detail: "대상을 찾지 못했습니다." }
+}
+
+test "logs keep the selected event and scroll anchor across snapshots, and reject expired copy targets" {
+    provide { Store, GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell.gallery.active = true
+        app.shell.logs.active = true
+        app.shell.field = .Gallery
+        app.width = 840.0
+        app.height = 584.0
+        let entries = Vec.new<LogEntry>()
+        for i in 0..300 { entries.push(log_fixture(300 - i, "정보")) }
+        assert logs_read(mut app, std.json.encode(entries), 0)
+        assert logs_scroll(mut app, -60.0)
+        let first = app.shell.logs.offset
+        assert first > 0
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame.parts.len() < 30 && frame.scrollbars.len() == 1
+        let .Some(row) = button_at(frame, 120.0, 134.0) else { assert false; return }
+        assert activate_part(mut app, row)
+        assert app.shell.logs.selected == 300 - first
+        let _ = entries.try_remove(299)
+        let .Ok(_) = try entries.insert(0, log_fixture(301, "오류")) else { assert false; return }
+        assert logs_read(mut app, std.json.encode(entries), 0)
+        assert app.shell.logs.selected == 300 - first && app.shell.logs.offset == first + 1
+        let copy_frame = shell_frame(app.shell, app.width, app.height)
+        let .Some(copy) = button_at(copy_frame, 770.0, 510.0) else { assert false; return }
+        assert activate_part(mut app, copy)
+        assert app.effect == .CopyCode && app.payload == log_text(entries[first + 1])
+        let repeated: Vec<LogEntry> = [entries[0].clone(), entries[0].clone()]
+        assert !logs_read(mut app, std.json.encode(repeated), 0)
+        assert app.shell.logs.results.len() == 300
+        assert logs_read(mut app, "[]", 0)
+        assert !activate_part(mut app, copy)
+        assert !activate_part(mut app, row)
+        let empty = shell_frame(app.shell, app.width, app.height)
+        assert empty.parts.len() == 4 && empty.scrollbars.is_empty()
+    }
+}
+
+test "logs filter during Korean composition and directly reveal a requested event even with active filters" {
+    provide { Store, GlyphMeasure } {
+        let h = logs_open()
+        let entries: Vec<LogEntry> = [log_fixture(1, "오류"), log_fixture(2, "경고"), log_fixture(3, "정보")]
+        entries[0].area = "로그인"
+        let json = std.json.encode(entries)
+        assert editor_action(h, command_code(.Resize), 0, 0, 0, 0, 840.0, 584.0, [])
+        assert logs_update(h, std.bytes.of_str(json), 0)
+        assert editor_action(h, command_code(.MouseDown), 1, 0, 0, 0, 164.0, 72.0, [])
+        assert editor_action(h, command_code(.MouseUp), 0, 0, 0, 0, 164.0, 72.0, [])
+        assert editor_action(h, command_code(.Mark), 1, 0, u64.MAX, 0, 0.0, 0.0, std.bytes.of_str("공"))
+        assert logs_update(h, std.bytes.of_str(json), 0)
+        assert std.hot.try_with_box<Editor, bool>(h) { app =>
+            app.docs[0].input.mark.is_some() && app.shell.query == "공" &&
+            app.shell.logs.level == .Warning && app.shell.logs.results == [1u64]
+        } ?? false
+        assert logs_update(h, std.bytes.of_str(json), 1)
+        assert std.hot.try_with_box<Editor, bool>(h) { app =>
+            app.docs[0].input.mark.is_none() && app.shell.query.is_empty() && app.shell.logs.level == .All &&
+            app.shell.logs.selected == 1 && app.shell.logs.results.len() == 3
+        } ?? false
+        assert editor_action(h, command_code(.Insert), 0, 0, u64.MAX, 0, 0.0, 0.0, std.bytes.of_str("http 404"))
+        assert std.hot.try_with_box<Editor, bool>(h) { app => app.shell.logs.results.len() == 3 } ?? false
+        assert logs_update(h, std.bytes.of_str(json), 999)
+        assert std.hot.try_with_box<Editor, bool>(h) { app =>
+            let frame = shell_frame(app.shell, app.width, app.height)
+            for p in frame.parts { if p.op == .Copy || (p.role == LIST_ITEM && p.selected) { return false } }
+            true
+        } ?? false
+        assert gallery_close(h)
+    }
+}

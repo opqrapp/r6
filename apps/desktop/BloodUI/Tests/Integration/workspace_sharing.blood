@@ -160,6 +160,13 @@ priv fn check_workspace_popover(mut b: Backend, f: SyncFixture, active_remote: s
     let opened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
     assert opened.rows[0].title == remote.name && (try fixture_command(opened, .ShareRead)) is .Err(_)
     assert opened.rows[1].title == "추가로 공유한 대상이 없습니다."
+    let missing = fixture_panel(mut b, .Sharing, .WorkspaceRead, fixture_command(opened, .WorkspaceRead)?.a,
+                                "not-registered@example.invalid", key)?
+    assert missing.requestLogID is .Some(logID) && logID > 0
+    assert missing.requestError is .Some(message) && message.contains("Google") && !message.contains("@")
+    assert !b.library.denied.contains(remote.id)
+    opened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert opened.requestLogID.is_none() && opened.rows[1].title == "추가로 공유한 대상이 없습니다."
     let proposal = fixture_panel(mut b, .Sharing, .WorkspaceRead, fixture_command(opened, .WorkspaceRead)?.a, email, key)?
     let commit = fixture_command(proposal, .CommitGrant)?
     assert account_workspaces(viewer, "", false)?.is_empty()

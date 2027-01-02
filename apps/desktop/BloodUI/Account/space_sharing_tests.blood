@@ -17,3 +17,21 @@ test "workspace edits distinguish matching addresses and roles by the grant" {
     let .Ok(swapped) = try space_changes(current, edit) else { assert false; return }
     assert swapped.len() == 2 && swapped[0] == second && swapped[1].grantID.is_none()
 }
+
+test "only a newly addressed recipient gets the Google sign-in hint" {
+    let issue = Issue { message: "기본 조회", code: 404, logID: 733 }
+    let edit = SpaceEdit { revision: "v", command: .ReviewGrant, after: .Some(SpaceRecipient { email: .Some("x@example.invalid") }) }
+    assert share_change(edit) == .Email
+    let email = space_sharing_error(issue.clone(), .Some(share_change(edit)))
+    assert email.message.contains("Google") && email.logID == 733 && email.code == 0
+    edit.after = .Some(SpaceRecipient { organizationID: .Some(ACCOUNT_ALICE) })
+    assert share_change(edit) == .Organization
+    let org = space_sharing_error(issue.clone(), .Some(share_change(edit)))
+    assert org.message.contains("조직") && !org.message.contains("Google") && org.code == 0 && org.logID == 733
+    edit.after = .Some(SpaceRecipient { email: .Some("x@example.invalid"), grantID: .Some(ACCOUNT_BOB) })
+    assert share_change(edit) == .Existing
+    assert space_sharing_error(issue.clone(), .None) == issue
+    issue.code = 409
+    let conflict = space_sharing_error(issue.clone(), .Some(.Email))
+    assert conflict.code == 0 && conflict.logID == 733 && !conflict.message.contains("Google")
+}

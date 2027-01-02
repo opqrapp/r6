@@ -31,7 +31,7 @@ priv enum HostEffect {
     ReplaceFile,
     NewFile,
     ChooseFile,
-    Gallery, Profiler,
+    Gallery, Profiler, Logs,
     InspectUI, InspectPoint,
 }
 
@@ -88,6 +88,7 @@ priv fn host_effect_code(kind: HostEffect) -> u64 {
         .NewFile => command_code(.NewFile)
         .ChooseFile => command_code(.ChooseFile)
         .Profiler => command_code(.Profiler)
+        .Logs => command_code(.Logs)
         .Gallery => command_code(.Gallery)
         .InspectUI => command_code(.InspectUI)
         .InspectPoint => command_code(.InspectPoint)

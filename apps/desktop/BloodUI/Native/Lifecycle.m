@@ -276,6 +276,7 @@ static void reportLaunchIfRequested(uint64_t handle) {
     NSString *payload = [self textForKey:HGTextEffectPayload];
     // An AppKit panel may start a nested event loop. Consume the request first.
     if (!hg_action(self.handle, HGClearEffect, 0, 0, 0, 0, 0, 0, (const uint8_t *)"", 0)) return;
+    if (effect == HGEffectLogs) { showLogs(payload.length ? strtoull(payload.UTF8String, NULL, 10) : 0); return; }
     if (effect == HGEffectCloseWindow) { [self.window performClose:nil]; return; }
 #ifndef R6_RELEASE
     if (dp_find_example_active() && effect != HGEffectProfiler && effect != HGEffectInspectUI && effect != HGEffectInspectPoint &&

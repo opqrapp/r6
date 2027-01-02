@@ -2,6 +2,12 @@ namespace outline
 
 priv fn arg_code(arg: CommandArg) -> u64 {
     match arg {
+        .LogLevel(level) => match level {
+            .All => 1
+            .Error => 2
+            .Warning => 3
+            .Info => 4
+        }
         .Profile(action) => profile_action_code(action)
         .ToggleLive => 8
         .CloseLive => 9

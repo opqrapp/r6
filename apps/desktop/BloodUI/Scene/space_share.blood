@@ -153,6 +153,9 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
     if page.space != target { return true }
     page.pending = reply.pending
     page.rows = move reply.rows
+    if !page.pending && reply.requestError.is_some() && reply.requestLogID is .Some(id) && id != 0 {
+        page.rows.push(PanelRow { title: "로그 보기", op: .Logs, a: value_arg(id) })
+    }
     page.offset = 0.0
     page.error = ""
     app.shell.controls.active = true
@@ -197,6 +200,7 @@ priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: Co
         |mut host, move effect| {
             match effect {
                 .Finish(done) => .Finish(done)
+                .ShowLog(id) => .Finish(set_effect(mut host, .Logs, std.text.show(id)))
                 .Request { command, target, text } => .Finish(request_space_share(mut host, command, target, text))
             }
         })
@@ -211,6 +215,7 @@ priv enum SpaceShareMsg {
 
 priv enum SpaceShareEffect {
     Finish(bool)
+    ShowLog(u64)
     Request { command: CommandOp, target: u64, text: str }
 }
 
@@ -231,6 +236,12 @@ priv fn update_space_share(mut s: Shell, move msg: SpaceShareMsg) -> SpaceShareE
         }
         .Refresh => .Request { command: .Idle, target: 0, text: "" }
         .Row(hit) => {
+            if hit.op == .Logs && hit.b == .None && hit.a is .Value(id) {
+                for row in page.rows {
+                    if row.op == .Logs && row.a == hit.a { return .ShowLog(id) }
+                }
+                return .Finish(false)
+            }
             if page.mode != .Manage { return .Finish(false) }
             let op = hit.op
             if !space_edit_op(op) && !space_share_input(op) && op != .WorkspaceAccess { return .Finish(false) }

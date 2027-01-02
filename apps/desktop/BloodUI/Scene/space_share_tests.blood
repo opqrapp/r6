@@ -262,3 +262,43 @@ test "a member popover applies the verified role to the editor and tree before t
         }
     }
 }
+
+test "the share error keeps its complete hint and opens only its own request log" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        let issue = space_sharing_error(Issue { message: "", code: 404, logID: 733 }, .Some(.Email))
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(remote_error(issue))
+        assert invoke(mut app, .ShareSpace, .None, .Value(12), "")
+        let .Some(page) = app.shell.space_share else { assert false; return }
+        let hint = ""
+        for line in page.rows[0].content.lines {
+            if line.role == .Note { hint = "$hint${line.value}" }
+        }
+        assert hint == issue.message
+        assert !invoke(mut app, .Logs, .Value(734), .None, "")
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let button = update_test_button(frame, .Logs)
+        assert button.enabled && button.label == "로그 보기"
+        assert activate_part(mut app, button)
+        assert app.effect == .Logs && app.payload == "733" && app.shell.space_share.is_some()
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(remote_error(stale_share_target()))
+        assert invoke(mut app, .Refresh, .None, .None, "")
+        assert !invoke(mut app, .Logs, .Value(733), .None, "") && StoreScript.finish() == 0
+    }
+}
+
+test "the logs palette entry opens the general log without a request target" {
+    provide { Store, GlyphMeasure } {
+        let app = window_organization_app()
+        assert command_op(command_code(.Logs)) == .Some(.Logs)
+        assert command_arg(.Logs, 1) == .Invalid(1)
+        assert shortcut_category(.Logs, .None) == "보기" && shortcut_id(.Logs, .None) == "view.logs"
+        assert shell_command(mut app.shell, .Palette, .None, .None)
+        app.shell.query = "로그"
+        assert submit_field(mut app)
+        assert app.effect == .Logs && app.payload == "0"
+    }
+}

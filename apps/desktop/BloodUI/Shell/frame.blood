@@ -104,6 +104,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     let f = control_frame(shell)
     match v.page {
         .Empty => return f
+        .Logs => logs_frame(mut f, shell, width, height)
         .Profile => profile_frame(mut f, shell.profile, width, height)
         .Gallery => gallery_frame(mut f, shell, width, height)
         .File => {

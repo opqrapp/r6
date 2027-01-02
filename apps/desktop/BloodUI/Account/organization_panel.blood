@@ -33,7 +33,8 @@ priv fn remote_rows(move rows: Vec<PanelRow>, pending: bool = false) -> str {
 priv fn remote_error(issue: Issue) -> str {
     let rows: Vec<PanelRow> = [PanelRow { title: "요청을 완료하지 못했습니다.", detail: issue.message.clone() },
                                PanelRow { title: "다시 읽기", op: .Refresh }]
-    std.json.encode(PanelState { requestError: .Some(issue.message.clone()), rows })
+    let requestLogID: Option<u64> = if issue.logID == 0 { .None } else { .Some(issue.logID) }
+    std.json.encode(PanelState { requestError: .Some(issue.message.clone()), requestLogID, rows })
 }
 
 priv fn organization_item(b: Backend, space: Workspace, document: u64) -> WorkspaceEntry needs { SQLite } fails { Issue } {

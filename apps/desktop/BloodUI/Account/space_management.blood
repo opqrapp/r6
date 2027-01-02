@@ -106,7 +106,7 @@ priv fn management_offers(mut result: OrganizationResult, api: AccountAPI, profi
 priv fn send_management(api: AccountAPI, space: str, input: ManagementInput) needs { HTTP } fails { Issue } {
     if !is_uuid(space) || !is_uuid(input.organizationID) { fail invalid_account() }
     if (try account_http(api, "POST", "workspaces/$space/management", std.json.encode(input))) is .Err(problem) {
-        if problem.code == 409 { fail Issue { message: "관리자와 공유·게시 상태를 다시 확인하세요. 개인 탭 웹 게시는 먼저 중단하세요." } }
+        if problem.code == 409 { fail Issue { logID: problem.logID, message: "관리자와 공유·게시 상태를 다시 확인하세요. 개인 탭 웹 게시는 먼저 중단하세요." } }
         fail problem.clone()
     }
 }

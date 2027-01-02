@@ -38,6 +38,7 @@ priv struct Shell {
     update: UpdateIndicator = UpdateIndicator {}
     update_open: bool = false
     update_settings: Option<UpdateSession> = .None
+    logs: LogViewer = LogViewer {}
     profile: Profile = Profile {}
     live: LivePerformance = LivePerformance {}
     live_press: Option<Hit> = .None

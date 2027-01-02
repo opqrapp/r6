@@ -157,6 +157,7 @@ void syncWorkspaceWindows(HGInputView *view, HGAction op);
 @end
 
 void showComponentGallery(void);
+void showLogs(uint64_t target);
 void showProfiler(HGInputView *source);
 void installWorkspaceChrome(NSWindow *window, HGInputView *editor);
 @interface HGInputView (Appearance)
