@@ -22,7 +22,7 @@ if [[ ${1:-} == --test ]]; then
     files=("$ui"/Native/{Measure,ShortcutStorage,FindText,DocumentImages,Updates,ChannelStorage,AccountStorage,LoginListener}.m
            "$ui"/Native/{FormattedPaste,MarkdownPaste,MarkdownCode,HTMLPaste,PasteboardText}.m
            "$ui"/Native/{PasteLinks,PasteLinkScanner,PasteParagraphs}.m
-           "$ui"/Native/{LocalLinksStore,LocalLinks,SessionSheets,TextScrollHost,Profiler,ProfilerStore}.m
+           "$ui"/Native/{LocalLinksStore,LocalLinks,SessionSheets,TextScrollHost,Profiler,ProfilerStore,LiveFrames}.m
            "$ui"/Tests/*.m)
     # Keep the standalone test process and its working directory isolated
     # from the development app, bundled resources and local workspace.
@@ -31,6 +31,7 @@ if [[ ${1:-} == --test ]]; then
     binary="$test_dir/service-tests"
 else
     files=("$ui"/Native/*.m "$ui"/Metal/*.m)
+    stage_observed_renderer "$mac/metal_mac.m" "$out/HGMetalObserved.inc"
     objects+=("$out/renderer.o")
     binary=.build/r6
     if [[ $mode != dev ]]; then

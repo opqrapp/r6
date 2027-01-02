@@ -1,6 +1,8 @@
 #import "Profiler/Storage.h"
 #import <assert.h>
 
+extern void testLiveFrames(void);
+
 static int rowCount(sqlite3 *db) {
     sqlite3_stmt *s = NULL;
     assert(sqlite3_prepare_v2(db, "SELECT count(*) FROM samples", -1, &s, NULL) == SQLITE_OK);
@@ -11,7 +13,10 @@ static int rowCount(sqlite3 *db) {
 }
 
 void testProfiler(void) {
+    testLiveFrames();
     HGProfilerReading live;
+    assert(HGReadProcessUsage(&live));
+    assert(live.uptime > 0 && live.footprint && !live.heap);
     assert(HGReadProcess(&live));
     assert(live.uptime > 0 && live.time > 0 && live.heap && live.resident && live.footprint);
     NSFileManager *manager = NSFileManager.defaultManager;
@@ -30,6 +35,8 @@ void testProfiler(void) {
         .footprint = 100, .resident = 300, .heap = 50, .counters = {.sent = 50, .received = 14, .editor = 10}};
     HGProfilerReading last = {.uptime = 20, .cpuSeconds = 11, .time = now,
         .footprint = 200, .resident = 200, .heap = 90, .counters = {.sent = 52, .received = 27, .editor = 4}};
+    assert(HGCPUPercent(first, first) < 0 && HGCPUPercent(second, first) < 0);
+    assert(HGCPUPercent(first, second) == 200 && HGCPUPercent(second, last) == 20);
     assert(!HGWriteInterval(db, first, first));
     assert(HGWriteInterval(db, first, second));
     assert(HGWriteInterval(db, second, last));

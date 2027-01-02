@@ -43,8 +43,8 @@ static uint64_t increase(uint64_t before, uint64_t after) {
 
 BOOL HGWriteInterval(sqlite3 *db, HGProfilerReading before, HGProfilerReading after) {
     double elapsed = after.uptime - before.uptime;
-    double cpu = after.cpuSeconds - before.cpuSeconds;
-    if (!db || !(elapsed > 0) || !(cpu >= 0) || !isfinite(after.time)) return NO;
+    double cpu = HGCPUPercent(before, after);
+    if (!db || cpu < 0 || !isfinite(after.time)) return NO;
     uint64_t sent = increase(before.counters.sent, after.counters.sent);
     uint64_t received = increase(before.counters.received, after.counters.received);
     if (sent > INT64_MAX || received > INT64_MAX || after.counters.editor > INT64_MAX ||
@@ -55,7 +55,7 @@ BOOL HGWriteInterval(sqlite3 *db, HGProfilerReading before, HGProfilerReading af
     BOOL ok = expire(db, after.time) && sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK &&
               sqlite3_bind_double(s, 1, after.time) == SQLITE_OK &&
               sqlite3_bind_double(s, 2, elapsed) == SQLITE_OK &&
-              sqlite3_bind_double(s, 3, 100 * cpu / elapsed) == SQLITE_OK &&
+              sqlite3_bind_double(s, 3, cpu) == SQLITE_OK &&
               sqlite3_bind_int64(s, 4, after.footprint) == SQLITE_OK &&
               sqlite3_bind_int64(s, 5, after.resident) == SQLITE_OK &&
               sqlite3_bind_int64(s, 6, after.heap) == SQLITE_OK &&

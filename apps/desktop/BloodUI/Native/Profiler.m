@@ -3,14 +3,13 @@
 #import <malloc/malloc.h>
 #import <sys/resource.h>
 
-BOOL HGReadProcess(HGProfilerReading *reading) {
+// Only the five-second history needs heap traversal and persisted counters.
+BOOL HGReadProcessUsage(HGProfilerReading *reading) {
     task_vm_info_data_t vm = {0};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     struct rusage usage;
     if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) != KERN_SUCCESS ||
         count < TASK_VM_INFO_REV1_COUNT || getrusage(RUSAGE_SELF, &usage) != 0) return NO;
-    malloc_statistics_t heap = {0};
-    malloc_zone_statistics(NULL, &heap);
     *reading = (HGProfilerReading){
         .time = NSDate.date.timeIntervalSince1970,
         .uptime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9,
@@ -18,10 +17,25 @@ BOOL HGReadProcess(HGProfilerReading *reading) {
                       usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1e6,
         .footprint = vm.phys_footprint,
         .resident = vm.resident_size,
-        .heap = heap.size_in_use,
-        .counters = HGReadProfilerCounters(),
     };
     return YES;
+}
+
+BOOL HGReadProcess(HGProfilerReading *reading) {
+    if (!HGReadProcessUsage(reading)) return NO;
+    malloc_statistics_t heap = {0};
+    malloc_zone_statistics(NULL, &heap);
+    reading->heap = heap.size_in_use;
+    reading->counters = HGReadProfilerCounters();
+    return YES;
+}
+
+double HGCPUPercent(HGProfilerReading before, HGProfilerReading after) {
+    double elapsed = after.uptime - before.uptime;
+    double cpu = after.cpuSeconds - before.cpuSeconds;
+    if (!(elapsed > 0) || !(cpu >= 0)) return -1;
+    double percent = 100 * cpu / elapsed;
+    return isfinite(percent) ? percent : -1;
 }
 
 // All mutable state belongs to the same serial queue, including shutdown.
