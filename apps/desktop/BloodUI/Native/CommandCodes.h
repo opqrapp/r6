@@ -397,6 +397,7 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGOpenPanePublication = 979,
     HGBodyThumb = 980,
     HGSheetThumb = 981,
+    HGToggleNameNotice = 982,
     HGShortcutThumb = 983,
     HGInspectUI = 984,
     HGInspectPoint = 985,

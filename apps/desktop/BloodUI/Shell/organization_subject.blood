@@ -106,8 +106,9 @@ priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
         caption(mut f, area(x, r.y, width, r.h), name, 11.0, BROWSE_INK, false, false)
     } else {
         let note = if measured { row.content.lines[1].value.clone() } else { transfer_label(detail, width, 10.0) }
-        caption(mut f, area(x, r.y + 4.0, width, 16.0), name, 11.0, BROWSE_INK, false, false)
-        caption(mut f, area(x, r.y + 20.0, width, 16.0), note, 10.0, BROWSE_NOTE, false, false)
+        let y = r.y + (r.h - 32.0) * 0.5
+        caption(mut f, area(x, y, width, 16.0), name, 11.0, BROWSE_INK, false, false)
+        caption(mut f, area(x, y + 16.0, width, 16.0), note, 10.0, BROWSE_NOTE, false, false)
         label.push(" · $detail")
     }
     if menu && node.kind == .Member {

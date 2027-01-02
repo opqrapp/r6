@@ -10,22 +10,32 @@ priv enum EntryNameEffect {
 }
 
 priv fn entry_name_update(mut s: Shell, msg: EntryNameMsg, text: str) -> EntryNameEffect {
+    s.name_notice.folded = false
     if msg is .Saved(ok) {
         if ok { dismiss_field(mut s) }
-        else { s.name_error = std.mem.take(mut s.message) }
+        else {
+            s.name_error = std.mem.take(mut s.message)
+            if s.name_error.is_empty() || s.name_error == invalid_entry().message {
+                s.name_error = "이름을 저장할 수 없어요. 이름과 저장할 위치를 확인하세요."
+            }
+        }
         return .Finish(ok)
     }
     let target = s.target
     let op = s.field
     if !editing_name(s) { return .Finish(false) }
-    if text.is_empty() { s.name_error = "이름을 입력하세요."; return .Finish(false) }
+    if text.trim().is_empty() { s.name_error = EMPTY_NAME; return .Finish(false) }
     if (op == .NewDocument || op == .NewCollection) &&
        (s.name_space != bound_space(s.catalog) || !can_create_entry(s, op, target)) {
         s.name_error = "생성 위치와 권한을 확인하세요."
         return .Finish(false)
     }
-    if s.rename.is_some() && !valid_document_rename(s) {
-        s.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
+    if op == .Rename && !valid_entry_rename(s) {
+        s.name_error = "항목이나 권한이 바뀌었습니다. 다시 열어 주세요."
+        return .Finish(false)
+    }
+    if !workspace_valid_name(text) {
+        s.name_error = "사용할 수 없는 이름이에요. 경로 구분자나 제어 문자를 빼고 다른 이름을 입력하세요."
         return .Finish(false)
     }
     let action: StoreOp = match op {
@@ -40,6 +50,7 @@ priv fn entry_name_update(mut s: Shell, msg: EntryNameMsg, text: str) -> EntryNa
 priv fn submit_entry_name(mut app: Editor, text: str) -> bool needs { Store } {
     if app.docs[0].input.mark.is_some() { return false }
     let op = app.shell.field
+    if op == .Rename && (app.active != 0 || app.bounds.w <= 0.0 || app.bounds.h <= 0.0) { return false }
     let parent = app.shell.target
     let saved = deskui.dispatch_panel(mut app, EntryNameMsg.Submit,
         |mut host, move msg| entry_name_update(mut host.shell, msg, text),

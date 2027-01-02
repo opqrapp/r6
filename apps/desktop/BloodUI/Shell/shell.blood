@@ -43,7 +43,6 @@ priv struct Shell {
     menu: PaneMenu = PaneMenu {}
     account_menu: AccountPage = .Closed
     account_key: str = ""
-    account_draft: str = ""
     account_error: str = ""
     settings_hint_width: f64 = 16.0
     mode_hint_width: f64 = 48.0
@@ -123,7 +122,8 @@ priv struct Shell {
     name_error: str = ""
     name_space: u64 = 0
     private_source: u64 = 0
-    rename: Option<DocumentRename> = .None
+    name_notice: NameNotice = NameNotice {}
+    rename: Option<EntryRename> = .None
     night: bool = false
     theme: Theme = Theme {}
     held: Option<Part> = .None

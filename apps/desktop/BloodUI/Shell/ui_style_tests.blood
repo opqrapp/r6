@@ -31,7 +31,8 @@ test "settings skip the retired style section and reject its native arguments" {
         f.group = 16
         settings_list(mut f, s, area(0.0, 0.0, 160.0, 540.0))
         let assert .Some(index) = focus_index(f.parts, ControlStop { group: 16, op: .ChooseFont, a: .FontSettings, b: .Settings })
-        let next: view Part = f.parts[index + 1]
+        assert f.parts[index + 1].a == .SpacingMenu
+        let next: view Part = f.parts[index + 2]
         assert next.a == if synced { .WorkspaceSection } else { .AppSection }
         for p in f.parts { assert p.role != RADIO && p.label != "UI 스타일" }
     }

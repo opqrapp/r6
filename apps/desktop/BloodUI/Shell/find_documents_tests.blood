@@ -16,7 +16,7 @@ test "global search groups occurrences by document and keeps each accessible sou
     assert document_search_count(s.find) == "1 / 2"
     let frame = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(frame, 3) else { assert false; return }
-    let step = FIND_RESULT_HEIGHT
+    let step = s.theme.spacing.row_height(.Search)
     let top = panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT
     let assert .Some(first) = shell_hit(frame, panel.x + 25.0, top + step + 4.0)
     assert first.op == .FindResult && first.a == .None && first.rect.h == step
@@ -149,7 +149,7 @@ test "small docks fit search controls and one result even with active filters an
     let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
     assert close.op == .Sidebar && close.a == .Search && close.b == .HideTool
     let .Some(first) = shell_hit(frame, panel.x + PANEL_TEXT_X, panel.y + 146.0) else { assert false; return }
-    assert first.op == .FindResult && first.rect.h == FIND_RESULT_HEIGHT
+    assert first.op == .FindResult && first.rect.h == s.theme.spacing.row_height(.Search)
     assert frame_draws(frame, "오늘 산책") && !frame_draws(frame, "개인 › 운동")
     assert first.rect.y + first.rect.h <= panel.y + panel.h
 }
@@ -168,7 +168,7 @@ test "search history wheel reaches the last recent entry across both group headi
             search_history(mut app.shell.find)
             let frame = shell_frame(app.shell, app.width, app.height)
             let assert .Some(panel) = tool_rect(frame, 3)
-            let height = navigation_height(style)
+            let height = app.shell.theme.spacing.row_height(.Browse)
             let top = panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
             let count = std.f64.floor((panel.y + panel.h - top) / height).to_u64()
             assert count >= 2 && count < 15 && frame.panel_limits[3] == 15 - count

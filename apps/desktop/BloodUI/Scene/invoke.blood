@@ -14,6 +14,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         return ok
     }
     if update_invocation(mut app, op, a) is .Some(done) { return done }
+    if op == .Setting && (a == .SpacingMenu || a is .SetSpacing(_)) {
+        return b == .None && spacing_command(mut app, a)
+    }
     if is_navigation_button(op) { return navigate_visit(mut app, op == .NavigateBack, arg_value(a)) }
     let finding = document_finding(app.shell)
     let find = decode_document_find(finding, op, a, b)
@@ -63,7 +66,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         pin_preview(mut app.shell, tab)
     }
     if app.shell.field != field || (op == .Submit && field == .EditReplacement) || op == .Rename || op == .NewDocument || op == .NewCollection ||
-       (ok && organization_field(app.shell.field) && (organization_field(op) || op == .OrganizationResume)) ||
+       (ok && organization_field(app.shell.field) && organization_field(op)) ||
        (op == .Search && app.shell.field == .Search) ||
        ((opening || find == .Some(DocumentFindCommand.FocusFind) || find == .Some(DocumentFindCommand.FocusReplace)) &&
         document_finding(app.shell)) {
@@ -85,7 +88,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     // Escape restores the document viewport, even when its caret is offscreen.
     if returning && app.shell.catalog.activeOrganization == arg_value(a) { return ok }
     if organization_field(field) && app.shell.field == .Idle { return ok }
-    if stay || ((publication_input(field) || field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
+    if stay || ((publication_input(field) || field == .Search || field == .Rename || field == .RenameWorkspace || field == .CreateWorkspace) && op == .Dismiss) { return ok }
     if keep_selection || field != app.shell.field || before != app.shell.catalog.selected ||
        op == .Submit || op == .AttachFile || op == .InsertImage || is_editor_reveal_op(op) || is_editor_op(op) { reveal(mut app) }
     ok

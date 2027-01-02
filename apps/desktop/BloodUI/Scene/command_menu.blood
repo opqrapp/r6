@@ -27,7 +27,7 @@ priv fn present_command_menu(mut app: Editor, move rows: Vec<PaneItem>, anchor: 
     }
     let menu = PaneMenu {
         mode: .PaneItem, owner: app.shell.active, tab: current_tab(app.shell), command: .Some(move source),
-        context: .Some(anchor), main: PaneList { rows, style: app.shell.theme.style }
+        context: .Some(anchor), main: PaneList { rows, style: app.shell.theme.style, spacing: app.shell.theme.spacing }
     }
     if app.shell.controls.active { menu.opener = .Some(app.shell.controls.stop) }
     for i in 0..menu.main.rows.len() {
@@ -64,7 +64,8 @@ priv fn command_menu_anchor(app: Editor, trigger: CommandOp, arg: CommandArg, op
 priv fn apply_menu_command(mut app: Editor, row: PaneItem) -> bool needs { Store, GlyphMeasure } {
     let anchor = app.shell.menu.context
     let opener = app.shell.menu.opener
-    close_pane_menu(mut app.shell)
+    if row.op == .Setting && row.a is .SetSpacing(_) { cancel_pane_menu(mut app.shell) }
+    else { close_pane_menu(mut app.shell) }
     let ok = match row.op {
         .Cut => set_effect(mut app, .CutFiles, "")
         .Copy => set_effect(mut app, .CopyFiles, "")

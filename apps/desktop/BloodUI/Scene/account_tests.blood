@@ -1,6 +1,6 @@
 namespace outline
 
-test "account profile drafts survive blur but never cancel or an account change" {
+test "account name blur discards the draft and never changes another account" {
     let s = shell_fixture()
     assert account_page(mut s, .AccountMenu) && !current_account(s)
     assert !account_page(mut s, .EditProfile) && !account_page(mut s, .ConfirmLogout)
@@ -10,22 +10,19 @@ test "account profile drafts survive blur but never cancel or an account change"
     assert current_account(s) && account_page(mut s, .EditProfile)
     assert s.field == .DisplayName && s.query == "파도"
     let f = shell_frame(s, 1120.0, 744.0)
-    assert f.field.is_some() && f.parts.len() == 3
-    assert f.parts[1].op == .Submit && f.parts[1].enabled
-    s.query = "   "
-    assert !shell_frame(s, 1120.0, 744.0).parts[1].enabled
+    assert f.field.is_some() && f.parts.len() == 1 && f.parts[0].a == .AccountBack
     s.query = "  한글  "
-    close_account(mut s, true)
+    close_account(mut s)
     assert s.field == .Idle && s.account_menu == .Closed
     assert account_page(mut s, .AccountMenu) && account_page(mut s, .EditProfile)
-    assert s.query == "한글" && account_page(mut s, .AccountBack)
-    assert s.account_draft.is_empty() && s.catalog.badge.name == "파도"
+    assert s.query == "파도" && account_page(mut s, .AccountBack)
+    assert s.catalog.badge.name == "파도"
     assert account_page(mut s, .EditProfile)
     s.query = "새 이름"
-    close_account(mut s, true)
+    close_account(mut s)
     s.catalog.badge.key = "second"
     assert !current_account(s)
-    assert account_page(mut s, .AccountMenu) && s.account_draft.is_empty()
+    assert account_page(mut s, .AccountMenu)
 }
 
 test "sign out is a separate confirmation and the back and cancel rows have independent focus" {
@@ -153,5 +150,53 @@ test "the right shortcut panel passes account clicks through to the window" {
         assert app.shell.account_menu == .Home
         assert dispatch(mut app, pointer_at(.MouseDown, x, 20.0), "")
         assert app.shell.account_menu == .Closed && tool_visible(app.shell, SHORTCUT_TOOL)
+    }
+}
+
+test "account name vertical arrows edit only the profile before and after a rejected save" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for direction in [CommandArg.VisualUp, .VisualDown] {
+            for mode in [CommandArg.MoveCaret, .ExtendSelection] {
+                let app = undo_editor(["본문 선택"], 1)
+                assert move_input(mut app.docs[1].input, 4, .ExtendSelection)
+                let before = app.docs[1].input.saved.selection
+                app.shell.catalog.account = "first@example.invalid"
+                app.shell.catalog.badge = AccountBadge { key: "first", name: "파도", portrait: 1 }
+                assert invoke(mut app, .Account, .AccountMenu, .None, "")
+                assert invoke(mut app, .Account, .EditProfile, .None, "")
+                let insert = body_event(.Insert, 0, 0, u64.MAX)
+                let enter = body_event(.Newline, 0, 0, 0)
+                for retry in [false, true] {
+                    if retry {
+                        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+                        assert dispatch(mut app, insert, "파도")
+                    }
+                    assert move_input(mut app.docs[0].input, 1, .MoveCaret)
+                    assert dispatch(mut app, motion_event(.VisualMove, direction, mode), "")
+                    assert app.active == 0 && app.shell.field == .DisplayName && app.shell.account_menu == .Profile
+                    assert dispatch(mut app, insert, if retry { "달" } else { "별" })
+                    let prefix = if direction == .VisualUp && mode == .ExtendSelection { "" } else { "파" }
+                    let suffix = if direction == .VisualDown && mode == .ExtendSelection { "" } else { "도" }
+                    let symbol = if retry { "달" } else { "별" }
+                    let name = if mode == .ExtendSelection { "$prefix$symbol$suffix" }
+                               else if direction == .VisualUp { "${symbol}파도" } else { "파도$symbol" }
+                    assert app.shell.query == name && app.docs[0].input.base.text == name
+                    assert app.docs[1].input.base.text == "본문 선택" && app.docs[1].input.saved.selection == before
+                    expect_store(.SetDisplayName, 0, .None, std.json.encode(NameChange { key: "first", name: name.clone() }))
+                    if !retry {
+                        reply_store("이름을 저장하지 못했습니다.", true)
+                        assert !dispatch(mut app, enter, "") && !app.shell.account_error.is_empty()
+                        assert dispatch(mut app, motion_event(.ControlKey, .ControlMenu), "")
+                        assert app.shell.name_notice.folded && app.shell.field == .DisplayName
+                    } else {
+                        reply_store(std.json.encode(AccountBadge { key: "first", name: name.clone() }))
+                        assert dispatch(mut app, enter, "") && app.shell.catalog.badge.name == name
+                        assert app.docs[1].input.base.text == "본문 선택" && app.docs[1].input.saved.selection == before
+                    }
+                }
+            }
+        }
+        assert StoreScript.finish() == 0
     }
 }

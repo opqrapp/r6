@@ -205,6 +205,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 }
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    prepare_name_notice(mut app.shell)
     reconcile_space_share(mut app.shell)
     prepare_space_share_rows(mut app.shell)
     reconcile_trash(mut app)
@@ -243,7 +244,10 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
         prepare_invite_address(mut app.shell.orgTree.wizard, app.width)
     }
     let frame = shell_frame(app.shell, app.width, app.height)
+    if frame.workspace_edit_start is .Some(start) { app.shell.offset = start }
     prepare_tab_titles(mut app.shell, frame)
+    // Newly revealed titles can resize the tab and shift the inline field.
+    if frame.rename_on_tab { frame.field = shell_frame(app.shell, app.width, app.height).field }
     prepare_publication_path(mut app.shell, frame)
     prepare_panel_text(mut app.shell, frame)
     mark_following(mut app)

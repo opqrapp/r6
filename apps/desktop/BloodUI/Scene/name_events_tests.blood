@@ -1,0 +1,141 @@
+namespace outline
+
+test "inline rename discards a draft on Escape, Tab, Shift Tab, outside press and window blur" {
+    provide { Store, GlyphMeasure } {
+        for id in [1u64, 2, 4] {
+            for event in [body_event(.Cancel, 0, 0, 0), body_event(.Tab, 0, 0, 0),
+                          organization_event(.Tab, .BackTab, 0.0, 0.0),
+                          organization_event(.MouseDown, .None, 800.0, 460.0), body_event(.Focus, 0, 0, 0)] {
+                let app = undo_editor(["원고"], 1)
+                assert invoke(mut app, .Rename, value_arg(id), .None, "")
+                let original = app.shell.query.clone()
+                let frame = shell_frame(app.shell, app.width, app.height)
+                assert frame.field.is_some() && !frame_hits(frame, .Submit) && !frame_hits(frame, .Dismiss)
+                app.shell.query = "수정 중"
+                app.docs[0].input = field_input(app.shell.query)
+                assert !dispatch(mut app, body_event(.Submit, 0, 0, 0), "")
+                assert dispatch(mut app, event, "")
+                assert app.shell.field == .Idle && app.shell.drafts.is_empty() && app.active == 1
+                assert show_field(mut app.shell, .Rename, id) && app.shell.query == original
+            }
+        }
+    }
+}
+
+test "inline rename keeps IME, error, focus and row geometry in sync without saving" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["원고"], 1)
+        assert invoke(mut app, .Rename, .Value(1), .None, "")
+        let before = shell_frame(app.shell, app.width, app.height)
+        app.docs[0].input = field_input("   ")
+        app.shell.query = "   "
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        let failed = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(box) = failed.name_box
+        let assert .Some(icon) = failed.name_warning
+        assert row_hit(failed, 2) == row_hit(before, 2) && app.active == 0
+        let selection = app.docs[0].input.saved.selection
+        assert dispatch(mut app, organization_event(.MouseDown, .None, box.x + 4.0, box.y + 4.0), "")
+        assert dispatch(mut app, organization_event(.MouseDown, .None, icon.x + 4.0, icon.y + 4.0), "")
+        assert app.shell.name_notice.folded && app.docs[0].input.saved.selection == selection
+        assert shell_frame(app.shell, app.width, app.height).name_box.is_none()
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !app.shell.name_notice.folded && app.shell.name_error == EMPTY_NAME
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        assert app.shell.name_error == EMPTY_NAME && app.docs[0].input.mark.is_some()
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.docs[0].input.mark.is_none() && app.shell.field == .Rename && app.shell.name_error.is_empty()
+    }
+}
+
+test "inline rename rechecks the folder identity and permission before submitting" {
+    let s = tree_shell_fixture()
+    assert show_field(mut s, .Rename, 1)
+    s.catalog.spaces[0].canOrganize = false
+    assert entry_name_update(mut s, .Submit, "초안") is .Finish(false)
+    update_name_problem(mut s, "수정")
+    assert !s.name_error.is_empty()
+    s.catalog.spaces[0].canOrganize = true
+    s.catalog.entries[1].name = "다른 창에서 수정"
+    assert entry_name_update(mut s, .Submit, "수정") is .Finish(false)
+    assert s.field == .Rename && !s.name_error.is_empty()
+}
+
+test "inline rename owns empty title and tab strip presses until cancellation" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["원고"], 1)
+        app.width = 1120.0
+        app.height = 744.0
+        app.shell.left = false
+        reflow(mut app)
+        let handle = std.hot.box_new(move app)
+        let gap = (NAVIGATION_END + TITLE_TABS_START) * 0.5
+        assert title_drag(handle, gap, 20.0) && tab_space(handle, 560.0, 20.0) != 0
+        for x in [gap, 560.0] {
+            let opened = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
+                invoke(mut editor, .Rename, .Value(2), .None, "")
+            } ?? false
+            assert opened && !title_drag(handle, x, 20.0) && tab_space(handle, x, 20.0) == 0
+            let cancelled = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
+                dispatch(mut editor, organization_event(.MouseDown, .None, x, 20.0), "") &&
+                    editor.shell.field == .Idle && editor.shell.drafts.is_empty()
+            } ?? false
+            assert cancelled
+        }
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "inline rename skips a ten point tab sliver and keeps a visible editable error on resize" {
+    provide { Store, GlyphMeasure } {
+        for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+            let app = undo_editor(["본문"], 1)
+            let strip = TAB_ACTION_SPACE + 30.0 + 4.0 * MIN_TAB_WIDTH
+            let width = TITLE_TABS_START + strip + TITLE_ACCOUNT_SPACE
+            app.width = width + 10.0
+            app.shell.catalog.entries[2].name = "탭 폭이 다시 계산되는 긴 문서 제목"
+            app.shell.theme.spacing = spacing
+            assert shell_command(mut app.shell, .Sidebar, .Spaces, .HideTool)
+            for _ in 0..3 { assert open_tab(mut app.shell, 2, 1, true) }
+            assert open_tab(mut app.shell, 3, 1, true)
+            app.docs.push(Buffer { id: 3, input: ready_input("다른 본문") })
+            reflow(mut app)
+            let frame = shell_frame(app.shell, app.width, app.height)
+            assert scroll_tabs(mut app.shell, frame.strips[0], 1.0)
+            let selected = current_tab(app.shell)
+            assert app.shell.panes[0].scroll_tab == .Some(selected)
+            let scrolled = shell_frame(app.shell, app.width, app.height)
+            assert tree_row(scrolled, .SelectTab, selected).w == 10.0
+            assert invoke(mut app, .Rename, .None, .None, "")
+            assert app.active == 0 && app.shell.target == 3 && app.bounds.w > MIN_TAB_WIDTH
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "   ")
+            assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            let failed = shell_frame(app.shell, app.width, app.height)
+            assert failed.field == .Some(app.bounds) && app.bounds.w > MIN_TAB_WIDTH
+            assert failed.name_warning.is_some() && failed.name_box.is_some()
+            assert dispatch(mut app, organization_event(.Resize, .None, width, 700.0), "")
+            assert shell_frame(app.shell, app.width, app.height).field == .Some(app.bounds)
+            assert dispatch(mut app, organization_event(.Resize, .None, 1120.0, 700.0), "")
+            let wide = shell_frame(app.shell, app.width, app.height)
+            assert wide.field == .Some(app.bounds) && app.bounds.w > 0.0 && wide.name_warning.is_some()
+            assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        }
+    }
+}
+
+test "inline rename blocks hidden document typing and submit but keeps composition and Escape" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["본문"], 1)
+        assert invoke(mut app, .Rename, .None, .None, "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "한")
+        assert dispatch(mut app, organization_event(.Resize, .None, 400.0, 250.0), "")
+        assert app.bounds.w == 0.0 && app.docs[0].input.mark.is_some()
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.docs[0].input.mark.is_none() && app.shell.field == .Rename
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "글")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !submit_entry_name(mut app, "숨은 변경")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && app.shell.field == .Idle
+        assert document_name(app.shell, 2) == "오늘 할 일"
+    }
+}

@@ -1,0 +1,32 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum UISpacing { Small, Medium, Large }
+
+/// Heights include the whole hit target. Reading rows may grow to fit wrapped text.
+@derive(Copy, Eq)
+pub enum RowRole { Browse, Search, Shortcut, Setting, Input, Detail, Reading }
+
+fn UISpacing.points(spacing: UISpacing, small: f64, medium: f64, large: f64) -> f64 {
+    match spacing {
+        .Small => small
+        .Medium => medium
+        .Large => large
+    }
+}
+
+pub fn UISpacing.row_height(spacing: UISpacing, role: RowRole) -> f64 {
+    match role {
+        .Browse => spacing.points(24.0, 32.0, 38.0)
+        .Search => spacing.points(24.0, 28.0, 32.0)
+        .Shortcut => spacing.points(22.0, 26.0, 30.0)
+        .Setting => spacing.points(28.0, 32.0, 38.0)
+        .Input => spacing.points(32.0, 36.0, 40.0)
+        .Detail => spacing.points(44.0, 48.0, 54.0)
+        .Reading => spacing.points(56.0, 60.0, 66.0)
+    }
+}
+
+pub fn UISpacing.group_gap(spacing: UISpacing) -> f64 { spacing.points(4.0, 10.0, 14.0) }
+pub fn UISpacing.inset(spacing: UISpacing) -> f64 { spacing.points(8.0, 10.0, 14.0) }
+pub fn UISpacing.padding(spacing: UISpacing) -> f64 { spacing.points(4.0, 6.0, 8.0) }

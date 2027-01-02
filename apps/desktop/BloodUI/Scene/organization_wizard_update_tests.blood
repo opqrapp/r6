@@ -3,13 +3,13 @@ namespace outline
 test "organization invite roles change in place until creation starts" {
     let w = OrganizationWizard { step: .Members, email: "member@example.com" }
     let add = WizardMsg { action: .Add }
-    assert update_wizard_members(mut w, add, 500.0) == .Focus { field: .InviteEmail, handled: true }
+    assert update_wizard_members(mut w, add, 500.0, .Small) == .Focus { field: .InviteEmail, handled: true }
     let promote = WizardMsg { action: .InviteAdmin, index: 1 }
-    assert update_wizard_members(mut w, promote, 500.0) == .Finish(true)
+    assert update_wizard_members(mut w, promote, 500.0, .Small) == .Finish(true)
     assert w.confirm == 0 && w.recipients[0].role == .Admin
-    assert update_wizard_members(mut w, .{ action: .InviteMember, index: 1 }, 500.0) == .Finish(true)
+    assert update_wizard_members(mut w, .{ action: .InviteMember, index: 1 }, 500.0, .Small) == .Finish(true)
     assert w.recipients[0].role == .Member
     w.busy = true
-    assert update_wizard_members(mut w, promote, 500.0) == .Finish(false)
+    assert update_wizard_members(mut w, promote, 500.0, .Small) == .Finish(false)
     assert w.recipients[0].role == .Member
 }

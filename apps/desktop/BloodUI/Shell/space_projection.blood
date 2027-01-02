@@ -5,7 +5,7 @@ namespace outline
 // backend confirms the same snapshot. Resolve commands at the point of use.
 priv struct ProjectedSpace {
     visible: bool
-    style: deskui.ThemeStyle
+    spacing: deskui.UISpacing
     id: u64
     first: u64
     end: u64
@@ -23,7 +23,7 @@ priv struct SpaceProjection {
 
 priv fn projected_space_matches(s: Shell, part: ProjectedSpace, index: u64) -> bool {
     let id = s.catalog.spaces[index].id
-    if id != part.id || part.style != s.theme.style || part.visible != space_visible(s, index) { return false }
+    if id != part.id || part.spacing != s.theme.spacing || part.visible != space_visible(s, index) { return false }
     if !space_open(s, id) { return part.snapshot == 0 && !part.notice }
     if part.notice {
         if id == s.catalog.activeSpace { return false }
@@ -70,7 +70,7 @@ priv fn project_workspace(mut layout: SpaceProjection, s: Shell, i: u64) -> bool
         layout.spaces.push(move part)
         return true
     }
-    let part = ProjectedSpace { id, visible: space_visible(s, i), first, end: first, style: s.theme.style }
+    let part = ProjectedSpace { id, visible: space_visible(s, i), first, end: first, spacing: s.theme.spacing }
     if space_open(s, id) {
         if id == s.catalog.activeSpace {
             if s.catalog.snapshotID == 0 { return false }

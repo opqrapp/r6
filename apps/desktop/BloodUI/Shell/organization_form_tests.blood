@@ -38,15 +38,17 @@ test "organization form separates information, edits and actions and hovers thro
             PanelRow { title: "저장된 설정으로 비공개 테스트…", op: .TestAgent, a: .Value(5) }
         ]
         for i in 0..rows.len() { measure_directory_row(mut rows[i], body.w) }
-        let f = ShellFrame { pointer: ControlPointer { x: 9.0, y: 131.0 } }
+        let height = 2.0 * (16.0 + s.theme.spacing.padding())
+        let bottom = 3.0 * height
+        let f = ShellFrame { pointer: ControlPointer { x: 9.0, y: bottom - 1.0 } }
         panel_list(mut f, s, body, rows, sidebar_tool(.Organizations))
         assert f.hits.len() == 2 && f.parts.len() == 3 && !f.parts[0].enabled
         assert f.hits[0].op == .AgentModel && f.hits[1].op == .TestAgent
         let box = f.hits[1].rect
-        assert box.x == 8.0 && box.w == 164.0 && box.y == 88.0 && box.h == 44.0
-        let assert .Some(hit) = shell_hit(f, 9.0, 131.0)
+        assert box.x == 8.0 && box.w == 164.0 && box.y == 2.0 * height && box.h == height
+        let assert .Some(hit) = shell_hit(f, 9.0, bottom - 1.0)
         assert hit.op == .TestAgent && hit.a == .Value(5)
-        assert shell_hit(f, 7.0, 131.0).is_none() && shell_hit(f, 9.0, 132.0).is_none()
+        assert shell_hit(f, 7.0, bottom - 1.0).is_none() && shell_hit(f, 9.0, bottom).is_none()
         let pencil = false
         let play = false
         let hovered = false

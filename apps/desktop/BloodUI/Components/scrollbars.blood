@@ -33,7 +33,7 @@ priv struct SideBarTrack {
 }
 
 priv fn side_thumb(r: Box, n: u64, count: u64, start: u64) -> Option<Box> {
-    if r.h < PANEL_ROW_HEIGHT { return .None }
+    if count == 0 { return .None }
     scrollbar_slot(r, count.to_f64(), n.to_f64(), start.to_f64())
 }
 

@@ -35,7 +35,6 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         if pick.hit is .Some(hit) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
-        if frame.rename_box is .Some(box) && within(box, e.x, e.y) { return .Some(true) }
         if !finish_active(mut app) { return .Some(false) }
         app.shell.query = app.docs[0].input.base.text.clone()
         blur_field(mut app.shell)
@@ -147,7 +146,12 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
             let mode = app.shell.sidebar
             show_scrollbar(mut app, panel_scrollbar(mode))
-            if mode > 6 { return .Some(scroll_tool_range(mut app.shell, mode, frame.panel_limits[0], e.y < 0.0, step)) }
+            if mode > 6 {
+                let before = app.shell.offset
+                let handled = scroll_tool_range(mut app.shell, mode, frame.panel_limits[0], e.y < 0.0, step)
+                if app.shell.field == .RenameWorkspace && before != app.shell.offset { reflow(mut app) }
+                return .Some(handled)
+            }
             return .Some(shell_command(mut app.shell, .ScrollList, if e.y < 0.0 { .ScrollDown } else { .ScrollUp }, value_arg(step)))
         }
         let delta = e.y * if e.arg == .PreciseScroll { 1.0 } else { 30.0 }

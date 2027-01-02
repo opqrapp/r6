@@ -3,12 +3,8 @@ namespace outline
 @derive(std.Json)
 priv struct NameChange { key: str, name: str }
 
-priv fn close_account(mut s: Shell, keep: bool) {
-    if editing_account(s) {
-        let name = s.query.trim()
-        s.account_draft = if keep && name != s.catalog.badge.name { name.clone() } else { "" }
-        dismiss_field(mut s)
-    }
+priv fn close_account(mut s: Shell) {
+    if editing_account(s) { dismiss_field(mut s) }
     s.account_menu = .Closed
     s.account_error = ""
     s.held = .None
@@ -27,8 +23,9 @@ priv fn account_failure(mut s: Shell, message: str) -> bool {
 priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
     if !current_account(app.shell) || !editing_account(app.shell) ||
        app.shell.account_menu != .Profile || app.docs[0].input.mark.is_some() { return false }
+    app.shell.name_notice.folded = false
     let name = app.docs[0].input.base.text.trim()
-    if name.is_empty() { return account_failure(mut app.shell, "표시 이름을 입력하세요.") }
+    if name.is_empty() { return account_failure(mut app.shell, "표시 이름이 비어 있어요. 이름을 입력하세요.") }
     if name != app.shell.catalog.badge.name {
         let change = NameChange { key: app.shell.account_key.clone(), name: name.clone() }
         let (ok, data) = request(.SetDisplayName, 0, .None, std.json.encode(change))
@@ -38,7 +35,7 @@ priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
         badge.portrait = app.shell.catalog.badge.portrait
         app.shell.catalog.badge = move badge
     }
-    close_account(mut app.shell, false)
+    close_account(mut app.shell)
     app.shell.account_menu = .Home
     true
 }
@@ -115,15 +112,12 @@ priv fn account_page(mut s: Shell, action: CommandArg) -> bool {
         blur_field(mut s)
         if s.account_key != s.catalog.badge.key {
             s.account_key = s.catalog.badge.key.clone()
-            s.account_draft = ""
         }
     } else if action != .AccountBack && s.account_menu != .Home { return false }
     if (action == .EditProfile || action == .ConfirmLogout) && !current_account(s) { return false }
-    close_account(mut s, false)
+    close_account(mut s)
     if action == .EditProfile {
-        let name = if s.account_draft.is_empty() {
-            s.catalog.badge.name.clone()
-        } else { s.account_draft.clone() }
+        let name = s.catalog.badge.name.clone()
         start_prompt(mut s, .DisplayName, 0, "표시 이름", name)
     }
     s.account_menu = page
@@ -134,7 +128,7 @@ priv fn account_key_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     if app.shell.account_menu == .Closed || app.docs[app.active].input.mark.is_some() { return .None }
     if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
         if app.shell.account_menu != .Home { return .Some(invoke(mut app, .Account, .AccountBack, .None, "")) }
-        close_account(mut app.shell, true)
+        close_account(mut app.shell)
         return .Some(true)
     }
     if editing_account(app.shell) { return .None }

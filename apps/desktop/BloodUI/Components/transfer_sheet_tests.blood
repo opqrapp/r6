@@ -12,14 +12,17 @@ test "transfer sheet pins scope and impact, keeps review rows inert and tabs fro
         PanelRow { title: "‘요약’ 함께 이동", detail: "연결 유지", op: .MoveSpace, a: .Value(71) },
         PanelRow { title: "1개 이동", detail: "원본이 제거됩니다.", op: .ConfirmMove, a: .Value(93) }
     ]
+    let line = s.theme.spacing.row_height(.Browse)
+    let warning = s.theme.spacing.row_height(.Input)
+    let total = line * 3.0 + warning
     let r = transfer_bounds(s, 1000.0, 690.0)
-    assert r.w == 428.0 && r.x == 286.0 && r.h == 287.0 && r.y == 40.0
+    assert r.w == 428.0 && r.x == 286.0 && r.h == 168.0 + total && r.y == 40.0
     let body = transfer_body(s, r)
-    assert body.h == 119.0 && body.w == 388.0 && transfer_limit(s, r) == 0
+    assert body.h == total && body.w == 388.0 && transfer_limit(s, r) == 0
     let f = shell_frame(s, 1000.0, 690.0)
     assert button_at(f, body.x + 40.0, body.y + 14.0).is_none()
-    let .Some(option) = button_at(f, body.x + 40.0, body.y + 98.0) else { assert false; return }
-    assert option.op == .MoveSpace && option.a == .Value(71) && option.h == 29.0
+    let .Some(option) = button_at(f, body.x + 40.0, body.y + total - 1.0) else { assert false; return }
+    assert option.op == .MoveSpace && option.a == .Value(71) && option.h == line
     let .Some(ok) = button_at(f, r.x + r.w - 50.0, r.y + r.h - 31.0) else { assert false; return }
     assert ok.op == .ConfirmMove && ok.a == .Value(93) && ok.h == 32.0 && ok.w >= 76.0
     assert move_stop(mut s.controls, f.parts, .ControlNextGroup) && s.controls.stop.op == .Dismiss

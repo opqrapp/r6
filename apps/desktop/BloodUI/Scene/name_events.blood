@@ -1,0 +1,63 @@
+namespace outline
+
+priv fn toggle_name_notice(mut app: Editor) -> bool needs { GlyphMeasure } {
+    if name_problem(app.shell).is_empty() { return false }
+    app.shell.name_notice.folded = !app.shell.name_notice.folded
+    app.shell.controls.active = false
+    reflow(mut app)
+    true
+}
+
+priv fn rename_pending(app: Editor) -> bool {
+    (app.shell.field == .RenameOrganization && app.shell.orgTree.pending) ||
+        (app.shell.field == .RenameWorkspace && app.panel_pending)
+}
+
+priv fn name_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let rename = inline_rename(app.shell.field)
+    if !rename && !editing_name(app.shell) { return .None }
+    let marked = app.docs[0].input.mark.is_some()
+    if e.op == .Submit && rename { return .Some(false) }
+    if e.op == .ControlKey && e.arg == .ControlMenu && !marked && !name_problem(app.shell).is_empty() {
+        return .Some(toggle_name_notice(mut app))
+    }
+    if e.op == .MouseDown || e.op == .ContextMenu {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if frame.name_box is .Some(box) && within(box, e.x, e.y) { return .Some(true) }
+        if frame.name_warning is .Some(icon) && within(icon, e.x, e.y) {
+            if e.op == .MouseDown { return .Some(toggle_name_notice(mut app)) }
+            return .Some(true)
+        }
+        if !rename || inside(app, e.x, e.y) { return .None }
+        let bounds = displayed_input(app)
+        if within(area(bounds.x - 6.0, bounds.y, bounds.w + 12.0, bounds.h), e.x, e.y) { return .Some(true) }
+        if rename_pending(app) { return .Some(true) }
+        if marked {
+            if navigation_hit(app.shell, app.width, app.height, e.x, e.y) { return .None }
+            if !finish_active(mut app) { return .Some(false) }
+        }
+        // Cancelling may shrink the edited row or restore another filter. Never
+        // redirect a press to a newly exposed target at the same coordinates.
+        let before = shell_hit(frame, e.x, e.y)
+        if !invoke(mut app, .Dismiss, .None, .None, "") { return .Some(true) }
+        let .Some(old) = before else { return .Some(true) }
+        let after = shell_frame(app.shell, app.width, app.height)
+        let .Some(now) = shell_hit(after, e.x, e.y) else { return .Some(true) }
+        if old.op == now.op && old.a == now.a && old.b == now.b { return .None }
+        return .Some(true)
+    } else if e.op == .Tab || (e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup)) {
+        if !rename || marked { return .None }
+    } else { return .None }
+    if rename_pending(app) { return .Some(true) }
+    return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+}
+
+priv fn update_name_problem(mut s: Shell, current: str) {
+    if current.trim().is_empty() { return }
+    if s.field == .Rename && !valid_entry_rename(s) { return }
+    if (s.field == .NewCollection || s.field == .NewDocument) &&
+       (s.name_space != bound_space(s.catalog) || !can_create_entry(s, s.field, s.target)) { return }
+    if s.field == .RenameOrganization { s.orgTree.error = "" }
+    else if editing_account(s) { s.account_error = "" }
+    else { s.name_error = "" }
+}

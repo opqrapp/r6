@@ -1,0 +1,148 @@
+namespace outline
+
+test "UI spacing distinguishes inheritance from an explicit identical choice and reloads after restart" {
+    provide { Store, GlyphMeasure } {
+        let app = window_organization_app()
+        assert app.shell.theme.spacing == .Small && app.shell.theme.spacing_override.is_none()
+        assert spacing_status(app.shell.theme) == "테마 기본 · S 촘촘하게"
+        let choices = spacing_menu(app.shell.theme)
+        assert choices.len() == 4 && choices[0].checked && !choices[1].checked
+        for option in choices { assert command_arg(.Setting, arg_code(option.a)) == option.a }
+        assert command_arg(.Setting, arg_code(.SpacingMenu)) == .SpacingMenu
+        assert command_arg(.Setting, 40) == .Invalid(40)
+        assert !invoke(mut app, .Setting, choices[1].a, .Value(1), "")
+        assert !app.shell.theme.spacing_changed
+        assert invoke(mut app, .Setting, choices[1].a, .None, "")
+        assert spacing_status(app.shell.theme) == "직접 선택 · S 촘촘하게"
+        let stored = sync_spacing(mut app, 0)
+        assert stored == arg_code(choices[1].a)
+        let restored = window_organization_app()
+        assert sync_spacing(mut restored, stored) == u64.MAX
+        let menu = spacing_menu(restored.shell.theme)
+        assert !menu[0].checked && menu[1].checked
+        assert invoke(mut restored, .Setting, choices[0].a, .None, "")
+        assert sync_spacing(mut restored, stored) == 0
+        assert sync_spacing(mut restored, u64.MAX) == u64.MAX
+        assert restored.shell.theme.spacing == .Small && restored.shell.theme.spacing_override.is_none()
+    }
+}
+
+test "UI spacing menu restores the keyboard opener and keeps it visible in a short panel" {
+    provide { Store, GlyphMeasure } {
+        let app = window_organization_app()
+        app.height = 300.0
+        assert shell_command(mut app.shell, .Sidebar, .Settings, .ShowTool)
+        focus_settings(mut app.shell)
+        let next = pane_menu_key(.ControlKey, .ControlNext)
+        for _ in 0..4 { assert dispatch(mut app, next, "") }
+        assert app.shell.controls.stop.a == .SpacingMenu
+        assert dispatch(mut app, pane_menu_key(.ControlKey, .ControlActivate), "")
+        assert app.shell.menu.main.index == 0
+        assert app.shell.menu.main.rows[0].checked && app.shell.menu.main.rows.len() == 4
+        let assert .Some(rect) = app.shell.menu.context
+        assert rect.h == app.shell.theme.spacing.row_height(.Setting)
+        assert pane_menu_activate(mut app, 3, false, true)
+        assert app.shell.controls.active && app.shell.controls.stop.a == .SpacingMenu
+        assert app.shell.theme.spacing == .Large
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(i) = focus_index(frame.parts, app.shell.controls.stop)
+        assert frame.parts[i].focused && frame.parts[i].label == "UI 간격 · 직접 선택 · L 여유롭게"
+        assert dispatch(mut app, pane_menu_key(.ControlKey, .ControlActivate), "")
+        assert app.shell.menu.main.index == 3 && app.shell.menu.main.rows[3].checked
+        assert dispatch(mut app, pane_menu_key(.Cancel, .None), "")
+        assert app.shell.controls.active && app.shell.controls.stop.a == .SpacingMenu
+    }
+}
+
+test "UI spacing defers layout through composition and dragging without overwriting the latest choice" {
+    provide { GlyphMeasure } {
+        let app = searching_organization_app()
+        reflow(mut app)
+        let large = arg_code(.SetSpacing(.Some(.Large)))
+        let medium = arg_code(.SetSpacing(.Some(.Medium)))
+        assert mark_input(mut app.docs[0].input, "글", caret_at(1), caret_at(1))
+        assert sync_spacing(mut app, large) == u64.MAX
+        assert app.docs[0].input.mark.is_some() && app.shell.theme.spacing == .Small
+        assert cancel_mark(mut app.docs[0].input)
+        app.dragging = true
+        assert sync_spacing(mut app, medium) == u64.MAX && app.shell.theme.spacing == .Small
+        app.dragging = false
+        assert sync_spacing(mut app, medium) == u64.MAX && app.shell.theme.spacing == .Medium
+        assert kept_search(app)
+        apply_environment(mut app.shell, 2, 15, 0x00ff88)
+        assert app.shell.theme.spacing == .Medium && app.shell.theme.spacing_override == .Some(.Medium)
+        assert app.shell.theme.writing && app.shell.theme.contrast && app.shell.night
+    }
+}
+
+test "UI spacing shares the choice across windows and preserves parked input and drag geometry" {
+    provide { GlyphMeasure } {
+        let app = searching_organization_app()
+        let second = create_window(mut app)
+        assert second != 0
+        app.dragging = true
+        assert show_window(mut app, second)
+        assert spacing_command(mut app, .SetSpacing(.Some(.Large)))
+        assert app.shell.theme.spacing == .Large
+        assert show_window(mut app, 0)
+        assert app.dragging && kept_search(app) && app.shell.theme.spacing == .Small
+        let stored = sync_spacing(mut app, 0)
+        assert stored == arg_code(.SetSpacing(.Some(.Large)))
+        app.dragging = false
+        assert sync_spacing(mut app, stored) == u64.MAX
+        assert app.shell.theme.spacing == .Large && kept_search(app)
+        assert show_window(mut app, second) && app.shell.theme.spacing == .Large
+        assert sync_spacing(mut app, stored) == u64.MAX
+    }
+}
+
+test "UI spacing changes the surrounding controls without moving the document or changing line metrics" {
+    provide { GlyphMeasure } {
+        let app = row_drag_sample(80)
+        app.shell.font = 21.0
+        app.shell.collapsed = [1]
+        app.shell.files.items = [2, 3]
+        reflow(mut app)
+        set_scroll(mut app, 348.0)
+        let scroll = app.scroll
+        let line_y = app.layout.lines[20].y
+        let line_height = app.layout.lines[20].h
+        let width = app.layout.width
+        let height = app.layout.height
+        let side = app.shell.side_width
+        assert scroll > 0.0
+        for choice in [deskui.UISpacing.Medium, .Large, .Small] {
+            assert spacing_command(mut app, .SetSpacing(.Some(choice)))
+            let frame = shell_frame(app.shell, app.width, app.height)
+            assert frame.spacing == choice
+            assert app.shell.collapsed == [1] && app.shell.files.items == [2, 3]
+            assert app.layout.width == width && app.layout.height == height && app.layout.font == 21.0
+            assert app.layout.lines[20].y == line_y && app.layout.lines[20].h == line_height
+            assert app.scroll == scroll && app.shell.side_width == side
+        }
+    }
+}
+
+test "UI spacing pointer selection preserves a live search and its partial selection" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        assert place_tool(mut app.shell, 6, true, 0, false)
+        focus_tool(mut app.shell, 3)
+        focus_settings(mut app.shell)
+        reflow(mut app)
+        assert kept_search(app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let trigger = ControlStop { group: 16, op: .Setting, a: .SpacingMenu }
+        let assert .Some(i) = focus_index(frame.parts, trigger)
+        let p = frame.parts[i]
+        let x = p.x + p.w * 0.5
+        let y = p.y + p.h * 0.5
+        let assert .Some(hit) = shell_hit(frame, x, y)
+        assert hit.op == .Setting && hit.a == .SpacingMenu
+        assert organization_click(mut app, x, y)
+        assert app.shell.menu.main.rows.len() == 4 && kept_search(app)
+        assert click_organization_row(mut app, 2)
+        assert app.shell.theme.spacing == .Medium && kept_search(app)
+        assert app.shell.controls.active && app.shell.controls.stop.a == .ToggleWriting
+    }
+}

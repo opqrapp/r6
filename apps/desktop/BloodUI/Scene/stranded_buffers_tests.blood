@@ -118,7 +118,7 @@ test "a viewer can return to an unsaved tab after verification and export the fu
             assert current_tab(app.shell) == first && tab_count(app.shell) == 2 && quit_blocker(app) == 2
             assert account_page(mut app.shell, .AccountMenu) && account_page(mut app.shell, .ConfirmLogout)
             assert !logout_account(mut app) && current_account(app.shell)
-            close_account(mut app.shell, false)
+            close_account(mut app.shell)
             assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.target == 2
             app.docs[0].input = field_input("취소")
             assert !submit_field(mut app) && pending(app.docs[1]) && tab_count(app.shell) == 2

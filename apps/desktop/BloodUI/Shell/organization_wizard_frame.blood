@@ -1,12 +1,17 @@
 namespace outline
 
-priv fn wizard_bounds(w: OrganizationWizard, width: f64, height: f64) -> Box {
+priv fn wizard_recipient_height(w: OrganizationWizard, spacing: deskui.UISpacing) -> f64 {
+    spacing.row_height(if w.step == .Members { .Input } else { .Detail })
+}
+
+priv fn wizard_bounds(w: OrganizationWizard, width: f64, height: f64, spacing: deskui.UISpacing = .Small) -> Box {
     let rows = std.num.min(w.recipients.len(), 7).to_f64()
+    let content = rows * wizard_recipient_height(w, spacing)
     let natural = match w.step {
         .AgentBasics => 310.0 + w.promptHeight
         .AgentConnection => 468.0
-        .Members => 460.0 + rows * 35.0
-        .Result | .Uncertain => if w.confirm != 0 { 334.0 } else { 310.0 + rows * 48.0 }
+        .Members => 460.0 + content
+        .Result | .Uncertain => if w.confirm != 0 { 334.0 } else { 310.0 + content }
         _ => 315.0
     }
     let h = std.f64.clamp(height - 16.0, 1.0, natural)
@@ -20,7 +25,7 @@ priv fn wizard_compact(w: OrganizationWizard, r: Box) -> bool {
     if w.step == .Name { return false }
     let rows = !w.recipients.is_empty()
     if w.step == .Members { return r.h < (if rows { 479.0 } else { 444.0 }) }
-    r.h < (if rows { 358.0 } else { 310.0 })
+    r.h < (if rows { 354.0 } else { 310.0 })
 }
 
 // Pin both editors and the submission controls. Only complete rows take hits.
@@ -34,7 +39,13 @@ priv fn wizard_list(w: OrganizationWizard, r: Box) -> Box {
     area(r.x + 22.0, r.y + top, r.w - 44.0, std.f64.max(0.0, r.h - top - bottom))
 }
 
-priv fn wizard_scroll_limit(w: OrganizationWizard, r: Box) -> u64 {
+// Short splits must still show a complete recipient with its role and remove action.
+priv fn wizard_row_height(w: OrganizationWizard, list: Box, spacing: deskui.UISpacing) -> f64 {
+    let minimum = if w.step == .Members { 32.0 } else { 44.0 }
+    std.f64.min(wizard_recipient_height(w, spacing), std.f64.max(minimum, list.h))
+}
+
+priv fn wizard_scroll_limit(w: OrganizationWizard, r: Box, spacing: deskui.UISpacing = .Small) -> u64 {
     if agent_wizard(w) {
         if w.step == .AgentBasics { return 0 }
         let address = w.agentLines.len() - std.num.min(w.agentLines.len(), agent_address_capacity(r))
@@ -43,13 +54,13 @@ priv fn wizard_scroll_limit(w: OrganizationWizard, r: Box) -> u64 {
     }
     if w.confirm != 0 { return w.reviewLines.len() - std.num.min(w.reviewLines.len(), 3) }
     if w.step == .Name || w.step == .Closed { return 0 }
-    let row = if w.step == .Members { 35.0 } else { 48.0 }
-    let window = deskui.panel_window(w.recipients.len(), wizard_list(w, r).h, row, w.offset)
+    let list = wizard_list(w, r)
+    let window = deskui.panel_window(w.recipients.len(), list.h, wizard_row_height(w, list, spacing), w.offset)
     window.total - window.count
 }
 
-priv fn wizard_limit(w: OrganizationWizard, height: f64) -> u64 {
-    wizard_scroll_limit(w, wizard_bounds(w, 490.0, height))
+priv fn wizard_limit(w: OrganizationWizard, height: f64, spacing: deskui.UISpacing) -> u64 {
+    wizard_scroll_limit(w, wizard_bounds(w, 490.0, height, spacing), spacing)
 }
 
 priv fn wizard_button(mut f: ShellFrame, rect: Box, label: str, action: WizardAction,
@@ -188,7 +199,7 @@ priv fn draw_organization_wizard(mut f: ShellFrame, s: Shell, r: Box) {
     let footer = area(x, bottom + (if compact { 11.0 } else { 13.0 }), 48.0, 30.0)
     wizard_header(mut f, w, r, compact)
     fill_shell(mut f, area(r.x, bottom, r.w, 1.0), BORDER, 0.0)
-    f.panel_limits[0] = wizard_scroll_limit(w, r)
+    f.panel_limits[0] = wizard_scroll_limit(w, r, f.spacing)
     if agent_wizard(w) { draw_agent_wizard(mut f, s, r, footer, compact); return }
     if w.step == .Members { wizard_members(mut f, s, r, footer, compact); return }
     if w.step != .Name { wizard_results(mut f, s, r, footer, compact); return }

@@ -5,7 +5,6 @@ priv fn inspect_popup_term(s: Shell) -> UITerm {
     if s.space_share.is_some() { return .SpaceShare }
     if s.trash.popup != .None { return .Trash }
     if s.account_menu != .Closed { return .AccountMenu }
-    if s.rename.is_some() { return .RenamePopup }
     if s.update_open { return .Update }
     if s.field == .CreateWorkspace { return .WorkspacePopup }
     if s.field == .Palette { return .Palette }
@@ -50,6 +49,14 @@ priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
         if inspect_popup(mut path, app, tools, x, y, term) { return path }
     }
     let f = shell_frame(s, app.width, app.height)
+    if f.name_box is .Some(box) && within(box, x, y) {
+        inspect_add(mut path, .NameNotice, box)
+        return path
+    }
+    if inline_rename(s.field) && app.active == 0 && within(displayed_input(app), x, y) {
+        inspect_add(mut path, .RenameField, displayed_input(app))
+        return path
+    }
     if inspect_popup(mut path, app, f, x, y, inspect_popup_term(s)) { return path }
     if over_presented_popover(s, x, y) {
         path.detail_missing = true

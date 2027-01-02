@@ -44,11 +44,11 @@ priv struct TrashLayout {
 }
 
 // In a short split reserve the entire retry editor before showing search.
-priv fn trash_layout(t: TrashPanel, r: Box) -> TrashLayout {
+priv fn trash_layout(t: TrashPanel, r: Box, spacing: deskui.UISpacing) -> TrashLayout {
     let layout = TrashLayout { body: r }
     let y = r.y + PANEL_HEADER_HEIGHT
     let reserve = if !t.open { 0.0 } else if t.editing != 0 { TRASH_EDIT_HEIGHT }
-                  else if t.failed.len() > 0 { TRASH_FAILURE_HEIGHT } else { PANEL_DETAIL_HEIGHT }
+                  else if t.failed.len() > 0 { TRASH_FAILURE_HEIGHT } else { spacing.row_height(.Detail) }
     let bottom = r.y + r.h
     // In a short split keep the whole retry editor above the action.
     let room = bottom - y - reserve
@@ -74,22 +74,22 @@ priv fn trash_layout(t: TrashPanel, r: Box) -> TrashLayout {
 
 priv fn trash_page_start(s: Shell, r: Box, end: u64) -> u64 {
     let t: view TrashPanel = s.trash
-    deskui.panel_page_begin(std.num.min(end, t.rows.len()), trash_layout(t, r).body.h,
-        |i| trash_row_height(t, t.items[t.rows[i]]))
+    deskui.panel_page_begin(std.num.min(end, t.rows.len()), trash_layout(t, r, s.theme.spacing).body.h,
+        |i| trash_row_height(t, t.items[t.rows[i]], s.theme.spacing))
 }
 
 priv fn trash_visible_rows(s: Shell, r: Box) -> u64 {
     let t: view TrashPanel = s.trash
     let first = std.num.min(t.offset, t.rows.len())
-    deskui.panel_page_end(first, t.rows.len(), trash_layout(t, r).body.h,
-        |i| trash_row_height(t, t.items[t.rows[i]])) - first
+    deskui.panel_page_end(first, t.rows.len(), trash_layout(t, r, s.theme.spacing).body.h,
+        |i| trash_row_height(t, t.items[t.rows[i]], s.theme.spacing)) - first
 }
 
 priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
     fill_shell(mut f, r, BROWSE_SIDE, 0.0)
     let t: view TrashPanel = s.trash
     dock_title(mut f, s, TRASH_TOOL, r)
-    let layout = trash_layout(t, r)
+    let layout = trash_layout(t, r, s.theme.spacing)
     if layout.filter is .Some(slot) {
         if t.open { trash_filter_input(mut f, s, slot) }
         else if explorer_library(s) && trash_context_available(s) {
@@ -115,7 +115,7 @@ priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
         return
     }
     let start = std.num.min(t.offset, t.rows.len())
-    let cells = variable_panel_cells(body, start, t.rows.len(), |i| trash_row_height(t, t.items[t.rows[i]]))
+    let cells = variable_panel_cells(body, start, t.rows.len(), |i| trash_row_height(t, t.items[t.rows[i]], s.theme.spacing))
     for i in 0..cells.len() {
         draw_trash_row(mut f, s, t.items[t.rows[start + i]], cells[i])
     }

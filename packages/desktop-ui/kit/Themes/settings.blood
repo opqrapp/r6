@@ -10,6 +10,11 @@ pub enum Appearance { System, Light, Dark }
 pub struct ThemeSettings {
     pub style: ThemeStyle = .Desk
     pub appearance: Appearance = .System
+    pub spacing: Option<UISpacing> = .None
+}
+
+pub fn ThemeSettings.resolve_spacing(settings: ThemeSettings, theme_default: UISpacing) -> UISpacing {
+    settings.spacing ?? theme_default
 }
 
 /// Host snapshot. Accent is packed sRGB (0xRRGGBB), independent of the selected style.

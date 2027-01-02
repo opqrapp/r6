@@ -3,7 +3,7 @@ namespace outline
 // Keep source indices intact. A filtered row must still invoke its own service
 // action and the disclosure must point to the root, not to the visible index.
 @derive(Copy, Eq)
-priv enum DirectoryLineKind { Root, PersonalDetail, Branch, Leaf, Info, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
+priv enum DirectoryLineKind { Root, PersonalDetail, Branch, Leaf, Info, Subject, InvitationsResume, Hint, Warning, Close, Input, Error }
 
 priv struct DirectoryLine {
     kind: DirectoryLineKind
@@ -37,14 +37,7 @@ priv fn directory_branch(kind: OrganizationNodeKind, id: str) -> (CommandArg, st
 }
 
 priv fn directory_input(mut lines: Vec<DirectoryLine>, s: Shell, i: u64, node: OrganizationNode) {
-    let id = node.id.clone()
-    if s.orgTree.editing != id {
-        if s.orgTree.drafts.get_view(id) is .Some(text) {
-            let root = value_arg(i + 1)
-            lines.push(DirectoryLine { kind: .Draft, index: i, root, text: text.to_owned() })
-        }
-        return
-    }
+    if s.orgTree.editing != node.id || !organization_destructive(s.field) { return }
     let deleting = s.field == .DeleteOrganization
     if deleting || s.field == .LeaveOrganization {
         let suffix = if node.suffix.is_empty() { short_id(node.id, []) } else { node.suffix.clone() }
@@ -107,7 +100,7 @@ priv fn directory_agent_target(s: Shell, a: CommandArg) -> Option<OrganizationNo
 
 priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
     let lines = Vec.new<DirectoryLine>()
-    let height = navigation_height(s.theme.style, COLLECTION_ROW_HEIGHT)
+    let height = s.theme.spacing.row_height(.Browse)
     let root = 0u64
     let id = ""
     let admin = false
@@ -134,7 +127,9 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                 expanded = visible && s.orgTree.expanded.contains(id)
                 children = false
                 if !visible { continue }
-                lines.push(DirectoryLine { kind: .Root, index: i, root: value_arg(root), expanded, height })
+                let editing = s.field == .RenameOrganization && id == s.orgTree.editing
+                let row_height = if editing { s.theme.spacing.row_height(.Input) } else { height }
+                lines.push(DirectoryLine { kind: .Root, index: i, root: value_arg(root), expanded, height: row_height })
                 directory_input(mut lines, s, i, node)
                 if expanded && node.role == .Admin && s.orgTree.savedInvites.contains(id) {
                     lines.push(DirectoryLine { kind: .InvitationsResume, index: i, root: value_arg(root) })
@@ -177,9 +172,9 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                     if !directory_account_matches(s, node) { continue }
                     if node.role != .Admin && !member_copy_only(node, row, menu) { continue }
                     let kind = if menu.viewer && menu.email.is_empty() { DirectoryLineKind.Info } else { DirectoryLineKind.Subject }
-                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { 40.0 } })
+                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { s.theme.spacing.row_height(.Detail) } })
                 } else if directory_info(row) {
-                    lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { 40.0 } })
+                    lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { s.theme.spacing.row_height(.Detail) } })
                 } else { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
             }
         }

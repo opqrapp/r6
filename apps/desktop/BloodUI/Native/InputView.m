@@ -154,6 +154,8 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     [self updateMenus];
     if (hg_query(self.handle, HGEffect)) [self runEffect];
     syncWorkspaceWindows(self, e.op);
+    if ((!viewOnly || (e.op == HGPoll && ok)) &&
+        (self.accessibilityHelp.length || inlineNameInput(hg_query(self.handle, HGField)))) [self updateNameError];
     if (!viewOnly) {
         NSAccessibilityPostNotification(self, NSAccessibilitySelectedTextChangedNotification);
         if (wasMarked || (e.op != HGMove && e.op != HGVisualMove && e.op != HGSelect &&
@@ -452,6 +454,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
         HGAction field = hg_query(self.handle, HGField);
         // Holding the key that committed an IME composition must not confirm the action.
         if (fieldIgnoresRepeatedEnter(field, enter, event.isARepeat)) return;
+        if (event.keyCode == 53 && event.isARepeat && inlineNameInput(field)) return;
         BOOL documentFind = field == HGFind || field == HGReplaceInDocument;
         if ((documentFind || panelConsumesCompositionKey(field)) && self.hasMarkedText) {
             // The IME can commit and forward a selector in the same key event.

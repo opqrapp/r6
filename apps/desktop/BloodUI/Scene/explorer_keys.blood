@@ -137,3 +137,42 @@ priv fn focused_tree_menu(mut app: Editor) -> bool {
     let hit = Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: node.op, a: value_arg(node.id), b: value_arg(node.space) }
     space_menu_at(mut app, hit)
 }
+
+// Keep the actual first row, even if a saved offset had already been clamped.
+// Only a focus that was visible before the change can move the viewport.
+priv fn scroll_tree_for_spacing(mut app: Editor, spacing: deskui.UISpacing) {
+    if !app.ready || app.locked || editing_name(app.shell) { return }
+    let f = shell_frame(app.shell, app.width, app.height)
+    let focus: view FocusScope = app.shell.controls
+    let control: Option<u64> = if focus.active { focus_index(f.parts, focus.stop) } else { .None }
+    if list_bounds(f, 2) is .Some(pins) && !app.shell.pins.is_empty() {
+        let before = pin_window(app.shell, pins)
+        let reveal: Option<u64> = .None
+        if control is .Some(i) && within(pins, f.parts[i].x, f.parts[i].y) {
+            let row = std.f64.floor((f.parts[i].y - pins.y) / before.height).to_u64()
+            if row < before.count { reveal = .Some(before.start + row) }
+        }
+        let after = deskui.panel_window(before.total, pins.h, spacing.row_height(.Browse), before.start, reveal)
+        app.shell.dock_offsets[2] = after.start
+    }
+    let .Some(r) = list_bounds(f, 1) else { return }
+    let rows = space_rows(app.shell)
+    let page = explorer_view(app.shell, r, 1, rows)
+    let start = page.start
+    let lead = tree_position(app.shell, rows)
+    if control is .Some(i) {
+        let p: view Part = f.parts[i]
+        lead = for j in 0..page.cells.len() {
+            if within(page.cells[j], p.x, p.y) { break .Some(page.start + j) }
+        } else { .None }
+    }
+    if lead is .Some(i) && i >= start && i < page.end {
+        for j in start..i + 1 {
+            rows[j].height = spacing.row_height(.Browse)
+            if rows[j].op == .SpaceHeader { rows[j].gap = spacing.group_gap() }
+        }
+        start = std.num.max(start, list_page_start(rows, i + 1, r.h))
+    }
+    if app.shell.pinned { app.shell.explorer_offset = start }
+    else { app.shell.dock_offsets[1] = start }
+}

@@ -153,3 +153,24 @@ test "a scoped replace leaves the largest heading visible below the widget in a 
         }
     }
 }
+
+test "document find follows input spacing and leaves space for a heading in a short split" {
+    let s = shell_fixture()
+    s.field = .ReplaceInDocument
+    s.doc_find.expanded = true
+    s.doc_find.scope = "현재 구간"
+    s.font = 24.0
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        s.theme.spacing = spacing
+        for height in [88.0f64, 300.0] {
+            let f = control_frame(s)
+            let bounds = area(0.0, 62.0, 260.0, height)
+            draw_document_find(mut f, s, bounds)
+            let assert .Some(field) = f.field
+            let box = f.hits[0].rect
+            assert box.y + box.h + 50.0 <= bounds.y + bounds.h
+            assert field.y > box.y && field.y + field.h < box.y + box.h
+            if height == 300.0 { assert field.h == spacing.row_height(.Input) - 12.0 }
+        }
+    }
+}

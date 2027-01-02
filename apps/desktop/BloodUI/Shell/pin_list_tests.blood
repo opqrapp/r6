@@ -9,7 +9,7 @@ test "pin list clamps stale offsets and preserves accessible source paths" {
     ]
     s.dock_offsets[2] = 50
     let f = ShellFrame {}
-    let step = navigation_height(f.style)
+    let step = s.theme.spacing.row_height(.Browse)
     let rect = area(10.0, 40.0, 220.0, step * 2.5)
     pin_list(mut f, s, rect)
     assert f.panel_limits[2] == 1 && f.parts.len() == 2 && f.hits.len() == 2

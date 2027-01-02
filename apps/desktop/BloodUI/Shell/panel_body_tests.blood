@@ -7,12 +7,12 @@ test "panel pagination counts only actual detail rows and stops at the last full
         PanelRow { title: "답글", op: .ShareRead }
     ]
     let s = shell_fixture()
-    let height = navigation_height(s.theme.style)
-    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, height + PANEL_DETAIL_HEIGHT)
+    let height = s.theme.spacing.row_height(.Browse)
+    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, height + s.theme.spacing.row_height(.Detail))
     let f = ShellFrame {}
     panel_list(mut f, s, body, rows, 5)
     assert f.hits.len() == 2 && f.panel_limits[5] == 1
-    assert f.hits[0].rect.h == height && f.hits[1].rect.h == PANEL_DETAIL_HEIGHT
+    assert f.hits[0].rect.h == height && f.hits[1].rect.h == s.theme.spacing.row_height(.Detail)
     assert f.hits[1].rect.y == body.y + height
     assert scroll_tool_range(mut s, 5, f.panel_limits[5], true, 40)
     let last = ShellFrame {}
@@ -48,9 +48,13 @@ test "pin scrolling and pointer rows share the same compact pitch" {
     s.pins = [PanelRow { title: "하나", op: .OpenPin, a: .Value(2), b: .Value(3) },
               PanelRow { title: "둘", op: .OpenBranchPin, a: .Value(2), b: .Value(4) },
               PanelRow { title: "셋", op: .OpenPin, a: .Value(3), b: .Value(5) }]
-    let body = area(0.0, 40.0, 220.0, 32.0 * 2.0)
-    let f = ShellFrame {}
-    pin_list(mut f, s, body)
-    assert f.hits.len() == 2 && f.panel_limits[2] == list_limit(s, 2, body)
-    assert f.hits[1].rect.y == body.y + 32.0 && f.hits[1].rect.h == 32.0
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        s.theme.spacing = spacing
+        let step = spacing.row_height(.Browse)
+        let body = area(0.0, 40.0, 220.0, step * 2.0)
+        let f = control_frame(s)
+        pin_list(mut f, s, body)
+        assert f.hits.len() == 2 && f.panel_limits[2] == list_limit(s, 2, body)
+        assert f.hits[1].rect.y == body.y + step && f.hits[1].rect.h == step
+    }
 }

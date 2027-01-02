@@ -16,11 +16,14 @@ priv fn account_bounds(s: Shell, width: f64) -> Box {
         _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
     }
     if s.theme.style == .Figma {
-        if s.account_menu == .Appearance { height = 128.0 }
-        if s.account_menu == .Home { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
+        let row = s.theme.spacing.row_height(.Browse)
+        if s.account_menu == .Appearance { height = 32.0 + 4.0 * row }
+        if s.account_menu == .Home {
+            height = if s.catalog.account.is_empty() { 52.0 + 2.0 * row } else { 106.0 + 4.0 * row }
+        }
     }
     let w = 248.0f64
-    if !s.account_error.is_empty() { height += 20.0 }
+    if !editing_account(s) && !s.account_error.is_empty() { height += 20.0 }
     area(width - ACCOUNT_MARGIN - w, TITLE_BAR_HEIGHT, w, height)
 }
 
@@ -88,7 +91,7 @@ priv fn account_divider(mut f: ShellFrame, gap: Box, menu: bool = false) {
 priv fn account_header(mut f: ShellFrame, body: Box, name: str, menu: bool = false) -> Box {
     let ui3 = menu && f.style == .Figma
     let rows = shell_cells(body, true, [
-        .Fixed(if ui3 { 24.0 } else { 32.0 }), .Fixed(if ui3 { 16.0 } else { 9.0 }), .Fill
+        .Fixed(if ui3 { f.spacing.row_height(.Browse).to_f32() } else { 32.0 }), .Fixed(if ui3 { 16.0 } else { 9.0 }), .Fill
     ])
     let back = Hit { rect: rows[0], op: .Account, a: .AccountBack }
     account_row(mut f, back, name, "chevron.left", "", 0.0, menu)
@@ -97,7 +100,7 @@ priv fn account_header(mut f: ShellFrame, body: Box, name: str, menu: bool = fal
 }
 
 priv fn account_appearance(mut f: ShellFrame, s: Shell, body: Box) {
-    let rows = shell_rows(account_header(mut f, body, "화면 모드", true), 3, if f.style == .Figma { 24.0 } else { 32.0 })
+    let rows = shell_rows(account_header(mut f, body, "화면 모드", true), 3, if f.style == .Figma { f.spacing.row_height(.Browse) } else { 32.0 })
     let names = ["시스템 설정 따르기", "라이트", "다크"]
     let icons = ["desktopcomputer", "sun.max", "moon"]
     for i in 0..3 {
@@ -113,18 +116,7 @@ priv fn account_profile(mut f: ShellFrame, s: Shell, body: Box) {
     let rows = shell_cells(content, true, [.Fixed(20.0), .Fixed(22.0), .Fixed(24.0), .Fixed(2.0), .Fill])
     account_label(mut f, rows[0], 0.0, s.catalog.account)
     account_label(mut f, rows[1], 0.0, "표시 이름")
-    let columns = shell_cells(rows[2], false, [
-        .Fixed(7.0), .Fill, .Fixed(1.0), .Fixed(22.0), .Fixed(22.0), .Fixed(7.0)
-    ])
-    let field = columns[1]
-    input_surface(mut f, control_plate(f.style, inset_box(field, -2.0)), true)
-    f.field = .Some(area(field.x + 5.0, field.y, field.w - 10.0, field.h))
-    let save = columns[3]
-    let enabled = !s.query.trim().is_empty()
-    symbol(mut f, save, "checkmark", 13.0, if enabled { ACCENT } else { MUTED })
-    part(mut f, Hit { rect: save, op: .Submit }, "확인", BUTTON, false, enabled, .IconOnly)
-    let cancel = columns[4]
-    pane_button(mut f, Hit { rect: cancel, op: .Account, a: .AccountBack, b: .CancelAccount }, "xmark", "취소", 12.0, false)
+    rename_row_input(mut f, rows[2])
     account_label(mut f, rows[4], 0.0, "이 Mac에서만 표시됩니다.")
 }
 
@@ -169,7 +161,7 @@ priv fn account_home_view(s: Shell) -> Vec<AccountItem> {
 
 priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     let signed_in = !s.catalog.account.is_empty()
-    let metrics = pane_menu_metrics(f.style)
+    let metrics = pane_menu_metrics(f.style, f.spacing)
     let line = if f.style == .Figma { metrics.row.to_f32() } else { 32.0 }
     let divider = metrics.divider.to_f32()
     let actions = account_home_view(s)
@@ -223,7 +215,7 @@ priv fn draw_account(mut f: ShellFrame, s: Shell, width: f64) {
     else if s.account_menu == .Profile { account_profile(mut f, s, body) }
     else if s.account_menu == .Logout { account_logout(mut f, s, body) }
     else { account_home(mut f, s, body) }
-    if !s.account_error.is_empty() {
+    if !editing_account(s) && !s.account_error.is_empty() {
         let error = area(body.x + 10.0, body.y + body.h - 20.0, body.w - 20.0, 20.0)
         caption(mut f, error, s.account_error, navigation_size(f.style, 12.0), if menu { UI3_MENU_INK } else { BROWSE_ERROR }, false, false)
     }

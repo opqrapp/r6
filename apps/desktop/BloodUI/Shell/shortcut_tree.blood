@@ -107,6 +107,7 @@ priv fn reveal_shortcut_group(mut s: Shell, index: u64) {
 
 @derive(Copy)
 priv struct ShortcutLine {
+    height: f64
     group: ShortcutGroup
     pos: Option<u64> = .None
     count: u64 = 0
@@ -166,9 +167,10 @@ priv fn shortcut_lines(s: Shell) -> Vec<ShortcutLine> {
         let group = SHORTCUT_GROUPS[sorted[first].group]
         let end = first + 1
         while end < sorted.len() && sorted[end].group == sorted[first].group { end += 1 }
-        lines.push(ShortcutLine { group, count: end - first })
+        lines.push(ShortcutLine { group, count: end - first, height: s.theme.spacing.row_height(.Search) })
         if shortcut_expanded(s, group) {
-            for i in first..end { lines.push(ShortcutLine { group, pos: .Some(sorted[i].pos) }) }
+            let height = s.theme.spacing.row_height(.Shortcut)
+            for i in first..end { lines.push(ShortcutLine { group, height, pos: .Some(sorted[i].pos) }) }
         }
         first = end
     }

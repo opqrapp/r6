@@ -1,0 +1,95 @@
+namespace outline
+
+priv const EMPTY_NAME: str = "이름이 비어 있어요. 이름을 입력하세요."
+priv const NAME_NOTICE_WIDTH: f64 = 260.0
+
+priv struct NameNotice {
+    message: str = ""
+    lines: Vec<str> = []
+    folded: bool = false
+}
+
+priv fn inline_rename(op: CommandOp) -> bool {
+    op == .Rename || op == .RenameOrganization || op == .RenameWorkspace || op == .DisplayName
+}
+
+priv fn name_problem(s: Shell) -> str {
+    if s.field == .RenameOrganization { return s.orgTree.error.clone() }
+    if editing_account(s) { return s.account_error.clone() }
+    if editing_name(s) || s.field == .RenameWorkspace { return s.name_error.clone() }
+    ""
+}
+
+priv fn prepare_name_notice(mut s: Shell) needs { GlyphMeasure } {
+    let message = name_problem(s)
+    if message == s.name_notice.message { return }
+    let lines = panel_wrap(message, NAME_NOTICE_WIDTH - 24.0, 12.0, caption_weight(s.theme.style, false), 6)
+    s.name_notice = NameNotice { message: move message, lines: move lines }
+}
+
+priv fn name_notice_bounds(anchor: Box, width: f64, height: f64, rows: u64) -> Box {
+    let w = NAME_NOTICE_WIDTH
+    let h = rows.to_f64() * 17.0 + 16.0
+    let y = std.f64.clamp(anchor.y + (anchor.h - h) * 0.5, 8.0, height - h - 8.0)
+    let right = anchor.x + anchor.w + 12.0
+    if right + w <= width - 8.0 { return area(right, y, w, h) }
+    let left = anchor.x - 12.0 - w
+    if left >= 8.0 { return area(left, y, w, h) }
+    let x = std.f64.clamp(anchor.x, 8.0, width - w - 8.0)
+    let above = anchor.y - h - 10.0
+    area(x, if above >= 8.0 { above } else { anchor.y + anchor.h + 10.0 }, w, h)
+}
+
+priv fn name_pointer(mut f: ShellFrame, field: Box, box: Box) {
+    let right = box.x > field.x + field.w
+    let left = box.x + box.w < field.x
+    let above = box.y < field.y
+    let cx = std.f64.clamp(field.x + field.w * 0.5, box.x + 12.0, box.x + box.w - 12.0)
+    let cy = std.f64.clamp(field.y + field.h * 0.5, box.y + 12.0, box.y + box.h - 12.0)
+    for i in 0..6 {
+        let step = i.to_f64()
+        let half = 6.0 - step
+        if right || left {
+            let x = if right { box.x - 1.0 - step } else { box.x + box.w + step }
+            fill_shell(mut f, area(x, cy - half, 1.0, 2.0 * half), POPOVER, 0.0)
+        } else {
+            let y = if above { box.y + box.h + step } else { box.y - 1.0 - step }
+            fill_shell(mut f, area(cx - half, y, 2.0 * half, 1.0), POPOVER, 0.0)
+        }
+    }
+}
+
+priv fn draw_name_notice(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let .Some(field) = f.field else { return }
+    let message = name_problem(s)
+    if message.is_empty() || field.w < 32.0 || field.y < 0.0 || field.y + field.h > height { return }
+    let first = f.draws.len()
+    let warning = area(field.x + field.w - 20.0, field.y, 20.0, field.h)
+    f.field = .Some(Box { w: field.w - warning.w, ..field })
+    let notice: view NameNotice = s.name_notice
+    let folded = notice.folded && notice.message == message
+    let action = if folded { "오류 안내 다시 보기" } else { "오류 안내 접기" }
+    let edge = inset_box(field, -1.0)
+    fill_shell(mut f, area(edge.x, edge.y, edge.w, 1.5), BROWSE_ERROR, 0.75)
+    fill_shell(mut f, area(edge.x, edge.y + edge.h - 1.5, edge.w, 1.5), BROWSE_ERROR, 0.75)
+    fill_shell(mut f, area(edge.x, edge.y, 1.5, edge.h), BROWSE_ERROR, 0.75)
+    fill_shell(mut f, area(edge.x + edge.w - 1.5, edge.y, 1.5, edge.h), BROWSE_ERROR, 0.75)
+    symbol(mut f, warning, "exclamationmark.circle", 14.0, BROWSE_ERROR)
+    f.name_warning = .Some(Box { y: warning.y + f.lift, ..warning })
+    part(mut f, Hit { rect: warning, op: .ToggleNameNotice }, "이름 · $message · $action", BUTTON, false, true, .IconOnly)
+    if !folded {
+        let lines = if notice.message == message { notice.lines.clone() } else { shortcut_error_lines(message, NAME_NOTICE_WIDTH - 24.0) }
+        let anchor = f.name_anchor ?? field
+        let box = name_notice_bounds(anchor, width, height, lines.len())
+        f.group = 91
+        popover_surface(mut f, box, 8.0)
+        name_pointer(mut f, anchor, box)
+        f.name_box = .Some(inset_box(displayed_popover(s, f.group, box), -6.0))
+        for i in 0..lines.len() {
+            let line = area(box.x + 12.0, box.y + 8.0 + i.to_f64() * 17.0, box.w - 24.0, 17.0)
+            caption(mut f, line, lines[i], 12.0, INK, false, false)
+        }
+        part(mut f, Hit { rect: box, op: .Idle }, message, LIST_ITEM, false, false)
+    }
+    for i in first..f.draws.len() { f.draws[i].floating = true }
+}

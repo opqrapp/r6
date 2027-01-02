@@ -11,7 +11,7 @@ priv fn check_wizard_frame(s: Shell, height: f64) -> ShellFrame {
     let f = shell_frame(s, 790.0, height)
     let .Some(r) = f.side else { assert false; return f }
     assert r.w == 420.0 && r.x == 185.0 && r.y >= 8.0 && r.y + r.h <= height - 8.0
-    assert f.panel_limits[0] == wizard_limit(s.orgTree.wizard, height)
+    assert f.panel_limits[0] == wizard_limit(s.orgTree.wizard, height, s.theme.spacing)
     for hit in f.hits {
         let box = hit.rect
         assert hit.op == .Wizard || hit.op == .Dismiss
@@ -55,7 +55,14 @@ test "wizard modal isolates underlying controls and uncommitted addresses block 
 }
 
 test "wizard scroll reaches the last full row at every layout breakpoint" {
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        check_recipient_scroll(spacing)
+    }
+}
+
+priv fn check_recipient_scroll(spacing: deskui.UISpacing) {
     let s = shell_fixture()
+    s.theme.spacing = spacing
     s.orgTree.wizard = OrganizationWizard { step: .Members, name: "여백" }
     for i in 0..12 { s.orgTree.wizard.recipients.push(WizardRecipient { email: "mail$i@example.com" }) }
     for height in [300.0f64, 373.0, 374.0, 494.0, 495.0, 720.0] {

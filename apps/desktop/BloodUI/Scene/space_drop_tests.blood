@@ -56,7 +56,7 @@ test "preview source targets an active collection and never becomes an active pa
     assert app.shell.files.drag.target.is_none()
     assert explorer_drag_event(mut app, list_event(.Drag, row_hit(f, 1))) == .Some(true)
     let .Some(h) = app.shell.files.drag.target else { assert false; return }
-    assert h.op == .DropSpace && h.a == .Value(11) && h.b == .Value(1) && h.rect.y == row_hit(f, 1).y + 4.0
+    assert h.op == .DropSpace && h.a == .Value(11) && h.b == .Value(1) && h.rect == tree_surface(f.style, row_hit(f, 1))
     app.shell.catalog.entries[2].name = "활성 쪽 변경"
     assert same_list_source(app.shell, g)
     app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })

@@ -54,19 +54,19 @@ test "the open document and keyboard focus remain distinct in the same tree" {
     s.catalog.entries.push(Entry { id: 5, parent: 0, kind: 2, name: "다른 항목" })
     explorer_select(mut s, 5, 0)
     let f = shell_frame(s, 1000.0, 690.0)
-    let open = row_hit(f, 2)
-    let sibling = row_hit(f, 5)
+    let open = tree_surface(f.style, row_hit(f, 2))
+    let sibling = tree_surface(f.style, row_hit(f, 5))
     let current = false
     let focus = false
     for d in f.draws {
-        if d.color == BROWSE_PICK && d.rect.y == open.y + 4.0 && d.rect.x == open.x + 8.0 { current = true }
-        if d.color == BROWSE_STRIPE && d.rect.y == sibling.y + 8.0 { focus = true }
+        if d.color == BROWSE_PICK && d.rect == open { current = true }
+        if d.color == BROWSE_STRIPE && d.rect.y == sibling.y + 4.0 { focus = true }
     }
     assert current && focus
     s.files.focused = false
     let idle = shell_frame(s, 1000.0, 690.0)
     for d in idle.draws {
-        assert d.rect.y != sibling.y + 8.0 || d.color != BROWSE_STRIPE
+        assert d.rect.y != sibling.y + 4.0 || d.color != BROWSE_STRIPE
     }
 }
 

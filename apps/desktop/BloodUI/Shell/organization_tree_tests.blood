@@ -63,7 +63,7 @@ test "organization headings use the original action handles even with collapsed 
         let invite = tree_row(collapsed, .InviteEmail, 75)
         let add = tree_row(collapsed, .AddAgent, 77)
         assert invite.h == 24.0 && invite.w == 24.0 && invite.x == add.x && add.x == 148.0
-        assert add.h == 24.0 && add.w == 24.0 && add.y == invite.y + 32.0
+        assert add.h == 24.0 && add.w == 24.0 && add.y == invite.y + s.theme.spacing.row_height(.Browse)
         assert directory_agent_target(s, .Value(77)) is .Some(node) && node.id == "4c81e2" && node.kind == .NewAgent
         assert directory_agent_target(s, .Value(75)).is_none()
         assert raw_hit_at(collapsed.hits, add.x - 1.0, add.y + 12.0) is .Some(toggle) &&
@@ -87,8 +87,14 @@ test "organization headings use the original action handles even with collapsed 
 
 test "organization editor stays in its own row and deletion requires a separate enabled confirmation" {
     let s = directory_frame_fixture()
-    s.orgTree.drafts.insert("4c81e2", "제목 초안")
-    assert tree_row(directory_frame(s), .OrganizationResume, 3).h == 32.0
+    s.field = .RenameOrganization
+    s.orgTree.editing = "4c81e2"
+    s.target = 41
+    let renaming = directory_frame(s)
+    assert renaming.field.is_some() && !frame_hits(renaming, .Submit) && !frame_hits(renaming, .Dismiss)
+    s.orgTree.error = "이미 사용 중입니다."
+    assert tree_row(directory_frame(s), .OrganizationToggle, 11).y == tree_row(renaming, .OrganizationToggle, 11).y
+    s.orgTree.error = ""
     s.orgTree.editing = "4c81e2"
     s.field = .DeleteOrganization
     s.target = 43
@@ -277,7 +283,7 @@ test "organization heading actions keep the collection hover plate and win over 
             let assert .Some(toggle) = shell_hit(hover, 9.0, y)
             assert toggle.op == .OrganizationToggle && toggle.a == .Value(3)
             assert toggle.rect.x == 0.0 && toggle.rect.w == 240.0
-            assert toggle.rect.h == navigation_height(style, COLLECTION_ROW_HEIGHT)
+            assert toggle.rect.h == s.theme.spacing.row_height(.Browse)
             if button == more {
                 assert action.op == .OrganizationMore && action.a == .Value(3) && toggle.b == .None
             } else {

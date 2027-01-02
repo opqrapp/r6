@@ -38,11 +38,12 @@ priv fn prepare_space_share_rows(mut s: Shell) needs { GlyphMeasure } {
     s.space_share = .Some(move sheet)
 }
 
-priv fn space_share_slices(rows: Vec<PanelRow>) -> Vec<PanelSlice> {
+priv fn space_share_slices(rows: Vec<PanelRow>, spacing: deskui.UISpacing) -> Vec<PanelSlice> {
     let slices = Vec.new<PanelSlice>()
     for i in 0..rows.len() {
         let count = rows[i].content.lines.len()
-        let height = 14.0 + 16.0 * std.num.max(1, count).to_f64()
+        let height = if count < 2 { spacing.row_height(.Setting) }
+                     else { 8.0 + 2.0 * spacing.padding() + 16.0 * count.to_f64() }
         slices.push(PanelSlice { index: i, height })
     }
     slices
@@ -63,7 +64,8 @@ priv fn draw_space_share_row(mut f: ShellFrame, row: PanelRow, r: Box) {
     let apply = row.op == .CommitGrant || row.op == .CommitManager
     let inline = share_inline_role(row)
     if button { selection_surface(mut f, r, false) }
-    let text = area(r.x + 10.0, r.y + 7.0, r.w - 20.0 - if inline { 118.0 } else { 0.0 }, 16.0)
+    let content = 16.0 * std.num.max(1, row.content.lines.len()).to_f64()
+    let text = area(r.x + 10.0, r.y + (r.h - content) * 0.5, r.w - 20.0 - if inline { 118.0 } else { 0.0 }, 16.0)
     if row.content.lines.is_empty() { caption(mut f, text, row.title, 12.0, INK, false, false) }
     for line in row.content.lines {
         let note = line.role == .Note
@@ -94,7 +96,7 @@ priv fn draw_space_share_list(mut f: ShellFrame, sheet: SpaceSharePopover, body:
 priv fn draw_space_share(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     let .Some(sheet) = s.space_share else { return }
     let anchor = space_share_origin(f, sheet.space, sheet.anchor)
-    let slices = space_share_slices(sheet.rows)
+    let slices = space_share_slices(sheet.rows, f.spacing)
     let input = space_share_input(s.field)
     let errors = shortcut_error_lines(sheet.error, SPACE_SHARE_WIDTH - 42.0)
     let extra = errors.len().to_f64() * 18.0

@@ -1,0 +1,46 @@
+namespace outline
+
+// A preference is shared across windows. Geometry belongs to the window that
+// received the press or the marked input and stays fixed until it is released.
+priv fn apply_pending_spacing(mut app: Editor) -> bool {
+    let spacing = theme_settings(app.shell.theme).resolve_spacing(DOTBEAM_SPACING)
+    if spacing == app.shell.theme.spacing { return false }
+    if app.dragging || app.grip.is_some() || app.resizing.is_some() || app.row_drag.is_some() ||
+       app.shell.held.is_some() || app.shell.menu.mode != .Idle || app.shell.pane_hint.is_some() ||
+       app.shell.files.drag.mode != 0 || app.docs[0].input.mark.is_some() { return false }
+    if selected_index(app) is .Some(i) && app.docs[i].input.mark.is_some() { return false }
+    scroll_tree_for_spacing(mut app, spacing)
+    app.shell.theme.spacing = spacing
+    reveal_focused_setting(mut app)
+    true
+}
+
+priv fn spacing_command(mut app: Editor, arg: CommandArg) -> bool needs { GlyphMeasure } {
+    if arg == .SpacingMenu {
+        return present_sidebar_menu(mut app, spacing_menu(app.shell.theme), .Setting, arg)
+    }
+    let .SetSpacing(choice) = arg else { return false }
+    app.shell.theme.spacing_override = choice
+    app.shell.theme.spacing_changed = true
+    if apply_pending_spacing(mut app) { reflow(mut app) }
+    true
+}
+
+// Only a local menu choice writes defaults. A delayed window reads the latest
+// value again at paint time instead of publishing the old layout as a choice.
+priv fn sync_spacing(mut app: Editor, stored: u64) -> u64 needs { GlyphMeasure } {
+    let changed = app.shell.theme.spacing_changed
+    if !changed {
+        app.shell.theme.spacing_override = if command_arg(.Setting, stored) is .SetSpacing(choice) { choice } else { .None }
+    }
+    app.shell.theme.spacing_changed = false
+    if apply_pending_spacing(mut app) && app.ready && !app.locked { reflow(mut app) }
+    if !changed { return u64.MAX }
+    let choice = app.shell.theme.spacing_override
+    if choice.is_none() { 0 } else { arg_code(.SetSpacing(choice)) }
+}
+
+@export("hg_sync_ui_spacing")
+pub fn sync_ui_spacing(h: u64, stored: u64) -> u64 needs { GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app => sync_spacing(mut app, stored) } ?? u64.MAX
+}

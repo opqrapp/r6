@@ -139,7 +139,7 @@ priv fn wizard_name_error(s: Shell) -> str {
 }
 
 priv fn wizard_move(mut app: Editor, down: bool, count: u64) -> bool {
-    let limit = wizard_limit(app.shell.orgTree.wizard, app.height)
+    let limit = wizard_limit(app.shell.orgTree.wizard, app.height, app.shell.theme.spacing)
     let review = app.shell.orgTree.wizard.confirm != 0
     let current = if review { app.shell.orgTree.wizard.reviewOffset } else { app.shell.orgTree.wizard.offset }
     let at = std.num.min(limit, current)

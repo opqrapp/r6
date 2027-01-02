@@ -81,6 +81,7 @@ test "normal and pinned offsets follow their own top rows through insertions and
 
 test "a clicked preview remains at its visible position when promoted to the active catalog" {
     let s = continuity_tree()
+    s.theme.spacing = .Medium
     s.pinned = true
     s.explorer_offset = 5
     preview_select(mut s, 12, 3, 0)

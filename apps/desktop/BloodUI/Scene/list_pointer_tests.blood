@@ -34,7 +34,7 @@ test "explorer keeps clicks below four points and refreshes the folder highlight
     assert explorer_drag_event(mut app, e) == .Some(true)
     let .Some(move_file) = app.shell.files.drag.target else { assert false; return }
     assert pointer_cursor(app, e.x, e.y, false) == 3
-    assert move_file.op == .MoveEntry && move_file.b == .Value(1) && move_file.rect.h == 24.0 && move_file.rect.y == r.y + 4.0
+    assert move_file.op == .MoveEntry && move_file.b == .Value(1) && move_file.rect == tree_surface(f.style, r)
     assert explorer_drag_event(mut app, Event { arg: .ModifiersChanged, b: 2, ..list_tick(900) }) == .Some(true)
     assert app.shell.files.drag.target.is_none()
     let out = Vec.new<Draw>()
@@ -156,5 +156,5 @@ test "the top edge of the mirrored workspace accepts a drop above the editor" {
     list_indicator(mut app, g, hover)
     let .Some(target) = app.shell.files.drag.target else { assert false; return }
     assert target.op == .MoveEntry && target.a == .Value(2) && target.b == .None
-    assert target.rect.y == root.y + 4.0 && target.rect.h == 24.0
+    assert target.rect == tree_surface(frame.style, root)
 }

@@ -39,10 +39,12 @@ priv fn dismiss_field(mut shell: Shell) {
     }
     if !is_prompt_field(shell.field) && shell.field != .Search { shell.sidebar = shell.previous }
     shell.name_error = ""
+    shell.name_notice = NameNotice {}
     shell.name_space = 0
     shell.private_source = 0
     shell.attachment_form = .None
     shell.format.link = .None
+    let workspace_rename = shell.field == .RenameWorkspace
     let creating = shell.field == .CreateWorkspace
     if creating { shell.workspace_form = WorkspaceForm {}; shell.controls.active = false }
     shell.field = .Idle
@@ -54,7 +56,7 @@ priv fn dismiss_field(mut shell: Shell) {
     shell.prompt = ""
     shell.access_confirmation = .None
     if shell.rename.is_some() { shell.rename = .None; return }
-    if creating { return }
+    if creating || workspace_rename { return }
     shell.cursor = 0
     shell.offset = 0
 }
@@ -62,13 +64,14 @@ priv fn dismiss_field(mut shell: Shell) {
 priv fn show_field(mut shell: Shell, op: CommandOp, id: u64, private_source: u64 = 0) -> bool {
     if op == .Search && shell.field == .Search { return true }
     let name = ""
-    let document = false
+    let rename: Option<EntryRename> = .None
     if op == .Rename {
         let .Some(i) = entry_index(shell.catalog, id) else { return false }
         let item: view Entry = shell.catalog.entries[i]
         if item.name.is_empty() || item.parent == u64.MAX { return false }
-        document = item.kind == 1
-        if document && !can_rename_document(shell) { return false }
+        if !can_write_tree(shell) { return false }
+        rename = .Some(EntryRename { space: shell.catalog.activeSpace, kind: item.kind,
+                                     parent: item.parent, original: item.name.clone() })
         name = item.name.clone()
     }
     if (op == .NewDocument || op == .NewCollection) && !can_create_entry(shell, op, id) { return false }
@@ -78,10 +81,9 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64, private_source: u64
     if is_entry_name_op(op) {
         shell.name_space = bound_space(shell.catalog)
         if op == .NewDocument { shell.private_source = private_source }
-        if document {
-            shell.rename = .Some(DocumentRename { space: shell.catalog.activeSpace, original: name.clone() })
-        } else { reveal_parent(mut shell, id) }
-        if draft_index(shell, op, id) is .Some(i) {
+        shell.rename = move rename
+        if op != .Rename || (shell.rename is .Some(edit) && edit.kind != 1) { reveal_parent(mut shell, id) }
+        if op != .Rename && draft_index(shell, op, id) is .Some(i) {
             let .Some(draft) = shell.drafts.try_remove(i) else { return false }
             name = draft.name.clone()
         }
@@ -101,7 +103,7 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64, private_source: u64
     else if op == .Palette { shell.sidebar = 11 }
     shell.field = op
     shell.target = id
-    if is_entry_name_op(op) && shell.rename.is_none() && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL || shell.sidebar == TRASH_TOOL) {
+    if is_entry_name_op(op) && !(shell.rename is .Some(edit) && edit.kind == 1) && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL || shell.sidebar == TRASH_TOOL) {
         shell.sidebar = 1
     }
     shell.query = move name

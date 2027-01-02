@@ -75,8 +75,7 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
 
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
-priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str,
-                     menu: bool) -> Vec<deskui.PanelButton<PanelCommand>> {
+priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str) -> Vec<deskui.PanelButton<PanelCommand>> {
     let buttons = Vec.new<deskui.PanelButton<PanelCommand>>()
     let root = h.op == .SpaceHeader
     let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
@@ -88,7 +87,7 @@ priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str,
         } else { name.clone() }
         buttons.push(.{ command, icon: "plus", label: "${parent}에 문서 또는 폴더 만들기" })
     }
-    if menu && space_has_menu(s, h) {
+    if space_has_menu(s, h) {
         let local = h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile
         let command = PanelCommand { op: if local { .ExplorerMenu } else { space_menu_command(h.op) }, a: h.a, b: h.b }
         buttons.push(.{ command, icon: "ellipsis", label: "$name 작업" })
@@ -96,13 +95,20 @@ priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str,
     buttons
 }
 
-priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
+priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool,
+                     text: f64) -> f64 {
     let right = h.rect.x + h.rect.w - PANEL_INSET
-    let y = h.rect.y + (h.rect.h - 24.0) * 0.5
-    let menu = over_control(f, h.rect) || (focused && !current)
-    for button in tree_buttons(s, h, space, name, menu) {
-        right -= 24.0
-        let hit = panel_hit(area(right, y, 24.0, 24.0), button.command)
+    let y = h.rect.y + (h.rect.h - PANEL_BUTTON_SIZE) * 0.5
+    let buttons = tree_buttons(s, h, space, name)
+    // Both folder menus already put the permitted creation commands first.
+    let available = right - text - 2.0 * PANEL_BUTTON_SIZE - 3.0
+    let compact = buttons.len() == 2 && available <= 4.0 * navigation_size(f.style) && units(name) > 4
+    let show_menu = compact || over_control(f, h.rect) || (focused && !current)
+    for button in buttons {
+        if compact && button.command.op == .CreateEntryMenu { continue }
+        right -= PANEL_BUTTON_SIZE
+        if !show_menu && button.command.op != .CreateEntryMenu { continue }
+        let hit = panel_hit(area(right, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), button.command)
         let tint = if current && !space_menu_button(hit.op) && hit.op != .ExplorerMenu { BROWSE_TINT } else { BROWSE_META }
         tree_action(mut f, hit, button.icon, button.label, tint)
     }
@@ -163,20 +169,25 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
     let collection = hit.op == .ToggleCollection || hit.op == .PreviewCollection
     let private_kind = if collection { "폴더" } else { "문서" }
     let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
+    let row_part = f.parts.len()
     part(mut f, hit, label, LIST_ITEM, current || focused, true)
     if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
-    let right = tree_actions(mut f, s, hit, id, name, location || current, focused)
     let text = x + 28.0
     if !root {
         symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, if collection { 14.0 } else { 13.0 }, tint)
         text = x + 45.0
     }
+    let right = tree_actions(mut f, s, hit, id, name, location || current, focused, text)
     if shared {
         right = std.f64.min(right - 17.0, text + units(name).to_f64() * PANEL_TITLE_SIZE)
         symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META)
     }
     let size = navigation_size(f.style, if root || collection { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE })
-    caption(mut f, area(text, r.y, right - text, r.h), name, size, ink, root || current, false)
+    let title = area(text, r.y, right - text, r.h)
+    // The renderer measures actual graphemes. Keep the original name on the row for focus and VoiceOver.
+    let long_name = units(name).to_f64() * size > title.w
+    if long_name && row_part < f.parts.len() { f.parts[row_part].content = .LongName }
+    caption_face(mut f, title, name, size, ink, caption_weight(f.style, root || current), false, false, long_name)
 }
 
 // Resolve a document or attachment to its enclosing folder. If the parent

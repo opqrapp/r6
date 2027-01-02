@@ -29,7 +29,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     if app.shell.account_menu != .Closed && (e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll) {
         if e.op == .Scroll { return .Some(true) }
         if !view_contains(displayed_popover(app.shell, 5, account_bounds(app.shell, app.width)), e.x, e.y) {
-            close_account(mut app.shell, true)
+            close_account(mut app.shell)
             reflow(mut app)
             return .Some(true)
         }
@@ -79,6 +79,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if wizard_open(app.shell) && wizard_key(mut app, e) is .Some(done) { return done }
     if app.shell.field == .AgentToken && agent_wizard(app.shell.orgTree.wizard) &&
        agent_secret_event(mut app, e, text) is .Some(done) { return done }
+    if app.shell.menu.mode == .Idle && name_event(mut app, e) is .Some(done) { return done }
     if update_popover_event(mut app, e) is .Some(done) { return done }
     if trash_event(mut app, e, text) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
@@ -99,6 +100,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if popover_input(mut app, e) is .Some(done) { return done }
     if format_navigation(mut app, e) { return true }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
+    let had_focus = e.op == .MouseDown && app.shell.controls.active
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Focus || e.op == .Mark || e.op == .Insert || is_desktop_op(e.op) {
         app.shell.controls.active = false
     }
@@ -112,7 +114,8 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if e.op == .ExpireChord { return true }
     // A blocked deletion or an offscreen editor has no visible text field.
     // Keep Escape and the input method's composition events available.
-    if organization_field(app.shell.field) && app.bounds.w <= 0.0 &&
+    if (organization_field(app.shell.field) || app.shell.field == .RenameWorkspace || app.shell.field == .Rename) &&
+       (app.bounds.w <= 0.0 || app.bounds.h <= 0.0) &&
        app.docs[0].input.mark.is_none() && e.op != .Cancel &&
        (is_text_input_op(e.op) || is_keyboard_edit_op(e.op)) { return false }
     if e.op == .CancelDrag {
@@ -154,7 +157,13 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         app.shell.files.focused = false
     }
     let returning_click = e.op == .MouseDown && shortcut_has_focus(app.shell)
-    if control(mut app, e, returning_click) is .Some(done) { return done }
+    if control(mut app, e, returning_click) is .Some(done) {
+        // Keep the previous keyboard stop as the spacing menu's return target.
+        if had_focus && app.shell.held is .Some(p) && p.op == .Setting && p.a == .SpacingMenu {
+            app.shell.controls.active = true
+        }
+        return done
+    }
     // An unowned drag after a cancelled grab must not reach input that commits the IME.
     if e.op == .Drag && !app.dragging { return false }
     if e.op == .KeyStroke {
@@ -194,13 +203,17 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         if e.op == .Newline && app.shell.field == .Search { return search_return(mut app, e) }
         if e.op == .Newline && !wizard_message(app.shell) { return invoke(mut app, .Submit, .None, .None, "") }
         if e.op == .Cancel { return invoke(mut app, .Dismiss, .None, .None, "") }
-        if vertical_move(e) && !wizard_message(app.shell) {
+        if vertical_move(e) && !inline_rename(app.shell.field) && !wizard_message(app.shell) {
             return invoke(mut app, if e.arg == .VisualUp { .PreviousChoice } else { .NextChoice }, .None, .None, "")
         }
     }
     if marked && i == 0 && (e.op == .Newline || e.op == .Tab) {
         let _ = finish_active(mut app)
         app.shell.query = requested_text(app.docs[0].input, false)
+        if editing_name(app.shell) || inline_rename(app.shell.field) {
+            let current = app.shell.query.clone()
+            update_name_problem(mut app.shell, current)
+        }
         if wizard_open(app.shell) { wizard_remember(mut app) }
         if app.shell.field == .Search { search_catalog(mut app) }
         refresh_panel_input(mut app)
@@ -235,8 +248,14 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     }
     if i == 0 {
         let current = requested_text(app.docs[0].input, false)
-        if organization_field(app.shell.field) && app.shell.query != current { app.shell.orgTree.error = "" }
-        if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || app.shell.field == .SwitchServer || publication_input(app.shell.field)) && app.shell.query != current { app.shell.name_error = "" }
+        if app.docs[0].input.mark.is_none() && (marked || app.shell.query != current) {
+            if inline_rename(app.shell.field) || editing_name(app.shell) {
+                update_name_problem(mut app.shell, current)
+            } else if organization_field(app.shell.field) { app.shell.orgTree.error = "" }
+            else if app.shell.field == .CreateWorkspace || app.shell.field == .SwitchServer || publication_input(app.shell.field) {
+                app.shell.name_error = ""
+            }
+        }
         if wizard_open(app.shell) && app.shell.query != current { app.shell.orgTree.wizard.error = "" }
         app.shell.query = move current
         if wizard_open(app.shell) { wizard_remember(mut app) }
@@ -244,7 +263,6 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
             app.shell.format.link = .Some(LinkAnchor { error: false, ..link })
         }
         if app.shell.attachment_form.is_some() { app.shell.message = "" }
-        if editing_account(app.shell) { app.shell.account_error = "" }
         if app.shell.field == .Search && (marked || app.docs[0].input.mark.is_some() ||
            app.shell.query != app.shell.find.options.term) {
             remember_find_position(mut app.shell)

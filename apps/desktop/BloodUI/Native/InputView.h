@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import "outline.h"
 #import "CommandArguments.h"
 #import "CommandQueries.h"
@@ -20,13 +21,28 @@ static inline BOOL organizationInput(HGAction field) {
            field == HGAgentToken || field == HGRenameOrganization || field == HGDeleteOrganization || field == HGLeaveOrganization;
 }
 
+static inline BOOL inlineRenameInput(HGAction field) {
+    return field == HGRename || field == HGRenameWorkspace || field == HGRenameOrganization ||
+           field == HGDisplayName;
+}
+
+static inline BOOL inlineNameInput(HGAction field) {
+    return inlineRenameInput(field) || field == HGNewCollection || field == HGNewDocument;
+}
+
+// Cocoa also sends insertNewlineIgnoringFieldEditor: for Control-O.
+static inline BOOL fieldAllowsNewline(HGAction field, NSEventType type, unsigned short keyCode) {
+    return !inlineRenameInput(field) ||
+           (type == NSEventTypeKeyDown && (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter));
+}
+
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
-    return field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
+    return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
            field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
 }
 
 static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
-    return enter && repeat && (field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
+    return enter && repeat && (inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
 }
 
 @interface HGInputView : NSView <NSTextInputClient>
@@ -155,5 +171,6 @@ void installWorkspaceChrome(NSWindow *window, HGInputView *editor);
 
 @interface HGInputView (ControlAccess)
 - (NSArray *)controlElements;
+- (void)updateNameError;
 - (BOOL)navigateControls:(NSEvent *)event;
 @end

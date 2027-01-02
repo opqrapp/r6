@@ -59,6 +59,8 @@ let theme = settings.resolve(system)
 deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 ```
 
+보조 UI 간격은 [`ThemeSettings.spacing`](kit/Themes/settings.blood)에 둔다. `.None`이면 앱 테마의 기본값을 따르고, 직접 고른 `.Some(.Small)`, `.Some(.Medium)`, `.Some(.Large)`는 테마가 바뀌어도 유지한다. 닷빔은 `settings.resolve_spacing(.Small)`로 실제 간격을 구한다. 다른 앱도 각자의 기본값을 전달한다. [행의 역할](kit/Tokens/ui_spacing.blood)에 따라 `spacing.row_height(.Browse)`로 탐색 행 높이를, `spacing.row_height(.Input)`으로 입력 행 높이를 정한다. 본문 조판에는 이 값을 적용하지 않는다.
+
 이미 `Theme`이나 `ThemeStyle`을 직접 분기하는 앱은 `.MacOS`와 `.Figma`를 처리한다. 밝기만 필요하면 `theme.is_dark()`를 쓴다. `Palette`를 직접 생성하면 `control_mark`에 스위치 손잡이 색을 지정한다.
 
 ### Figma UI3

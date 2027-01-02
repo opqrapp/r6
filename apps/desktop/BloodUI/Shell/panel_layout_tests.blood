@@ -29,7 +29,7 @@ test "space and search panels leave the entire middle column for writing" {
     let dismiss = tree_row(frame, .Sidebar, 3)
     assert dismiss.y + dismiss.h * 0.5 == search.y + TITLE_BAR_HEIGHT * 0.5
     let row = tree_row(frame, .FindResult, 0)
-    assert row.h == FIND_RESULT_HEIGHT && frame_draws(frame, "개인 / 기록")
+    assert row.h == s.theme.spacing.row_height(.Search) && frame_draws(frame, "개인 / 기록")
     assert_panel_line(frame, row, "오전 산책", 11.0)
 }
 
@@ -73,7 +73,8 @@ test "all dock titles and first rows stay aligned in either column and below a s
                     continue
                 }
                 let assert .Some(row) = shell_hit(f, panel.x + 64.0, panel.y + 40.0)
-                assert row.rect.y == panel.y + 40.0 && row.rect.h == navigation_height(style)
+                let role: deskui.RowRole = if tool == .Settings { .Setting } else { .Browse }
+                assert row.rect.y == panel.y + 40.0 && row.rect.h == s.theme.spacing.row_height(role)
             }
         }
     }

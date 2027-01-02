@@ -93,6 +93,7 @@ typedef NS_ENUM(uint64_t, HGTextKey) {
     HGTextWorkspace = 85,
     HGTextWordBody = 93,
     HGTextInspection = 98,
+    HGTextNameError = 99,
 };
 
 typedef NS_ENUM(uint64_t, HGHostEffect) {

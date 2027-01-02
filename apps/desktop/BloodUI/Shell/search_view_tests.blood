@@ -36,7 +36,8 @@ test "search view moves controls at the width threshold and respects saved scope
 
 test "search view gives notices priority over fallback rows and clips the last group" {
     let state = SearchState { pending: true, notice: "오류" }
-    let rect = area(0.0, 0.0, 240.0, FIND_TOOL_HEIGHT + FIND_RESULT_HEIGHT)
+    let step = deskui.UISpacing.Small.row_height(.Search)
+    let rect = area(0.0, 0.0, 240.0, FIND_TOOL_HEIGHT + step)
     let waiting = search_list_view(state, true, rect)
     assert waiting.notice == "검색 중…" && waiting.body == .Empty
     state.pending = false
@@ -45,25 +46,25 @@ test "search view gives notices priority over fallback rows and clips the last g
         excerpt: FindExcerpt { heading: "일정", ordinal: "2", width: 240.0 }
     }]
     let list = search_list_view(state, false, rect)
-    assert list.notice == "오류" && list.body == .Rows && list.rect.h == FIND_RESULT_HEIGHT
-    let assert .Some(window) = search_window_view(state, SearchContext { field: .Idle }, list.rect.h, .Figma)
+    assert list.notice == "오류" && list.body == .Rows && list.rect.h == step
+    let assert .Some(window) = search_window_view(state, SearchContext { field: .Idle }, list.rect.h, .Small)
     assert window.start == 1 && window.total == 2 && window.count == 1
     let cell = search_row_view(state, SearchContext { field: .Idle }, 0, list.rect)
     assert cell.selected && !cell.active && cell.measured
     assert cell.spoken == "일정 회의 연구 2" && cell.hit.b == .Value(9)
-    assert search_window_view(state, SearchContext {}, FIND_RESULT_HEIGHT - 1.0, .Figma).is_none()
+    assert search_window_view(state, SearchContext {}, step - 1.0, .Small).is_none()
 }
 
 test "search view history headings leave source indices unchanged" {
     let state = SearchState { history: true }
-    let rect = area(0.0, 0.0, 240.0, 2.0 * navigation_height(.Figma))
+    let rect = area(0.0, 0.0, 240.0, 2.0 * deskui.UISpacing.Medium.row_height(.Browse))
     assert search_list_view(state, false, rect).body == .Hint
     assert search_list_view(state, true, rect).body == .Choices
     state.pins = [SearchOptions { term: "고정" }]
     state.recent = [SearchOptions { term: "최근" }]
     search_history(mut state)
     state.history_active = true
-    let assert .Some(window) = search_window_view(state, SearchContext { cursor: 1 }, rect.h, .Figma)
+    let assert .Some(window) = search_window_view(state, SearchContext { cursor: 1 }, rect.h, .Medium)
     assert window.start == 2 && window.total == 4 && window.count == 2
     assert search_group_start(state, 1)
     let cell = search_row_view(state, SearchContext { cursor: 1 }, 1, rect)
@@ -81,7 +82,7 @@ test "search view keeps a manually scrolled history item below the notice" {
     s.cursor = 1
     s.dock_offsets[3] = 1
     let f = ShellFrame {}
-    let step = navigation_height(f.style)
+    let step = f.spacing.row_height(.Browse)
     let rect = area(10.0, 12.0, 240.0, FIND_TOOL_HEIGHT + 2.0 * step)
     find_list(mut f, s, rect)
     assert frame_draws(f, "안내") && frame_draws(f, "최근 검색")

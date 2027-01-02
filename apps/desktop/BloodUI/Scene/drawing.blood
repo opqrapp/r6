@@ -19,6 +19,7 @@ priv struct Draw {
     centered: bool = false
     face: u64 = 0
     preview_italic: bool = false
+    elide_middle: bool = false
     editor: bool = false
     opacity: f64 = 1.0
     floating: bool = false

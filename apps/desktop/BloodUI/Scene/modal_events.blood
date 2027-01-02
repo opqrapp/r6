@@ -95,8 +95,10 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         let r = overlay_rect(app.shell, app.width, app.height)
         show_scrollbar(mut app, panel_scrollbar(mode))
         let n = side_count(app.shell)
-        let visible = if mode == 15 { (r.h - 224.0) / 32.0 }
-                      else if mode == 11 { (r.h - 58.0) / 32.0 } else { (r.h - 12.0) / 26.0 }
+        let spacing = app.shell.theme.spacing
+        let visible = if mode == 15 { (r.h - 224.0) / spacing.row_height(.Input) }
+                      else if mode == 11 { palette_capacity(r, spacing).to_f64() }
+                      else { (r.h - 12.0) / spacing.row_height(.Browse) }
         let limit = n - std.num.min(n, std.f64.floor(std.f64.max(visible, 1.0)).to_u64())
         let old = app.shell.offset
         if e.y < 0.0 { app.shell.offset = std.num.min(limit, old + step) }
@@ -132,6 +134,12 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         if is_text_input_op(e.op) || e.op == .VisualMove || e.op == .Copy { return .Some(false) }
     }
     .None
+}
+
+priv fn palette_capacity(r: Box, spacing: deskui.UISpacing) -> u64 {
+    // Header, divider and list insets from command_list.
+    let rows = (r.h - 57.0) / spacing.row_height(.Input)
+    std.f64.floor(std.f64.max(rows, 1.0)).to_u64()
 }
 
 priv fn reveal_command(mut s: Shell, rows: u64) {

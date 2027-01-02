@@ -1,0 +1,53 @@
+namespace outline
+
+priv fn spacing_label(spacing: deskui.UISpacing) -> str {
+    match spacing {
+        .Small => "S 촘촘하게"
+        .Medium => "M 보통"
+        .Large => "L 여유롭게"
+    }
+}
+
+priv fn spacing_status(theme: Theme) -> str {
+    let source = if theme.spacing_override.is_none() { "테마 기본" } else { "직접 선택" }
+    let selected = theme_settings(theme).resolve_spacing(DOTBEAM_SPACING)
+    "$source · ${spacing_label(selected)}"
+}
+
+priv fn spacing_setting(mut f: ShellFrame, theme: Theme, row: PanelRow, rect: Box, control: Box) {
+    let title = area(control.x, control.y, control.w - 16.0, control.h * 0.5)
+    let hint = Box { y: title.y + title.h, ..title }
+    let status = spacing_status(theme)
+    caption(mut f, title, row.title, navigation_size(f.style), BROWSE_INK, false, false)
+    caption(mut f, hint, status, PANEL_META_SIZE, BROWSE_NOTE, false, false)
+    symbol(mut f, area(control.x + control.w - 12.0, control.y, 12.0, control.h), "chevron.right", 10.0, BROWSE_META)
+    part(mut f, panel_row_hit(row, rect), "${row.title} · $status", BUTTON, false, true)
+}
+
+priv fn spacing_menu(theme: Theme) -> Vec<SidebarItem> {
+    let choices = [SidebarItem {
+        title: "테마 따르기 · ${spacing_label(DOTBEAM_SPACING)}", op: .Setting,
+        a: .SetSpacing(.None), checked: theme.spacing_override.is_none()
+    }]
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        choices.push(SidebarItem {
+            title: spacing_label(spacing), op: .Setting,
+            a: .SetSpacing(.Some(spacing)), checked: theme.spacing_override == .Some(spacing)
+        })
+    }
+    choices
+}
+
+// A taller list must not leave the focused setting outside the viewport.
+priv fn reveal_focused_setting(mut app: Editor) {
+    let stop = app.shell.controls.stop
+    if !app.shell.controls.active || stop.group != 16 || !tool_visible(app.shell, 6) { return }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let rows = settings_rows(app.shell)
+    let count = rows.len() - frame.panel_limits[6]
+    for i in 0..rows.len() {
+        if rows[i].op != stop.op || rows[i].a != stop.a || rows[i].b != stop.b { continue }
+        app.shell.dock_offsets[6] = deskui.panel_start(rows.len(), count, dock_offset(app.shell, 6), .Some(i))
+        return
+    }
+}

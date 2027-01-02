@@ -233,7 +233,6 @@ test "a different account clears both unchosen windows even when the detached wi
             app.windows[0].shell.rows = [PanelRow { title: "old@example.invalid" }]
             app.windows[0].field.input = field_input("이전 창의 초안")
             app.docs[0].input = field_input("이전 계정의 검색어")
-            app.shell.account_draft = "이전 계정"
             let live = app.window
             app.locked = true
             expect_store(.Catalog, 0, .None, "")
@@ -252,7 +251,7 @@ test "a different account clears both unchosen windows even when the detached wi
             assert app.windows.is_empty() && !show_window(mut app, other)
             assert app.shell.catalog.badge.key == "new" && catalog_unchosen(app.shell.catalog)
             assert app.docs.len() == 1 && app.docs[0].input.saved.tree.rows[0].text.is_empty()
-            assert app.shell.rows.is_empty() && app.shell.organizations.is_empty() && app.shell.account_draft.is_empty()
+            assert app.shell.rows.is_empty() && app.shell.organizations.is_empty()
         }
     }
 }

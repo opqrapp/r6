@@ -165,6 +165,7 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
         if key == 5 { return app.payload.clone() }
         if app.locked || !app.ready { return "" }
         if key == 98 { return inspect_copy_text(app.shell.inspector) }
+        if key == 99 && app.active == 0 { return name_problem(app.shell) }
         if key == 9 { return paste_target(app) }
         if (key == 10 || key == 11) && app.active != 0 && editable_area(app) && app.shell.field == .Idle {
             return markdown_clipboard(app.docs[app.active], key == 11 || branch_mode(app.docs[app.active].input))

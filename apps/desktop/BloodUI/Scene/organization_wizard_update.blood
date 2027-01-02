@@ -36,7 +36,7 @@ priv fn wizard_address(mut w: OrganizationWizard) -> Option<str> {
     .Some(key)
 }
 
-priv fn update_wizard_address(mut w: OrganizationWizard, height: f64) -> WizardEffect {
+priv fn update_wizard_address(mut w: OrganizationWizard, height: f64, spacing: deskui.UISpacing) -> WizardEffect {
     if w.recipients.len() >= 127 {
         w.error = "나를 제외하고 최대 127명까지 초대할 수 있습니다."
         return .Finish(false)
@@ -48,11 +48,12 @@ priv fn update_wizard_address(mut w: OrganizationWizard, height: f64) -> WizardE
     w.email = ""
     w.emailSelection = .None
     w.error = ""
-    w.offset = wizard_limit(w, height)
+    w.offset = wizard_limit(w, height, spacing)
     .Focus { field: .InviteEmail, handled: true }
 }
 
-priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, height: f64) -> WizardEffect {
+priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, height: f64,
+                              spacing: deskui.UISpacing) -> WizardEffect {
     if w.busy || w.step != .Members { return .Finish(false) }
     let index = msg.index
     match msg.action {
@@ -63,7 +64,7 @@ priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, height:
             w.error = ""
             .Focus { field: .NewOrganization, handled: true }
         }
-        .Add => update_wizard_address(mut w, height)
+        .Add => update_wizard_address(mut w, height, spacing)
         .InviteMember | .InviteAdmin => {
             if index == 0 || index > w.recipients.len() { return .Finish(false) }
             let role: InviteRole = if msg.action == .InviteAdmin { .Admin } else { .Member }
@@ -74,7 +75,7 @@ priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, height:
             if index == 0 || index > w.recipients.len() { return .Finish(false) }
             if (try w.recipients.remove(index - 1)).is_err() { return .Finish(false) }
             w.error = ""
-            w.offset = std.num.min(w.offset, wizard_limit(w, height))
+            w.offset = std.num.min(w.offset, wizard_limit(w, height, spacing))
             .Finish(true)
         }
         .Create => .Create
@@ -90,7 +91,7 @@ priv fn reduce_wizard(mut app: Editor, move msg: WizardMsg) -> WizardEffect {
         app.shell.orgTree.wizard.step = .Members
         return .Focus { field: .InviteEmail, handled: true }
     }
-    update_wizard_members(mut app.shell.orgTree.wizard, msg, app.height)
+    update_wizard_members(mut app.shell.orgTree.wizard, msg, app.height, app.shell.theme.spacing)
 }
 
 priv fn send_wizard_step(mut app: Editor, action: WizardAction, index: u64 = 0) -> bool needs { Store } {

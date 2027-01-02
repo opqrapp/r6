@@ -9,9 +9,6 @@ priv const PANEL_BUTTON_SIZE: f64 = 24.0
 priv const PANEL_INPUT_HEIGHT: f64 = 32.0
 priv const FIND_INPUT_HEIGHT: f64 = PANEL_INPUT_HEIGHT
 priv const FIND_TOOL_HEIGHT: f64 = PANEL_BUTTON_SIZE
-priv const FIND_RESULT_HEIGHT: f64 = 24.0
-priv const PANEL_ROW_HEIGHT: f64 = 26.0
-priv const PANEL_DETAIL_HEIGHT: f64 = 44.0
 priv const PANEL_INSET: f64 = 8.0
 priv const PANEL_TEXT_X: f64 = 16.0
 priv const PANEL_ICON_WIDTH: f64 = 22.0
@@ -42,10 +39,6 @@ priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool,
     }
     let clear = area(box.x + box.w - reserve, input.y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
     (label, clear)
-}
-
-priv fn navigation_height(style: deskui.ThemeStyle, standard: f64 = PANEL_ROW_HEIGHT) -> f64 {
-    if style == .Figma { 32.0 } else { standard }
 }
 
 priv fn navigation_size(style: deskui.ThemeStyle, standard: f64 = PANEL_TITLE_SIZE) -> f64 {
@@ -92,11 +85,11 @@ priv fn fit_navigation_widths(s: Shell, width: f64, a: f64, b: f64) -> (f64, f64
 }
 
 priv fn document_title_box(r: Box) -> Box {
-    area(r.x + PANEL_TEXT_X, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X, 18.0)
+    area(r.x + PANEL_TEXT_X, r.y + (r.h - 36.0) * 0.5, r.w - 2.0 * PANEL_TEXT_X, 18.0)
 }
 
 priv fn document_body_box(r: Box) -> Box {
-    area(r.x + PANEL_TEXT_X, r.y + 22.0, r.w - 2.0 * PANEL_TEXT_X, 17.0)
+    area(r.x + PANEL_TEXT_X, r.y + r.h * 0.5, r.w - 2.0 * PANEL_TEXT_X, 17.0)
 }
 
 priv fn document_meta_box(r: Box) -> Box {

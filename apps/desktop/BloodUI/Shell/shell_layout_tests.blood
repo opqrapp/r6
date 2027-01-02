@@ -55,8 +55,9 @@ test "narrow columns keep the focused dock and exclude clipped settings rows" {
         assert frame.tools.len() == 1 && frame.tools[0].a == .Value(6)
         let x = window.other.x + 32.0
         let start = window.other.y + 40.0
-        let count = std.f64.floor((window.rail.y - start) / 32.0)
-        let end = start + count * 32.0
+        let height = s.theme.spacing.row_height(.Setting)
+        let count = std.f64.floor((window.rail.y - start) / height)
+        let end = start + count * height
         assert shell_hit(frame, x, end - 1.0).is_some()
         assert shell_hit(frame, x, end).is_none()
         let wide = shell_layout(s, 680.0, 300.0)

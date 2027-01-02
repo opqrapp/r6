@@ -63,7 +63,7 @@ priv fn prepare_pin_labels(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
     let .Some(rect) = list_bounds(f, 2) else { return }
     let room = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - PANEL_INSET - PANEL_BUTTON_SIZE
     if room <= 0.0 { return }
-    let window = pin_window(s, rect, f.style)
+    let window = pin_window(s, rect)
     let face = caption_weight(f.style, false)
     for i in window.start..window.start + window.count {
         let pin: view PanelRow = s.pins[i]
@@ -74,12 +74,12 @@ priv fn prepare_pin_labels(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
     }
 }
 
-priv fn pin_window(s: Shell, r: Box, style: deskui.ThemeStyle) -> deskui.PanelWindow {
-    deskui.panel_window(s.pins.len(), r.h, navigation_height(style), dock_offset(s, sidebar_tool(.Favorites)))
+priv fn pin_window(s: Shell, r: Box) -> deskui.PanelWindow {
+    deskui.panel_window(s.pins.len(), r.h, s.theme.spacing.row_height(.Browse), dock_offset(s, sidebar_tool(.Favorites)))
 }
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
-    let window = pin_window(s, r, f.style)
+    let window = pin_window(s, r)
     draw_panel_rows(mut f, .Favorites, r, window, s.pins.len(), |_i| false,
         |mut frame, i, _kind, rect| draw_pin_row(mut frame, s, s.pins[i], rect))
 }
@@ -91,7 +91,7 @@ priv fn draw_pin_row(mut f: ShellFrame, s: Shell, pin: PanelRow, rect: Box) {
     let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
     symbol(mut f, area(rect.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
     let hover = over_control(f, rect)
-    let right = if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
+    let right = PANEL_INSET + PANEL_BUTTON_SIZE
     let w = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
     let path = full_pin_path(pin)
     let extra = if path.is_empty() { 0.0 } else if pin.pinLabel is .Some(label) && label.width == rect.w {

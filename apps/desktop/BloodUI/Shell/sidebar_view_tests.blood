@@ -22,7 +22,7 @@ test "sidebar projects one inline draft without copying rows outside the viewpor
     s.field = .NewCollection
     let panel = area(0.0, 0.0, 190.0, 72.0)
     let order = Vec.filled<ListedEntry>(5000, .{ index: 1, depth: 0, height: 32.0 })
-    let projected = explorer_view(s, .Figma, panel, sidebar_tool(.Spaces), order)
+    let projected = explorer_view(s, panel, sidebar_tool(.Spaces), order)
     assert projected.leading_draft && projected.cells.len() == 2
     assert projected.start == 0 && projected.end == 1 && !projected.replace
 }

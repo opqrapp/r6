@@ -83,11 +83,14 @@ priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
 
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
     let folder = s.field == .NewCollection
-    let rename = s.field == .Rename
-    let hint = if rename { "이름 변경" } else if folder { "폴더 이름" } else { "문서 이름" }
-    let icon = if rename { "pencil" } else if folder { "folder" } else if s.private_source != 0 { "lock" } else { "doc.text" }
+    if s.field == .Rename {
+        rename_row_input(mut f, area(x, y + 2.0, width, 24.0))
+        return
+    }
+    let hint = if folder { "폴더 이름" } else { "문서 이름" }
     let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
     if left == 45.0 {
+        let icon = if folder { "folder" } else if s.private_source != 0 { "lock" } else { "doc.text" }
         let icon_x = if folder { x + 24.0 } else { x + 26.0 }
         symbol(mut f, area(icon_x, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY)
     }
@@ -97,58 +100,37 @@ priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
         caption(mut f, inset_box(rect, 4.0), hint, navigation_size(f.style), MUTED, false, false)
     }
     f.field = .Some(rect)
+    f.name_anchor = .Some(Box { w: x + width - rect.x, ..rect })
     name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
     name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
-    if !s.name_error.is_empty() {
-        let red = BROWSE_ERROR
-        caption(mut f, area(x + 25.0, y + 28.0, width - 31.0, 20.0), s.name_error, 11.0, red, false, false)
-    }
 }
 
-priv struct DocumentRename { space: u64, original: str }
+priv struct EntryRename { space: u64, kind: u64, parent: u64, original: str }
 
 priv fn can_rename_document(s: Shell) -> bool {
     can_write_tree(s)
 }
 
-priv fn valid_document_rename(s: Shell) -> bool {
+priv fn valid_entry_rename(s: Shell) -> bool {
     let .Some(edit) = s.rename else { return false }
     if edit.space != s.catalog.activeSpace || !can_rename_document(s) { return false }
     let .Some(i) = entry_index(s.catalog, s.target) else { return false }
     let entry: view Entry = s.catalog.entries[i]
-    entry.kind == 1 && entry.parent != u64.MAX && entry.name == edit.original
+    entry.kind == edit.kind && entry.parent == edit.parent && entry.name == edit.original
 }
 
-// The shortcut can also target an open tab when its collection is hidden.
-priv fn rename_anchor(f: ShellFrame, s: Shell, width: f64) -> Box {
-    for hit in f.entries {
-        if arg_value(hit.a) == s.target { return hit.rect }
-    }
+// An open tab remains an inline target while the tree is hidden.
+priv fn draw_entry_rename(mut f: ShellFrame, s: Shell, width: f64) {
     let tab = local_tab(s, s.target)
-    for hit in f.hits {
-        if hit.op == .SelectTab && arg_value(hit.a) == tab { return hit.rect }
+    let first = f.draws.len()
+    if f.field.is_none() {
+        f.rename_on_tab = true
+        let anchor = for hit in f.hits {
+            if hit.op == .SelectTab && arg_value(hit.a) == tab && hit.rect.w >= MIN_TAB_WIDTH { break hit.rect }
+        } else { area(width * 0.5 - 150.0, 6.0, 300.0, 28.0) }
+        inline_name(mut f, s, anchor.x, anchor.y + (anchor.h - 28.0) * 0.5, anchor.w)
     }
-    area(width * 0.5 - 150.0, 40.0, 300.0, 0.0)
-}
-
-priv fn draw_document_rename(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
-    let anchor = rename_anchor(f, s, width)
-    let w = std.f64.clamp(anchor.w - 12.0, 272.0, 336.0)
-    let h = if s.name_error.is_empty() { 66.0 } else { 88.0 }
-    let x = std.f64.clamp(anchor.x + 6.0, 8.0, width - w - 8.0)
-    let y = anchor.y + anchor.h + 2.0
-    if y + h > height - 8.0 { y = std.f64.max(8.0, anchor.y - h - 2.0) }
-    let box = area(x, y, w, h)
-    f.rename_box = .Some(displayed_popover(s, 4, box))
-    f.parts.clear()
-    f.hits.clear()
     f.group = 1
     navigation_buttons(mut f, s)
-    f.group = 4
-    let first = f.draws.len()
-    popover_surface(mut f, box, 10.0)
-    caption(mut f, area(x + 12.0, y + 5.0, w - 24.0, 20.0), "문서 이름 변경", 13.0, INK, true, false)
-    inline_name(mut f, s, x, y + 27.0, w - 4.0)
-    show_focus(mut f, s.controls)
     for i in first..f.draws.len() { f.draws[i].floating = true }
 }

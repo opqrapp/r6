@@ -39,7 +39,9 @@ priv fn check_destination(entries: Vec<WorkspaceEntry>, name: str, parent: Optio
     needs { Disk } fails { Issue } {
     if !workspace_valid_name(name) || !allows_parent(workspace_index(entries), id, parent) { fail invalid_entry() }
     let names = sibling_names(entries, parent, id)?
-    if names.contains(disk_value(5, name)?) { fail invalid_entry() }
+    if names.contains(disk_value(5, name)?) {
+        fail Issue { message: "같은 위치에 이 이름을 쓰는 항목이 있어요. 다른 이름을 입력하세요." }
+    }
 }
 
 priv fn workspace_text(text: str) -> WorkspaceRow needs { RankEntropy } {
