@@ -46,8 +46,16 @@ priv fn poll_remote_favorite(mut app: Editor) -> bool needs { Store } {
 priv fn install_pin_list(mut app: Editor, op: StoreOp, data: str) -> bool needs { Store } {
     let .Ok(items) = try std.json.decode<Vec<PanelRow>>(data) else { return false }
     app.shell.favorites.clear()
-    for item in items {
+    for i in 0..items.len() {
+        let item: view PanelRow = items[i]
         if item.op == .OpenPin && arg_value(item.a) != 0 { app.shell.favorites.push(arg_value(item.a)) }
+        // A save receipt can repaint before the next layout measures the paths.
+        if i >= app.shell.pins.len() { continue }
+        let old: view PanelRow = app.shell.pins[i]
+        if old.pinLabel.is_none() || old.op != item.op || old.b != item.b || old.pinSpace != item.pinSpace { continue }
+        if old.pinSource == item.pinSource && old.pinOwner == item.pinOwner && old.detail == item.detail {
+            items[i].pinLabel = old.pinLabel.clone()
+        }
     }
     app.shell.pins = move items
     if op != .ListPins {

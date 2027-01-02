@@ -98,3 +98,34 @@ test "a pending remote favorite stays in its window and rejects a second toggle"
         assert StoreScript.finish() == 0
     }
 }
+
+test "pin refresh keeps the displayed path between a background save and the next layout" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        focus_tool(mut app.shell, 2)
+        app.shell.pins[0] = PanelRow { title: "이전", op: .OpenBranchPin, a: .Value(2), b: .Value(42),
+                                       branch: 1, pinSource: "집", pinOwner: "일정", detail: "노트  ›  일정" }
+        let frame = shell_frame(app.shell, 1100.0, 740.0)
+        prepare_pin_labels(mut app.shell, frame)
+        assert frame_draws(shell_frame(app.shell, 1100.0, 740.0), "집 / 일정")
+
+        note_text_save(mut app.docs[1].input, 0)
+        expect_store(.QueueRow, 2, .Value(1), std.json.encode(TextSave { index: 0, text: "제목" }))
+        assert save_documents(mut app, true)
+        expect_store(.CollectSave, 2, .None, "")
+        expect_store(.ListPins, 2, .None, "")
+        let updated = app.shell.pins.clone()
+        updated[0].title = "제목"
+        reply_store(std.json.encode(updated))
+        assert finish_write(mut app, false) && StoreScript.finish() == 0
+        let saved = shell_frame(app.shell, 1100.0, 740.0)
+        assert frame_draws(saved, "제목") && frame_draws(saved, "집 / 일정")
+
+        updated[0].pinOwner = "여행"
+        updated[0].detail = "노트  ›  여행"
+        assert install_pin_list(mut app, .ListPins, std.json.encode(updated))
+        prepare_pin_labels(mut app.shell, saved)
+        assert frame_draws(shell_frame(app.shell, 1100.0, 740.0), "집 / 여행")
+    }
+}
