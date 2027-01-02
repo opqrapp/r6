@@ -123,11 +123,11 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             return movement_origin(selection, key == 94, key == 93)
         }
         if (key == 4 || key == 5) && retained_step(app.docs[app.active], key == 5) { return 1 }
-        input_query(app.docs[app.active].input, key, app.focused)
+        input_query(app.docs[app.active].input, key, app.focused, app.active == 0)
     } ?? u64.MAX
 }
 
-priv fn input_query(s: Input, key: u64, focused: bool) -> u64 {
+priv fn input_query(s: Input, key: u64, focused: bool, field: bool = false) -> u64 {
     let selected = current_selection(s)
     let mark = caret_at(u64.MAX)
     if s.mark is .Some(m) { mark = m.range }
@@ -139,7 +139,7 @@ priv fn input_query(s: Input, key: u64, focused: bool) -> u64 {
         4 => flag(s.mark.is_some() || !s.prior.is_empty())
         5 => flag(s.mark.is_none() && !s.future.is_empty())
         7 => active_end(selected)
-        8 => if focused && !branch_mode(s) && (s.mark.is_some() || selected.span.len == 0) { 530 } else { 0 }
+        8 => if focused && !branch_mode(s) && (s.mark.is_some() || has_text_caret(selected, field)) { 530 } else { 0 }
         _ => u64.MAX
     }
 }

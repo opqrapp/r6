@@ -1,0 +1,52 @@
+namespace outline
+
+priv fn check_selection_caret(app: Editor, edge: u64) {
+    let input: view Input = app.docs[1].input
+    let selected = current_selection(input)
+    assert selected.anchor == 2 && active_end(selected) == edge
+    let bounds = area(0.0, 0.0, app.bounds.w, app.bounds.h)
+    let box = caret_box(app.layout, edge)
+    for focused in [true, false] {
+        assert input_query(input, 8, focused) == (if focused { 530 } else { 0 })
+        let color = if focused { SELECTION } else { INACTIVE_SELECTION }
+        for blink in [true, false] {
+            let out = Vec.new<Draw>()
+            draw_page(mut out, input, app.layout, bounds, 0.0, 0.0, app.layout.height, focused, blink, false, false)
+            let caret = false
+            let highlight = false
+            for item in out {
+                if item.color == INSERTION_ORANGE {
+                    assert !caret && item.rect == box
+                    caret = true
+                }
+                if item.color == color {
+                    assert !highlight && item.rect == range_boxes(app.layout, selected.span)[0]
+                    highlight = true
+                }
+            }
+            assert caret == (focused && blink) && highlight == (edge != 2)
+        }
+    }
+}
+
+test "a dragged body selection blinks at the moving end through Shift extension and reversal" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["가나다라마바사"], 0)
+        let start = caret_box(app.layout, 2)
+        let x = origin_x(app) + caret_box(app.layout, 4).x
+        let y = displayed_input(app).y + start.y + start.h * 0.5 - app.scroll
+        let down = pointer_at(.MouseDown, origin_x(app) + start.x, y)
+        assert pointer_down(mut app, down)
+        assert extend_text_drag(mut app, pointer_at(.Drag, x, y))
+        let _ = dispatch(mut app, pointer_at(.MouseUp, x, y), "")
+        assert !app.dragging
+        check_selection_caret(app, 4)
+        assert input_query(app.docs[1].input, 8, true, true) == 0
+        for edge in [5u64, 4, 3, 2, 1] {
+            assert app.blink && dispatch(mut app, body_event(.Blink, 0, 0, 0), "") && !app.blink
+            let direction = if edge == 5 { CommandArg.MoveForward } else { CommandArg.MoveBackward }
+            assert dispatch(mut app, motion_event(.Move, direction, .ExtendSelection), "") && app.blink
+            check_selection_caret(app, edge)
+        }
+    }
+}
