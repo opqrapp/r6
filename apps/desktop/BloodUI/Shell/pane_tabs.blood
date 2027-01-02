@@ -90,7 +90,7 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot
     }
     let clipped = slot.hit.w < r.w
     let index = f.draws.len()
-    caption_face(mut f, title, name, size, color, face, false, item.italic)
+    caption_face(mut f, title, name, size, color, face, false, item.italic, false, .Some(.TabTitle))
     if clipped && index < f.draws.len() {
         let clip = widget_clip(slot.hit, f.draws[index].clip)
         if clip.w <= 0.0 { f.draws.truncate(index) }

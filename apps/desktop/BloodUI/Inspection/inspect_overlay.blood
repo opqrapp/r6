@@ -50,7 +50,7 @@ priv fn inspect_at(mut app: Editor, x: f64, y: f64, pin: bool) {
 }
 
 priv fn inspect_enabled(app: Editor) -> bool {
-    app.ready && !app.locked && !app.switching && !app.shell.gallery.active &&
+    app.ready && !app.locked && !app.switching &&
         app.width >= 490.0 && app.height >= 300.0 &&
         app.docs[app.active].input.mark.is_none() && !app.shell.recording &&
         app.grip.is_none() && !app.dragging && !app.side_drag && app.resizing.is_none() &&

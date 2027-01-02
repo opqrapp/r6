@@ -83,7 +83,7 @@ priv fn profile_row(mut f: ShellFrame, row: ProfileTrack, counts: [u64], r: Box,
         let fraction = if row.peak > 0.0 { std.f64.min(1.0, row.values[j] / row.peak) } else { 0.0 }
         let h = std.f64.max(1.0, (r.h - 18.0) * fraction)
         let x = r.x + step * j.to_f64()
-        fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, step - 0.75, h), color, 0.0)
+        fill_shell(mut f, area(x, r.y + r.h - 9.0 - h, step - 0.75, h), color, 0.0, .Some(.MetricBar))
     }
     let x = r.x + r.w + 8.0
     let selected = if counts[index] == 0 { "—" } else { profile_label(row.metric, row.values[index]) }

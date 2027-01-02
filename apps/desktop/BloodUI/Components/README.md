@@ -52,6 +52,16 @@ caption(mut f, inset_box(rect, 4.0), name, 13.0, INK, selected, false)
 part(mut f, Hit { rect, op: .OpenDocument, a: value_arg(id) }, name, LIST_ITEM, selected, true)
 ```
 
+## UI 살펴보기에서 요소 구분하기
+
+[요소 판정](../Inspection/inspect_elements.blood)은 `caption`의 표시 칸, `symbol`의 실제 그림 영역, Desk UI 위젯과 배지를 읽는다. 배경과 장식은 건너뛴다. 기능 이름이 필요한 요소는 [UI 용어 사전](../../../../docs/ui-glossary.md)에 이름을 등록하고 그릴 때 `UITerm`을 전달한다. 예를 들어 즐겨찾기 출처는 아래와 같이 선언한다.
+
+```blood
+caption(mut f, rect, source, PANEL_META_SIZE, BROWSE_NOTE, false, false, .Some(.PinPath))
+```
+
+표시만 하는 요소에 클릭 영역이나 VoiceOver 항목을 추가하지 않는다. 검사 경로에는 용어와 화면상 순번만 사용한다. 문서 내용, 경로 문자열, 접근성 라벨은 넣지 않는다.
+
 ## 구현을 참고한 곳
 
 [Switchblade의 공통 뷰](https://github.com/anomalyco/switchblade/blob/a9f37426766e98b65757f5db1a26a12ad61b1fca/src/views/view_components.blood), [테마](https://github.com/anomalyco/switchblade/blob/a9f37426766e98b65757f5db1a26a12ad61b1fca/src/ui/theme.blood), [macOS 호스트](https://github.com/anomalyco/switchblade/blob/a9f37426766e98b65757f5db1a26a12ad61b1fca/libs/ui/mac/shell_mac.m)를 참고해 Blood에서 화면과 상태를 만들고 AppKit에서 창과 시스템 재질을 연결한다. [Vercel UI의 도구 막대](https://github.com/vercel-labs/ui/blob/15e4f4b19f7c0f1efaa51ce092f0d967758267c9/packages/core/src/components/toolbar/toolbar.ts)와 [그룹별 포커스](https://github.com/vercel-labs/ui/blob/15e4f4b19f7c0f1efaa51ce092f0d967758267c9/packages/core/src/foundation/focus/roving-focus.ts)를 참고해 키보드 이동과 상태 표기를 Blood 이벤트로 구현했다.

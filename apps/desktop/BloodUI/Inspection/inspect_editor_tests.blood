@@ -1,0 +1,253 @@
+namespace outline
+
+test "the title and close button belong to the tab while trail parts share the entire breadcrumb" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["private body"], 0)
+        app.width = 1240.0
+        app.shell.panes[0].trail = [
+            PanelRow { title: "private child", op: .NavigatePath, a: value_arg(2), b: value_arg(80) },
+            PanelRow { title: "private parent", op: .NavigatePath, a: value_arg(1), b: value_arg(90) }
+        ]
+        let f = shell_frame(app.shell, app.width, app.height)
+        let seen = Vec.new<UITerm>()
+        for d in f.draws {
+            let .Some(term) = d.inspect else { continue }
+            if term != .TabTitle && term != .BreadcrumbHome && term != .BreadcrumbAncestor &&
+               term != .BreadcrumbSeparator && term != .BreadcrumbCurrent { continue }
+            let rect = d.clip ?? d.rect
+            let path = inspection_center(app, rect)
+            let parent: UITerm = if term == .TabTitle { .Tab } else { .Breadcrumb }
+            assert inspection_contains(path, parent) && inspection_contains(path, term)
+            assert !path.detail_missing
+            seen.push(term)
+        }
+        assert seen.len() == 6
+        let closed = false
+        for p in f.parts {
+            if p.op != .CloseTab { continue }
+            let path = inspection_center(app, part_rect(p))
+            assert inspection_contains(path, .Tab) && inspection_contains(path, .TabClose)
+            assert !inspection_contains(path, .TabTitle)
+            closed = true
+        }
+        assert closed && app.shell.panes[0].tabs.len() == 1
+    }
+}
+
+test "code language, copy and empty header space use the same scrolled header" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [Row { id: 1, depth: 0, text: "private", style: CODE_STYLE }], caret_at(0), [])
+        let layout = empty_layout()
+        let bounds = area(70.0, 80.0, 500.0, 280.0)
+        layout_input(mut layout, doc.input, bounds.w, FONT_SIZE)
+        let line: view Fragment = layout.lines[0]
+        let tools = code_header_tools(line, line.y, bounds.w)
+        let scroll = line.y - CODE_HEADER
+        let y = bounds.y + 12.0
+        let path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, scroll, bounds.x + tools.language.x + 1.0, y)
+        assert path.items[0].term == .OutlineRow && path.items[1].term == .CodeHeader && path.items[2].term == .CodeLanguage
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, scroll, bounds.x + tools.copy.x + 1.0, y)
+        assert path.items[1].term == .CodeHeader && path.items[2].term == .CodeCopy
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, scroll, bounds.x + tools.copy.x - 1.0, y)
+        assert path.items.len() == 2 && path.items[1].term == .CodeHeader
+    }
+}
+
+test "an image caption and toolbar cells win over the picture and adjacent text" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        app.focused = true
+        assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
+        let assert .Some(tools) = image_tools(app)
+        let frame = ShellFrame {}
+        let terms: Vec<UITerm> = [.ImageOpen, .ImageEditCaption, .ImageMenu]
+        assert tools.cells.len() == terms.len()
+        for i in 0..tools.cells.len() {
+            let cell = tools.cells[i]
+            let path = Inspection {}
+            inspect_body(mut path, app, frame, cell.x + 2.0, cell.y + 2.0)
+            assert path.items.len() == 2 && path.items[0].term == .ImageToolbar
+            assert path.items[1].term == terms[i] && path.items[1].rect == cell
+        }
+        let photo = tools.picture
+        let path = Inspection {}
+        inspect_body(mut path, app, frame, photo.x + 6.0, photo.y + 8.0)
+        assert inspection_contains(path, .Image) && !inspection_contains(path, .OutlineText)
+        assert path.items[1].ordinal == 2 && path.items[1].horizontal
+        path = Inspection {}
+        inspect_body(mut path, app, frame, photo.x + 6.0, photo.y + photo.h - 3.0)
+        assert inspection_contains(path, .ImageCaption) && !inspection_contains(path, .Image)
+        assert path.items[1].ordinal == 2 && path.items[1].horizontal
+        assert app.docs[1].input.saved.selection.span == (Span { start: 3, len: 1 })
+    }
+}
+
+test "link text, its external open button and filtered child count are distinct" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "회의" },
+            Row { id: 2, depth: 1, text: "private", style: style_index(.CompletedTask) }
+        ], Span { start: 0, len: 2 }, [])
+        assert edit_command(mut doc.input, .InlineStyle, .WebLink, .None, "https://example.org")
+        assert set_completed_filter(mut doc.input, true)
+        let layout = empty_layout()
+        let bounds = area(0.0, 0.0, 600.0, 400.0)
+        layout_input(mut layout, doc.input, bounds.w, FONT_SIZE)
+        let line: view Fragment = layout.lines[0]
+        let path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, line.x + 1.0, line.y + 6.0)
+        assert path.items[1].term == .Link
+        let button = link_box(line, line.buttons[0], line.y)
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, button.x + 4.0, button.y + 6.0)
+        assert path.items[1].term == .LinkOpen
+        let badge = check_completed_badge(doc.input, layout, "완료 1개")
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, badge.x + 2.0, badge.y + 2.0)
+        assert path.items.len() == 2 && path.items[1].term == .CompletedBadge
+        let inspected = path.items[1].rect
+        assert inspected.x == badge.x && inspected.y == badge.y
+        // Clipping recomputes the width from a fractional glyph origin.
+        assert std.f64.abs(inspected.w - badge.w) < 0.001 && inspected.h == badge.h
+    }
+}
+
+test "two links on one outline row copy different button paths with the same parent and distinct crops" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let text = "시작 https://example.org 다음 https://example.net 끝"
+        app.docs.push(Buffer { id: 10, input: ready_input(text) })
+        app.active = 1
+        app.ready = true
+        app.width = 1000.0
+        app.height = 500.0
+        app.bounds = area(20.0, 68.0, 900.0, 360.0)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, FONT_SIZE)
+        let buttons = link_anchors(app.layout.lines[0], app.layout.lines[0].y)
+        assert buttons.len() == 2
+        for i in 0..buttons.len() {
+            let box = buttons[i]
+            let x = app.bounds.x + box.x
+            let y = app.bounds.y + box.y
+            let path = Inspection {}
+            inspect_row(mut path, app.layout, app.docs[1].input, app.bounds, 0.0, x + 3.0, y + 3.0)
+            let parent = path.items[0].rect
+            app.shell.inspector = InspectOverlay { mode: .Pinned, count: 2, pick: move path }
+            let number = i + 1
+            let row = "개요 행 (위에서 1번째)"
+            assert inspect_copy_text(app.shell.inspector) == "${row} → 웹 링크 열기 버튼 (왼쪽에서 ${number}번째)"
+            let assert .Some(crop) = inspection_crop(app)
+            assert crop.x == x && crop.y == y && std.f64.abs(crop.w - box.w) < 0.001 && crop.h == box.h
+            assert inspect_gesture(mut app, .Parent, x, y) == .None
+            assert inspect_copy_text(app.shell.inspector) == row && inspection_crop(app) == .Some(parent)
+            let link = Inspection {}
+            inspect_row(mut link, app.layout, app.docs[1].input, app.bounds, 0.0, x - 4.0, y + 6.0)
+            assert link.items[1].term == .Link && link.items[1].ordinal == number && link.items[1].horizontal
+            let after = Inspection {}
+            inspect_row(mut after, app.layout, app.docs[1].input, app.bounds, 0.0, x + box.w + 5.0, y + 6.0)
+            assert after.items[1].term == .OutlineText && after.items[1].ordinal == number + 1
+        }
+    }
+}
+
+test "wrapped text counts only visible fragments and keeps the clipped row as its parent" {
+    provide { GlyphMeasure } {
+        let input = ready_input("가가가가가가가가가가가가가가가가가가")
+        let layout = empty_layout()
+        layout_input(mut layout, input, 600.0, FONT_SIZE)
+        let width = caret_box(layout, 6).x + EDITOR_INSET + 1.0
+        layout_input(mut layout, input, width, FONT_SIZE)
+        assert layout.lines.len() == 3
+        let line: view Fragment = layout.lines[1]
+        let bounds = area(12.0, 20.0, width, line.h * 2.0)
+        let path = Inspection {}
+        inspect_row(mut path, layout, input, bounds, layout.lines[0].y, bounds.x + line.x + 3.0, bounds.y + line.h + 5.0)
+        assert path.items[1].term == .OutlineText && path.items[1].ordinal == 2 && !path.items[1].horizontal
+        path = Inspection {}
+        inspect_row(mut path, layout, input, bounds, line.y + 3.0, bounds.x + line.x + 3.0, bounds.y + 5.0)
+        assert path.items[1].ordinal == 1 && !path.items[1].horizontal && path.items[1].rect.h == line.h - 3.0
+        let one = Box { h: line.h, ..bounds }
+        path = Inspection {}
+        inspect_row(mut path, layout, input, one, line.y, bounds.x + line.x + 3.0, bounds.y + 5.0)
+        assert path.items[0].rect == one && path.items[0].ordinal == 1
+        assert path.items[1].ordinal == 0 && inspect_name(path.items[1]) == "본문 텍스트"
+    }
+}
+
+test "each code header and its text share a numbered outline parent with the same crop" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: code_lines("private one\nprivate two"), style: CODE_STYLE },
+            Row { id: 2, depth: 0, text: "private three", style: CODE_STYLE }
+        ], caret_at(0), [])
+        let app = empty_editor()
+        app.ready = true
+        app.width = 900.0
+        app.height = 500.0
+        app.docs.push(Buffer { id: 10, input: move doc.input })
+        app.active = 1
+        let bounds = area(50.0, 60.0, 620.0, 360.0)
+        layout_input(mut app.layout, app.docs[1].input, bounds.w, FONT_SIZE)
+        assert app.layout.lines.len() == 3
+        for i in 0..2 {
+            let first = if i == 0 { 0u64 } else { 2u64 }
+            let tools = code_header_tools(app.layout.lines[first], app.layout.lines[first].y, bounds.w)
+            let number = i + 1
+            let row = "개요 행 (위에서 ${number}번째)"
+            let body = Inspection {}
+            let text_y = bounds.y + app.layout.lines[i + 1].y + 4.0
+            inspect_row(mut body, app.layout, app.docs[1].input, bounds, 0.0, bounds.x + 68.0, text_y)
+            assert body.items[0].ordinal == number && body.items[1].term == .OutlineText
+            let parent = body.items[0].rect
+            assert parent.y == bounds.y + app.layout.lines[first].y - CODE_HEADER
+            for cell in [tools.language, tools.copy] {
+                let x = bounds.x + cell.x
+                let y = bounds.y + cell.y
+                let path = Inspection {}
+                inspect_row(mut path, app.layout, app.docs[1].input, bounds, 0.0, x + 2.0, y + 2.0)
+                assert path.items.len() == 3 && path.items[0].rect == parent
+                app.shell.inspector = InspectOverlay { mode: .Pinned, count: 3, pick: move path }
+                let label = if cell == tools.language { "코드 언어 선택기" } else { "코드 복사 버튼" }
+                assert inspect_copy_text(app.shell.inspector) == "${row} → 코드 헤더 → ${label}"
+                assert inspection_crop(app) == .Some(area(x, y, cell.w, cell.h))
+                assert inspect_gesture(mut app, .Parent, x, y) == .None
+                assert inspect_copy_text(app.shell.inspector) == "${row} → 코드 헤더"
+                assert inspect_gesture(mut app, .Parent, x, y) == .None
+                assert inspect_copy_text(app.shell.inspector) == row && inspection_crop(app) == .Some(parent)
+            }
+        }
+    }
+}
+
+test "code header fragments clipped by either viewport edge still own the visible row" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "first", style: CODE_STYLE },
+            Row { id: 2, depth: 0, text: "second", style: CODE_STYLE }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 600.0, FONT_SIZE)
+        let second: view Fragment = layout.lines[1]
+        let header = second.y - CODE_HEADER
+        let bounds = area(40.0, 70.0, 600.0, header + 12.0)
+        let tools = code_header_tools(second, second.y, bounds.w)
+        let x = bounds.x + tools.copy.x + 2.0
+        let path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, x, bounds.y + header + 8.0)
+        assert path.items[0].ordinal == 2 && path.items[0].rect.h == 12.0
+        assert path.items[1].rect.h == 12.0 && path.items[2].rect.h == 8.0
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, header + 10.0, x, bounds.y + 1.0)
+        assert path.items[0].ordinal == 1 && path.items[0].rect.y == bounds.y
+        assert path.items[0].rect.h == CODE_HEADER - 10.0 + second.h
+        assert path.items[1].rect.h == CODE_HEADER - 10.0 && path.items[2].rect.h == 20.0
+        let body = Inspection {}
+        inspect_row(mut body, layout, doc.input, bounds, header + 10.0, bounds.x + 68.0, bounds.y + CODE_HEADER)
+        assert body.items[0].rect == path.items[0].rect && body.items[0].ordinal == 1
+        let pinned = InspectOverlay { mode: .Pinned, count: 3, pick: move path }
+        assert inspect_copy_text(pinned) == "개요 행 (위에서 1번째) → 코드 헤더 → 코드 복사 버튼"
+    }
+}

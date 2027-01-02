@@ -16,7 +16,7 @@ priv fn badge(mut f: ShellFrame, rect: Box, count: u64, dot: bool) {
     let size = deskui.badge_size(f.style, count, dot)
     let y = if dot { rect.y + 2.0 } else { rect.y }
     let box = area(x, y, size.width.to_f64(), size.height.to_f64())
-    if dot { fill_shell(mut f, box, ACCENT, size.radius.to_f64()); return }
+    if dot { fill_shell(mut f, box, ACCENT, size.radius.to_f64(), .Some(.NotificationBadge)); return }
     f.draws.push(Draw {
         rect: box, color: ON_ACCENT, radius: size.radius.to_f64(), text: deskui.count_text(count)
         widget: .Count { count }

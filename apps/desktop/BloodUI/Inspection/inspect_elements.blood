@@ -1,0 +1,120 @@
+namespace outline
+
+// Only search the paint commands belonging to the surface under the pointer.
+// Parts already include the popover lift. Draws still use layout coordinates.
+@derive(Copy)
+priv struct InspectSurface {
+    start: u64 = 0
+    end: u64
+    dy: f64 = 0.0
+}
+
+priv fn inspect_choice(r: Box, side: Box, trailing: bool, gap: f64, term: UITerm,
+                       labeled: bool, x: f64, y: f64) -> Option<InspectItem> {
+    let mark = area(if trailing { r.x + r.w - side.w } else { r.x },
+                    r.y + (r.h - side.h) * 0.5, side.w, side.h)
+    if within(mark, x, y) { return .Some(InspectItem { term, rect: widget_clip(mark, .Some(r)) }) }
+    let left = if trailing { r.x } else { mark.x + mark.w + gap }
+    let text = area(left, r.y, r.w - mark.w - gap, r.h)
+    if labeled && within(text, x, y) { return .Some(InspectItem { term: .ChoiceLabel, rect: text }) }
+    .None
+}
+
+priv fn inspect_widget(d: Draw, style: deskui.ThemeStyle, x: f64, y: f64) -> Option<InspectItem> {
+    let r = d.rect
+    let labeled = !d.text.is_empty()
+    let term: UITerm = match d.widget {
+        .Check { placement } => {
+            let side = deskui.checkbox_size(style).side.to_f64()
+            let trailing = placement == .Trailing
+            let gap = if trailing { deskui.SPACE_XS } else { deskui.SPACE_SM }
+            return inspect_choice(r, area(0.0, 0.0, side, side), trailing, gap.to_f64(), .Checkbox, labeled, x, y)
+        }
+        .Radio { selected } => {
+            let side = deskui.radio_size(style, selected).side.to_f64()
+            return inspect_choice(r, area(0.0, 0.0, side, side), false, deskui.SPACE_SM.to_f64(), .RadioButton, labeled, x, y)
+        }
+        .Switch { placement } => {
+            let size = deskui.switch_size(style)
+            let trailing = placement == .Trailing || style != .Figma
+            let gap = if placement == .Trailing { deskui.SPACE_XS }
+                      else if trailing { deskui.SPACE_MD } else { deskui.SPACE_SM }
+            let mark = area(0.0, 0.0, size.w.to_f64(), size.h.to_f64())
+            return inspect_choice(r, mark, trailing, gap.to_f64(), .Switch, labeled, x, y)
+        }
+        .Select => .Select
+        .Button => if labeled { .ButtonLabel } else { return .None }
+        .Keycap => .Keycap
+        .Count => .NotificationBadge
+        .StatusBadge => .StatusBadge
+        .Scrollbar { state } => if state == .Hidden { return .None } else { .Scrollbar }
+        .Plain | .Panel | .Popover | .Indicator => return .None
+    }
+    .Some(InspectItem { term, rect: r })
+}
+
+priv fn inspect_draw(d: Draw, style: deskui.ThemeStyle, x: f64, y: f64) -> Option<InspectItem> {
+    if !visible_request(d) { return .None }
+    if !(d.widget is .Plain) {
+        let item = inspect_widget(d, style, x, y)?
+        return .Some(InspectItem { term: d.inspect ?? item.term, rect: widget_clip(item.rect, d.clip) })
+    }
+    // A caption's rect is a zero-height baseline. Its clip is the layout cell.
+    if d.size > 0.0 && !d.text.is_empty() {
+        let r = d.clip?
+        return .Some(InspectItem { term: d.inspect ?? .Caption, rect: r })
+    }
+    let term = if d.inspect is .Some(name) { name }
+               else if !d.symbol.is_empty() { UITerm.Icon }
+               else if d.picture != 0 { UITerm.Picture }
+               else { return .None }
+    .Some(InspectItem { term, rect: widget_clip(d.rect, d.clip) })
+}
+
+priv fn inspect_compound(term: UITerm) -> bool {
+    match term {
+        .Button | .ListRow | .MenuItem | .TreeRow | .Collection | .DocumentRow | .WorkspaceRow |
+        .Tab | .Breadcrumb | .ToolHeader | .DocumentBar | .DocumentFind | .Titlebar |
+        .Gallery | .Profiler | .Toast => true
+        _ => false
+    }
+}
+
+// Distinguish repeated cells without recording the strings, keys or document IDs.
+priv fn inspect_cell_order(mut item: InspectItem, f: ShellFrame, surface: InspectSurface, parent: Box) {
+    let a = item.rect
+    let order = InspectOrder {}
+    for i in surface.start..surface.end {
+        let .Some(other) = inspect_draw(f.draws[i], f.style, a.x, a.y - surface.dy) else { continue }
+        if other.term != item.term { continue }
+        let b = Box { y: other.rect.y + surface.dy, ..other.rect }
+        if b.w <= 0.0 || b.h <= 0.0 || !within(parent, b.x + b.w * 0.5, b.y + b.h * 0.5) { continue }
+        inspect_sibling(mut order, a, widget_clip(b, .Some(parent)))
+    }
+    inspect_number(mut item, order)
+}
+
+priv fn inspect_elements(mut path: Inspection, f: ShellFrame, surface: InspectSurface, x: f64, y: f64) {
+    assert !path.items.is_empty() && surface.start <= surface.end && surface.end <= f.draws.len()
+    let parent = path.items[path.items.len() - 1]
+    let generic = path.detail_missing || inspect_compound(parent.term)
+    let i = surface.end
+    while i > surface.start {
+        i -= 1
+        let d: view Draw = f.draws[i]
+        if parent.term == .DocumentFind && !d.floating { continue }
+        let .Some(item) = inspect_draw(d, f.style, x, y - surface.dy) else { continue }
+        let box = Box { y: item.rect.y + surface.dy, ..item.rect }
+        if !within(box, x, y) { continue }
+        // A named command (close, remove, disclose, ...) owns its icon and padding.
+        if !generic && item.term != .NotificationBadge && item.term != .StatusBadge { return }
+        if item.term == parent.term { return }
+        let visible = widget_clip(box, .Some(parent.rect))
+        if !within(visible, x, y) { return }
+        let child = InspectItem { rect: visible, ..item }
+        inspect_cell_order(mut child, f, surface, parent.rect)
+        path.items.push(child)
+        path.detail_missing = false
+        return
+    }
+}

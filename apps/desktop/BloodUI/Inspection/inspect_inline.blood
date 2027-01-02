@@ -1,0 +1,141 @@
+namespace outline
+
+// Fragment geometry stays in page coordinates until we have a visible target.
+priv fn visible_fragment_box(box: Box, bounds: Box, scroll: f64) -> Box {
+    let placed = Box { x: bounds.x + box.x, y: bounds.y + box.y - scroll, ..box }
+    widget_clip(placed, .Some(bounds))
+}
+
+priv fn inspect_fragment_box(mut path: Inspection, term: UITerm, box: Box, bounds: Box,
+                             scroll: f64, x: f64, y: f64) -> bool {
+    let visible = visible_fragment_box(box, bounds, scroll)
+    if !within(visible, x, y) { return false }
+    inspect_add(mut path, term, visible)
+    path.detail_missing = false
+    true
+}
+
+priv fn inspect_marker(mut path: Inspection, line: Fragment, bounds: Box, scroll: f64, x: f64, y: f64) -> bool {
+    let style = style_arg(line.style)
+    if style == .Quote {
+        let rule = area(line.gutter.left + 1.0, line.y, 3.0, line.h + line.badge_height)
+        return inspect_fragment_box(mut path, .QuoteBar, rule, bounds, scroll, x, y)
+    }
+    if style != .NumberedList || !line.first { return false }
+    let number = line.gutter.number
+    let width = 10.0 * "$number".len().to_f64() + 4.0
+    let rect = area(line.x - 8.0 - width, line.y + line.h * 0.5 - 11.0, width, 22.0)
+    inspect_fragment_box(mut path, .ListNumber, rect, bounds, scroll, x, y)
+}
+
+priv fn inline_label_cells(mut cells: Vec<InspectItem>, label: InlineLabel, rect: Box) {
+    let bottom = rect.y + rect.h
+    let caption = area(rect.x, bottom - 24.0, rect.w, 24.0)
+    if label.image is .Some(photo) {
+        let picture = picture_rect(photo, rect.x, bottom, rect.w)
+        cells.push(InspectItem { term: .Image, rect: picture })
+        cells.push(InspectItem { term: .ImageCaption, rect: caption })
+        return
+    }
+    let term: UITerm = match inline_presentation(label) {
+        .PageLink => .PageLink
+        .Attachment => .Attachment
+        .Text => .OutlineText
+    }
+    if term == .PageLink && rect.w < 16.0 { return }
+    cells.push(InspectItem { term, rect: if term == .OutlineText { rect } else { caption } })
+}
+
+priv fn inline_text_cell(mut cells: Vec<InspectItem>, line: Fragment, h: f64, start: u64, end: u64, term: UITerm) {
+    if start >= end { return }
+    let left = line.positions[start]
+    let right = left
+    for i in start..=end {
+        left = std.f64.min(left, line.positions[i])
+        right = std.f64.max(right, line.positions[i])
+    }
+    if right <= left { return }
+    let rect = area(line.x + left, line.y + line.h - h, right - left, h)
+    cells.push(InspectItem { term, rect })
+}
+
+// Links and labels interrupt plain text. Walk both sorted lists once, ignoring
+// font changes inside a single link or a continuous stretch of plain text.
+priv fn inline_cells(mut cells: Vec<InspectItem>, line: Fragment, font: f64) {
+    cells.clear()
+    for button in line.buttons {
+        cells.push(InspectItem { term: .LinkOpen, rect: link_box(line, button, line.y) })
+    }
+    let h = row_height(font, line.size, line.style)
+    let at = 0u64
+    let label = 0u64
+    let run = 0u64
+    while at < line.range.len {
+        if label < line.labels.len() && line.labels[label].at == at {
+            let x = line.x + line.positions[at]
+            let width = std.f64.abs(line.positions[at + 1] - line.positions[at])
+            inline_label_cells(mut cells, line.labels[label], area(x, line.y + line.h - h, width, h))
+            label += 1
+            at += 1
+            continue
+        }
+        let end = if label < line.labels.len() { line.labels[label].at } else { line.range.len }
+        let term = UITerm.OutlineText
+        while run < line.runs.len() {
+            let part: view Run = line.runs[run]
+            if part.start + part.len <= at || part.href.is_empty() { run += 1; continue }
+            if part.start > at { end = std.num.min(end, part.start); break }
+            let limit = part.start + part.len
+            while limit < end && run + 1 < line.runs.len() {
+                let next: view Run = line.runs[run + 1]
+                if next.start != limit || next.href != part.href { break }
+                limit += next.len
+                run += 1
+            }
+            end = std.num.min(end, limit)
+            if web_address(part.href) { term = .Link }
+            break
+        }
+        assert at < end && end <= line.range.len
+        inline_text_cell(mut cells, line, h, at, end, term)
+        at = end
+    }
+}
+
+priv fn pick_inline_cell(cells: Vec<InspectItem>, bounds: Box, scroll: f64, x: f64, y: f64) -> Option<InspectItem> {
+    for cell in cells {
+        let rect = visible_fragment_box(cell.rect, bounds, scroll)
+        if within(rect, x, y) { return .Some(InspectItem { term: cell.term, rect }) }
+    }
+    .None
+}
+
+priv fn inspect_inline(mut path: Inspection, layout: Layout, first: u64, index: u64, stop: u64,
+                       bounds: Box, scroll: f64, x: f64, y: f64) {
+    assert first <= index && index < stop && stop <= layout.lines.len()
+    let line: view Fragment = layout.lines[index]
+    if line.completed_badge is .Some(badge) &&
+       inspect_fragment_box(mut path, .CompletedBadge, badge, bounds, scroll, x, y) { return }
+    if inspect_marker(mut path, line, bounds, scroll, x, y) { return }
+    let cells = Vec.new<InspectItem>()
+    inline_cells(mut cells, line, layout.font)
+    let .Some(selected) = pick_inline_cell(cells, bounds, scroll, x, y) else { return }
+    // Pictures of different heights may share one baseline. Order by fragment
+    // first and x within the fragment, retaining the real crop for the pick.
+    let picked = selected
+    let anchor = Box { y: line.y, h: line.h, ..picked.rect }
+    let order = InspectOrder {}
+    for j in first..stop {
+        let sibling: view Fragment = layout.lines[j]
+        if first != stop - 1 { inline_cells(mut cells, sibling, layout.font) }
+        for cell in cells {
+            if cell.term != picked.term { continue }
+            let rect = visible_fragment_box(cell.rect, bounds, scroll)
+            if rect.w <= 0.0 || rect.h <= 0.0 { continue }
+            inspect_sibling(mut order, anchor, Box { y: sibling.y, h: sibling.h, ..rect })
+        }
+    }
+    inspect_number(mut picked, order)
+    path.items.push(picked)
+    path.detail_missing = false
+}

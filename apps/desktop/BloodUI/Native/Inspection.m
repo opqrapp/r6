@@ -17,7 +17,7 @@ typedef NS_ENUM(uint64_t, HGInspectionResult) {
 - (BOOL)canInspect {
     return self.window && self.window.firstResponder == self && !self.window.attachedSheet &&
         !self.hasMarkedText && !self.preparingPicture && !self.dragTimer.valid &&
-        hg_query(self.handle, HGReady) == 1 && !hg_query(self.handle, HGGalleryActive) &&
+        hg_query(self.handle, HGReady) == 1 &&
         !hg_query(self.handle, HGDragStatus) && !hg_query(self.handle, HGRecordingShortcut);
 }
 

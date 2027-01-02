@@ -1,7 +1,7 @@
 namespace outline
 
-priv fn fill_shell(mut f: ShellFrame, rect: Box, color: u64, radius: f64) {
-    if rect.w > 0.0 && rect.h > 0.0 { f.draws.push(Draw { rect, radius, color }) }
+priv fn fill_shell(mut f: ShellFrame, rect: Box, color: u64, radius: f64, inspect: Option<UITerm> = .None) {
+    if rect.w > 0.0 && rect.h > 0.0 { f.draws.push(Draw { rect, radius, color, inspect }) }
 }
 
 priv fn caption_weight(style: deskui.ThemeStyle, bold: bool) -> u64 {
@@ -12,19 +12,21 @@ priv fn caption_weight(style: deskui.ThemeStyle, bold: bool) -> u64 {
     if bold { 1 } else { 0 }
 }
 
-priv fn caption(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, bold: bool, center: bool) {
-    caption_face(mut f, rect, text, size, color, caption_weight(f.style, bold), center)
+priv fn caption(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, bold: bool, center: bool,
+                inspect: Option<UITerm> = .None) {
+    caption_face(mut f, rect, text, size, color, caption_weight(f.style, bold), center, false, false, inspect)
 }
 
 priv fn caption_face(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, face: u64,
-                     center: bool, preview_italic: bool = false, elide_middle: bool = false) {
+                     center: bool, preview_italic: bool = false, elide_middle: bool = false,
+                     inspect: Option<UITerm> = .None) {
     if rect.w <= 0.0 || text.is_empty() { return }
     let y = rect.y + std.f64.floor((rect.h + size * 0.72) / 2.0)
     // Allow slanted ink past either edge without changing the measured advance.
     let clip = if preview_italic { Box { x: rect.x - 2.0, w: rect.w + 5.0, ..rect } } else { rect }
     f.draws.push(Draw {
         rect: area(rect.x, y, rect.w, 0.0), color, text: text.clone(), size,
-        centered: center, face, preview_italic, elide_middle, clip: .Some(clip)
+        centered: center, face, preview_italic, elide_middle, inspect, clip: .Some(clip)
     })
 }
 
@@ -32,11 +34,12 @@ priv fn inset_box(r: Box, amount: f64) -> Box {
     area(r.x + amount, r.y + amount, r.w - 2.0 * amount, r.h - 2.0 * amount)
 }
 
-priv fn symbol(mut f: ShellFrame, r: Box, name: str, size: f64, color: u64) {
+priv fn symbol(mut f: ShellFrame, r: Box, name: str, size: f64, color: u64,
+               inspect: Option<UITerm> = .None) {
     let side = std.f64.min(size, std.f64.min(r.w, r.h))
     if side <= 0.0 { return }
     let rect = area(r.x + (r.w - side) * 0.5, r.y + (r.h - side) * 0.5, side, side)
-    f.draws.push(Draw { rect, color, symbol: name.clone() })
+    f.draws.push(Draw { rect, color, inspect, symbol: name.clone() })
 }
 
 priv fn raised_surface(mut f: ShellFrame, r: Box, radius: f64, fill: u64) {
