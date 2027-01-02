@@ -161,9 +161,12 @@ priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box) {
             if kind == .Heading { draw_search_heading(mut frame, state.history, row, rect) }
             else {
                 let cell = search_row_view(state, ctx, i, rect)
-                if state.history { history_row(mut frame, row, rect, cell.selected) }
-                else { document_search_row(mut frame, row, cell) }
-                part(mut frame, cell.hit, cell.spoken, LIST_ITEM, cell.selected, true)
+                let card = if state.history {
+                    history_row(mut frame, row, rect, cell.selected)
+                    document_surface(rect)
+                } else { document_search_row(mut frame, row, cell) }
+                part(mut frame, cell.hit, cell.spoken, LIST_ITEM, cell.selected, true,
+                     .Standard, selection_target(card))
             }
         })
 }

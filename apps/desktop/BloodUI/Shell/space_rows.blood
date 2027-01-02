@@ -68,9 +68,10 @@ priv fn disclosure_button(mut f: ShellFrame, hit: Hit, x: f64, label: str, expan
 
 priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u64, size: f64 = 12.0) {
     let hover = over_control(f, hit.rect)
-    if hover { fill_shell(mut f, inset_box(hit.rect, 1.0), BROWSE_PICK, 5.0) }
+    let plate = inset_box(hit.rect, 1.0)
+    if hover { fill_shell(mut f, plate, BROWSE_PICK, 5.0) }
     symbol(mut f, hit.rect, icon, size, if hover { BROWSE_SELECTED } else { tint })
-    part(mut f, hit, label, BUTTON, false, true, .IconOnly)
+    part(mut f, hit, label, BUTTON, false, true, .IconOnly, .Plate { rect: plate, radius: 5.0 })
 }
 
 // Use the same scoped actions as the context menu. A preview's local ID
@@ -170,7 +171,7 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
     let private_kind = if collection { "폴더" } else { "문서" }
     let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
     let row_part = f.parts.len()
-    part(mut f, hit, label, LIST_ITEM, current || focused, true)
+    part(mut f, hit, label, LIST_ITEM, current || focused, true, .Standard, selection_target(box))
     if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
     let text = x + 28.0
     if !root {

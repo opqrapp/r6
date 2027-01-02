@@ -12,6 +12,10 @@ priv fn submit_layer(canvas: u64, frame: ui.engine.Frame<u64>, layer: ViewLayer,
     let d: view ui.engine.Decl = frame.v.decl
     match layer {
         .Skip => {}
+        .FocusRing => {
+            let style = ui.Style { radius: cmd.radius.to_f32() }
+            submit_focus_ring(canvas, cmd.rect, style, cmd, colors, cmd.opacity, dy)
+        }
         .Fill { mark } => {
             let box = d.paints[mark].mark
             let r = box.at

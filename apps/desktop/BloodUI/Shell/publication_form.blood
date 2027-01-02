@@ -27,7 +27,8 @@ priv fn publication_row(mut f: ShellFrame, s: Shell, row: PanelRow, rect: Box) -
         let body = document_body_box(rect)
         caption(mut f, document_title_box(rect), row.title, 11.0, BROWSE_INK, true, false)
         caption(mut f, body, transfer_label(row.detail, body.w, 11.0), 11.0, BROWSE_NOTE, false, false)
-        part(mut f, Hit { rect, op: row.op, a: row.a }, "${row.title} · ${row.detail}", BUTTON, false, true)
+        part(mut f, Hit { rect, op: row.op, a: row.a }, "${row.title} · ${row.detail}", BUTTON, false, true,
+             .Standard, selection_target(document_surface(rect)))
         return true
     }
     if row.op != .Publish && row.op != .ApplyAccess && row.op != .Unpublish { return false }

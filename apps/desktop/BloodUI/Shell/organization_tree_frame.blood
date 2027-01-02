@@ -62,7 +62,7 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
     let note = if root { row.detail.clone() } else { "${node.count}" }
     let personal = root && node.role == .Personal
     let title = if personal { directory_viewer_name(s, node) } else { row.title.clone() }
-    part(mut f, hit, "$title · $note $action", BUTTON, selected, true)
+    part(mut f, hit, "$title · $note $action", BUTTON, selected, true, .Standard, selection_target(tree_surface(f.style, r)))
     if menu {
         let more = Hit { rect: button, op: .OrganizationMore, a: line.root }
         tree_action(mut f, more, "ellipsis", "${row.title} 더 보기", color, deskui.Icon.More.side().to_f64())
@@ -219,7 +219,7 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
                 let hit = Hit { rect: box, op: .Wizard, a: .Wizard(.Resume), b: line.root }
                 navigation_card(mut f, box, false)
                 caption(mut f, box, "남은 초대 검토", 11.0, BROWSE_TINT, false, true)
-                part(mut f, hit, "남은 초대 검토", BUTTON, false, true)
+                part(mut f, hit, "남은 초대 검토", BUTTON, false, true, .Standard, selection_target(tree_surface(f.style, box)))
             }
             _ => directory_editor(mut f, s, line, rect)
         }

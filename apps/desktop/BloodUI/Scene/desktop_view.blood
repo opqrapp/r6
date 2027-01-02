@@ -131,6 +131,7 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
 @derive(Copy)
 priv enum ViewLayer {
     Skip
+    FocusRing
     Fill { mark: u64 }
     Text { run: u64 }
     Symbol { node: u64 }
@@ -193,7 +194,7 @@ priv fn declare_desktop(content: DesktopContent, mut v: ui.View<u64>) {
     } else { content.theme }
     // Paint marks must precede the first child of their group.
     for cmd in content.commands {
-        if visible_request(cmd) && cmd.widget is .Plain && cmd.symbol.is_empty() && cmd.picture == 0 {
+        if visible_request(cmd) && cmd.widget is .Plain && cmd.symbol.is_empty() && cmd.picture == 0 && cmd.focus_ring.is_none() {
             declare_mark(mut v, cmd, content.colors, content.custom)
         }
     }
@@ -231,6 +232,8 @@ priv fn desktop_layers(commands: Vec<Draw>, d: ui.engine.Decl) -> Vec<ViewLayer>
             layers.push(.Picture { image })
             image += 1
             root = d.end[root].to_u64()
+        } else if cmd.focus_ring.is_some() {
+            layers.push(.FocusRing)
         } else if cmd.size > 0.0 {
             layers.push(.Text { run })
             run += 1

@@ -126,7 +126,7 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let x = icon.x + PANEL_ICON_WIDTH
     caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, navigation_size(f.style), ink, current, false, .Some(.TitleCell))
     let hit = panel_hit(rect, .{ op, a: value_arg(entry.id) })
-    part(mut f, hit, entry.name, LIST_ITEM, selected || current, true)
+    part(mut f, hit, entry.name, LIST_ITEM, selected || current, true, .Standard, selection_target(tree_surface(f.style, rect)))
     f.entries.push(hit)
     if hover { pin_remove_button(mut f, rect, entry.id) }
 }

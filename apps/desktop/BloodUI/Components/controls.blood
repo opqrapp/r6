@@ -154,7 +154,8 @@ priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: boo
     if !selected || f.style != .MacOS { draw_face(mut f, inset_box(rect, 1.0), face) }
     caption(mut f, rect, text, navigation_size(f.style, 12.0), view_tone(face.ink), selected, true)
     let role = if hit.op == .Setting || hit.op == .SpaceHeader || hit.op == .Wizard { RADIO } else { SWITCH }
-    part(mut f, hit, if name.is_empty() { text } else { name }, role, selected, enabled)
+    part(mut f, hit, if name.is_empty() { text } else { name }, role, selected, enabled,
+         .Standard, selection_target(inset_box(rect, 1.0)))
 }
 
 priv fn theme_picker(mut f: ShellFrame, r: Box, mode: u64) {

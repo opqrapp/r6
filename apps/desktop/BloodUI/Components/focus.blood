@@ -105,7 +105,8 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
     if !focus.active { return }
     let .Some(i) = focus_index(f.parts, focus.stop) else { return }
     f.parts[i].focused = true
-    if f.style != .Figma && focus.stop.group == 16 && f.parts[i].role == SWITCH { return }
+    if f.style == .Figma { show_figma_focus(mut f, i); return }
+    if focus.stop.group == 16 && f.parts[i].role == SWITCH { return }
     let r = inset_box(part_rect(logical_part(f, i)), 1.0)
     let edge = 2.0
     fill_shell(mut f, area(r.x, r.y, r.w, edge), FOCUS, 1.0)
