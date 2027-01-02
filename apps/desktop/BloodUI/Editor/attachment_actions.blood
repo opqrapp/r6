@@ -42,7 +42,7 @@ priv fn attachment_target(doc: Buffer, line: Fragment, label: InlineLabel) -> Op
         return .Some(AttachmentTarget {
             document: doc.id, session: token.session, version: doc.input.version,
             row: line.row.id, index: line.row.index,
-            start: line.range.start - line.row.start + label.at, scalar: label.scalar
+            start: line.range.start - line.row.start + source_column(line, label.at), scalar: label.scalar
         })
     }
     .None

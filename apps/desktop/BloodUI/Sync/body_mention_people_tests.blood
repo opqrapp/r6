@@ -1,0 +1,77 @@
+namespace outline
+
+priv fn body_mention_fixture(db: u64, text: str)
+    -> Backend needs { Workers, SQLite, RankEntropy, AuthHost } fails { Issue } {
+    db_install_account(db, WorkspaceAccount { user: TEST_SYNC_ID, org: TEST_SYNC_DOC, local_only: false })?
+    let _ = db_apply(db, "INSERT INTO entries VALUES(?,NULL,'문서','document',1,NULL)", [.Some(TEST_SYNC_DOC)])?
+    db_apply_remote_row(db, TEST_SYNC_DOC, sample_sync_row(text))?
+    let space = Workspace { id: TEST_SYNC_ID, name: "공유", root: "", key: 1, db }
+    let b = Backend { next_id: 2, phase: "ready", spaces: [space], active: 1 }
+    b.api.user = TEST_SYNC_ID
+    b.selected = handle_for(mut b, 1, TEST_SYNC_DOC)
+    b.documents.insert(b.selected, desktop_document(db_rows(db, TEST_SYNC_DOC)?, 1)?)
+    assert backend_mention_people(mut b, b.selected, "")? == "[]"
+    b.discussions.people = MentionDirectory {
+        members: [
+            MentionPerson { userID: TEST_SYNC_ID, email: "me@example.invalid" },
+            MentionPerson { userID: TEST_SYNC_DOC, email: "reader@example.invalid", role: .Some("viewer") },
+            MentionPerson { userID: TEST_COMMENT_PEER, email: "min@example.invalid" },
+            MentionPerson { userID: TEST_COMMENT_ID, email: "봇", agentRevision: .Some(TEST_SYNC_ID) }
+        ],
+        names: ["me", "reader", "min", "봇"], excluded: TEST_SYNC_ID
+    }
+    b
+}
+
+test "body mention assigns only the selected UTF-16 occurrence and quotes the entire saved row" {
+    provide { Workers, SQLite, RankEntropy, AuthHost } {
+        assert store_op(75) == .Some(.MentionPeople)
+        assert (try store_argument(.MentionPeople, 1, 0)) is .Ok(.None)
+        assert (try store_argument(.MentionPeople, 1, 1)).is_err()
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let text = "🥝 @min @min"
+        let b = body_mention_fixture(db, text)?
+        let data = backend_mention_people(mut b, b.selected, "")?
+        let .Ok(people) = try std.json.decode<Vec<MentionPick>>(data) else { fail sync_invalid() }
+        assert people.len() == 2 && people[0].token == "@min" && people[1].token == "@봇"
+        let request = BodyMentionRequest { pick: people[0].clone(), range: CommentRange { row: 1, start: 8, len: 4 } }
+        for start in [1u64, 7u64, u64.MAX] {
+            request.range.start = start
+            assert (try backend_mention_people(mut b, b.selected, std.json.encode(request))) is .Err(_)
+        }
+        request.range.start = 8
+        assert b.discussions.actions.is_empty() && !db_table(db, "comment_log")?
+        assert backend_mention_people(mut b, b.selected, std.json.encode(request))? == "0"
+        let .Some(post) = pending_comment(db, comment_log(db)?, false)? else { fail sync_invalid() }
+        assert proper_assignment(post) && post.mentions == [TEST_COMMENT_PEER]
+        let .Some(anchor) = post.anchor else { fail sync_invalid() }
+        assert anchor.rowMention == .Some([8, 4]) && anchor.segments[0].quote == text
+        assert anchor.withoutSelection.is_none() && post.mentionRanges == .Some([[0, 4, 0]])
+    }
+}
+
+test "body agent mention defers posting until the current recipient and prompt are confirmed" {
+    provide { Workers, SQLite, RankEntropy, AuthHost } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let b = body_mention_fixture(db, "요청 @봇")?
+        let data = backend_mention_people(mut b, b.selected, "")?
+        let .Ok(people) = try std.json.decode<Vec<MentionPick>>(data) else { fail sync_invalid() }
+        let request = BodyMentionRequest { pick: people[1].clone(), range: CommentRange { row: 1, start: 3, len: 2 } }
+        let result = backend_mention_people(mut b, b.selected, std.json.encode(request))?
+        let .Ok(key) = try std.json.decode<u64>(result) else { fail sync_invalid() }
+        assert key != 0 && !db_table(db, "comment_log")?
+        let query = PanelRequest { window: 0, panel: .Comments, command: .AddComment, target: key,
+            text: "정리", ranges: [CommentRange { row: 1, start: 5, len: 0 }] }
+        b.discussions.people.members[3].agentRevision = .Some(TEST_SYNC_DOC)
+        assert (try discussion_rows(mut b, b.selected, query)) is .Err(_)
+        b.discussions.people.members[3].agentRevision = .Some(TEST_SYNC_ID)
+        let _ = discussion_rows(mut b, b.selected, query)?
+        assert (try discussion_rows(mut b, b.selected, query)) is .Err(_)
+        let .Some(post) = pending_comment(db, comment_log(db)?, false)? else { fail sync_invalid() }
+        assert post.body == .Some("@봇 정리") && post.agentRevisions.is_some() && post.assignment.is_none()
+        let .Some(anchor) = post.anchor else { fail sync_invalid() }
+        assert anchor.rowMention == .Some([3, 2]) && anchor.segments[0].quote == "요청 @봇"
+    }
+}

@@ -37,12 +37,7 @@ priv fn inline_label_cells(mut cells: Vec<InspectItem>, label: InlineLabel, rect
         cells.push(InspectItem { term: .ImageCaption, rect: caption })
         return
     }
-    let term: UITerm = match inline_presentation(label) {
-        .PageLink => .PageLink
-        .Attachment => .Attachment
-        .Text => .OutlineText
-    }
-    if term == .PageLink && rect.w < 16.0 { return }
+    let term: UITerm = if label.kind == 4 { .OutlineText } else { .Attachment }
     cells.push(InspectItem { term, rect: if term == .OutlineText { rect } else { caption } })
 }
 
@@ -70,7 +65,8 @@ priv fn inline_cells(mut cells: Vec<InspectItem>, line: Fragment, font: f64) {
     let at = 0u64
     let label = 0u64
     let run = 0u64
-    while at < line.range.len {
+    let length = line.positions.len() - 1
+    while at < length {
         if label < line.labels.len() && line.labels[label].at == at {
             let x = line.x + line.positions[at]
             let width = std.f64.abs(line.positions[at + 1] - line.positions[at])
@@ -79,24 +75,29 @@ priv fn inline_cells(mut cells: Vec<InspectItem>, line: Fragment, font: f64) {
             at += 1
             continue
         }
-        let end = if label < line.labels.len() { line.labels[label].at } else { line.range.len }
+        let end = if label < line.labels.len() { line.labels[label].at } else { length }
         let term = UITerm.OutlineText
         while run < line.runs.len() {
-            let part: view Run = line.runs[run]
-            if part.start + part.len <= at || part.href.is_empty() { run += 1; continue }
+            let part: view InlineRun = line.runs[run]
+            if part.start + part.len <= at || part.target.is_none() { run += 1; continue }
             if part.start > at { end = std.num.min(end, part.start); break }
             let limit = part.start + part.len
             while limit < end && run + 1 < line.runs.len() {
-                let next: view Run = line.runs[run + 1]
-                if next.start != limit || next.href != part.href { break }
+                let next: view InlineRun = line.runs[run + 1]
+                if next.start != limit || next.target != part.target { break }
                 limit += next.len
                 run += 1
             }
             end = std.num.min(end, limit)
-            if web_address(part.href) { term = .Link }
+            if part.target is .Some(target) {
+                term = match target {
+                    .Address(_) => .Link
+                    .Page(_) => .PageLink
+                }
+            }
             break
         }
-        assert at < end && end <= line.range.len
+        assert at < end && end <= length
         inline_text_cell(mut cells, line, h, at, end, term)
         at = end
     }

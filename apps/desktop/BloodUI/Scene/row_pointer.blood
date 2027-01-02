@@ -98,15 +98,10 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     if !line.header.is_empty() && py < line.y {
         if code_tool_at(line, app.bounds.w, px, py, app.writable).is_some() { return 1 }
     }
-    if !link_button_hit(line, px, py).is_empty() { return 1 }
+    if link_button_hit(line, px, py).is_some() { return 1 }
     if py < line.y || py >= line.y + line.h { return 0 }
-    if command && !link_hit(line, px).is_empty() { return 1 }
+    if command && link_hit(line, px).is_some() { return 1 }
     for label in line.labels {
-        if label.kind == 1 {
-            let left = line.x + line.positions[label.at]
-            let right = line.x + line.positions[label.at + 1]
-            if px >= left && px < right { return 1 }
-        }
         if image_region_at(app, line, label, px, py) is .Some(picked) {
             return if picked == .Grip { 2 } else { 1 }
         }

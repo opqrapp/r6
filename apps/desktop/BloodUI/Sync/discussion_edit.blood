@@ -52,6 +52,13 @@ priv fn discussion_capture(b: Backend, item: DiscussionContext, action: Discussi
         sources.push(move source)
     }
     let .Some(anchor) = capture_comment(sources) else { fail selection_changed() }
+    if action.body_mention is .Some(mark) {
+        let .Some(pick) = action.pick else { fail selection_changed() }
+        anchor.withoutSelection = .None
+        anchor.rowMention = .Some([mark.start, mark.len])
+        let .Some(tag) = row_mention(anchor) else { fail selection_changed() }
+        if tag.quote != pick.token { fail selection_changed() }
+    }
     if !valid_anchor(anchor) { fail Issue { message: "댓글을 붙일 구절을 줄여 주세요." } }
     anchor
 }

@@ -1,0 +1,169 @@
+namespace outline
+
+priv fn linked_sentence(text: str, start: u64, len: u64) -> Input {
+    let s = ready_input(text)
+    assert select_input(mut s, Span { start, len })
+    assert inline_command(mut s, .WebLink, "https://example.org")
+    s
+}
+
+test "link layout reserves exactly one button after the last glyph before punctuation or a paragraph end" {
+    provide { GlyphMeasure } {
+        let prefix = "닷빔 소개 소개를 "
+        for phrase in ["하게 되었습니다", "한", "👩🏽‍💻", "A"] {
+            let plain = empty_layout()
+            plain.hangul = true
+            layout_input(mut plain, ready_input("$prefix$phrase"), 800.0, 18.0)
+            let end = units(prefix) + units(phrase)
+            let right = caret_box(plain, end).x
+            for tail in [".", " 다음", ""] {
+                let s = linked_sentence("$prefix$phrase$tail", units(prefix), units(phrase))
+                let layout = empty_layout()
+                layout.hangul = true
+                layout_input(mut layout, s, 800.0, 18.0)
+                let line: view Fragment = layout.lines[0]
+                assert line.buttons.len() == 1 && line.buttons[0].end == end
+                let box = link_box(line, line.buttons[0], line.y)
+                assert std.f64.abs(box.x - right) < 0.1
+                assert std.f64.abs(caret_box(layout, end).x - right - box.w) < 0.1
+                assert link_at(s, end).is_empty()
+            }
+        }
+    }
+}
+
+test "link layout separates a page from plain text and a following web link" {
+    provide { GlyphMeasure } {
+        let text = "\u{e001} 소개를 하게 되었습니다."
+        let s = linked_sentence(text, units("\u{e001} 소개를 "), units("하게 되었습니다"))
+        let doc = Buffer { id: 1, input: move s, tokens: [Token { scalar: 0xe001, name: "닷빔 소개", kind: 1, target: 2 }] }
+        let layout = empty_layout()
+        layout.hangul = true
+        layout_buffer(mut layout, doc, 800.0, 18.0)
+        let line: view Fragment = layout.lines[0]
+        let draws = Vec.new<Draw>()
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut draws, mut strikes, line, 800.0, line.y, false, true)
+        let linked = ""
+        let plain = ""
+        for draw in draws {
+            if !draw.editor { continue }
+            if draw.color == ACCENT { linked.push(draw.text) } else { plain.push(draw.text) }
+        }
+        assert linked == "닷빔 소개하게 되었습니다" && plain == " 소개를 ."
+        assert line.buttons.len() == 2
+        assert line.buttons[0].end == units("닷빔 소개") && line.buttons[1].end == units(line.text) - 1
+        let boxes = link_anchors(line, line.y)
+        let app = empty_editor()
+        app.docs.push(move doc)
+        app.active = 1
+        app.ready = true
+        app.bounds = area(0.0, 0.0, 800.0, 400.0)
+        app.layout = move layout
+        for i in 0..boxes.len() {
+            let box = boxes[i]
+            let event = marker_event(.MouseDown, 0, box.x + box.w * 0.5, box.y + box.h * 0.5)
+            assert pointer_down(mut app, event)
+            if i == 0 { assert app.effect == .OpenToken && app.payload == "57345" }
+            else { assert app.effect == .OpenURL && app.payload == "https://example.org" }
+            app.effect = .Idle
+        }
+    }
+}
+
+test "link layout ends at the same glyph for a page or a web link followed by Hangul composition" {
+    provide { GlyphMeasure } {
+        let title = "닷빔 소개"
+        let tail = " 소개를 하게 되었습니다."
+        let page = Buffer { id: 1, input: ready_input("\u{e001}"),
+            tokens: [Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 2 }] }
+        let web = Buffer { id: 2, input: linked_sentence(title, 0, units(title)) }
+        let expected: Option<Box> = .None
+        for doc in [page, web] {
+            let current = doc.clone()
+            let end = units(current.input.base.text)
+            let layout = empty_layout()
+            layout.hangul = true
+            layout_buffer(mut layout, current, 800.0, 18.0)
+            let first: view Fragment = layout.lines[0]
+            assert first.buttons.len() == 1
+            let box = link_box(first, first.buttons[0], first.y)
+            if expected.is_none() { expected = .Some(box) }
+            assert expected == .Some(box)
+            assert insert_input(mut current.input, " ", caret_at(end))
+            assert mark_input(mut current.input, "ㅅ", caret_at(1), caret_at(end + 1))
+            assert mark_input(mut current.input, "소", caret_at(1), caret_at(u64.MAX))
+            layout_buffer(mut layout, current, 800.0, 18.0)
+            assert link_anchors(layout.lines[0], layout.lines[0].y) == [box]
+            assert finish_mark(mut current.input)
+            assert insert_input(mut current.input, "개를 하게 되었습니다.", caret_at(u64.MAX))
+            layout_buffer(mut layout, current, 800.0, 18.0)
+            let line: view Fragment = layout.lines[0]
+            assert link_anchors(line, line.y) == [box] && line.buttons[0].end == units(title)
+            let out = Vec.new<Draw>()
+            let strikes = Vec.new<Draw>()
+            draw_fragment(mut out, mut strikes, line, 800.0, line.y, false, true)
+            let linked = ""
+            let plain = ""
+            for d in out {
+                if !d.editor { continue }
+                if d.color == ACCENT { linked.push(d.text) }
+                else { assert d.rect.x >= box.x + box.w; plain.push(d.text) }
+            }
+            assert linked == title && plain == tail
+            assert plain_captions(current, current.input.base.text) == "$title$tail"
+        }
+    }
+}
+
+test "link layout wraps the last cluster with one open button on a narrow line" {
+    provide { GlyphMeasure } {
+        let title = "닷빔 소개 소개를 하게 되었습니다"
+        let link = linked_sentence(title, 0, units(title))
+        let page = Buffer { id: 1, input: ready_input("\u{e001}"),
+            tokens: [Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 2 }] }
+        let web = Buffer { id: 2, input: move link }
+        for doc in [page, web] {
+            let layout = empty_layout()
+            layout.hangul = true
+            for width in [160.0f64, 204.0, 260.0, 368.0] {
+                layout_buffer(mut layout, doc, width, 18.0)
+                let last: view Fragment = layout.lines[layout.lines.len() - 1]
+                let total = 0u64
+                for line in layout.lines { total += line.buttons.len() }
+                assert total == 1 && last.buttons.len() == 1
+                let box = link_box(last, last.buttons[0], last.y)
+                let after = caret_box(layout, layout.length)
+                assert box.x + box.w == after.x && box.x > last.x
+                assert box.y + box.h * 0.5 >= after.y && box.y + box.h * 0.5 < after.y + after.h
+                assert after.x <= width - EDITOR_INSET + 0.1
+                assert link_button_hit(last, box.x + 3.0, box.y + 3.0).is_some()
+            }
+        }
+    }
+}
+
+test "link layout preserves leading U+FEFF in web text and expanded page titles" {
+    provide { GlyphMeasure } {
+        for title in ["\u{feff}사이트", "\u{feff}\u{feff}사이트"] {
+            for tail in ["", "."] {
+                let web = Buffer { id: 1, input: linked_sentence("$title$tail", 0, units(title)) }
+                let page = Buffer { id: 2, input: ready_input("\u{e001}$tail"),
+                    tokens: [Token { scalar: 0xe001, name: title.clone(), kind: 1, target: 3 }] }
+                let expected: Option<Box> = .None
+                for doc in [web, page] {
+                    let layout = empty_layout()
+                    layout.hangul = true
+                    layout_buffer(mut layout, doc, 800.0, 18.0)
+                    let line: view Fragment = layout.lines[0]
+                    let end = units(doc.input.base.text) - units(tail)
+                    assert line.buttons.len() == 1 && line.buttons[0].end == units(title)
+                    let box = link_box(line, line.buttons[0], line.y)
+                    assert box.x > line.x && box.x + box.w == caret_box(layout, end).x
+                    if expected.is_none() { expected = .Some(box) }
+                    assert expected == .Some(box)
+                }
+            }
+        }
+    }
+}

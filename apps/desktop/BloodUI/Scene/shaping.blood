@@ -9,7 +9,7 @@ priv fn row_baseline(h: f64, size: f64, style: u64) -> f64 {
 }
 
 priv fn shape_row(mut layout: Layout, fonts: u64, row: Line, x: f64, text: str, style: u64,
-                  runs: Vec<Run>, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
+                  runs: Vec<InlineRun>, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
     let size = row_font(layout.font, style)
     let h = row_height(layout.font, size, style)
     let offset = row.start
@@ -30,10 +30,12 @@ priv fn shape_row(mut layout: Layout, fonts: u64, row: Line, x: f64, text: str, 
 }
 
 priv fn shape_paragraph(mut layout: Layout, fonts: u64, row: Line, x: f64, offset: u64, text: str, len: u64,
-                        style: u64, runs: Vec<Run>, size: f64, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
+                        style: u64, runs: Vec<InlineRun>, size: f64, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
     let h = row_height(layout.font, size, style)
     let column = offset - row.start
-    let expanded = expand_labels(text, labels, column, len)
+    let measured_labels = clip_labels(labels, column, len)
+    let buttons = if style == CODE_STYLE { [] } else { link_buttons(runs, column, len, size) }
+    let expanded = expand_labels(text, labels, column, len, buttons)
     let faces = Vec.new<u64>()
     for run in runs {
         let left = std.num.max(column, run.start)
@@ -48,11 +50,12 @@ priv fn shape_paragraph(mut layout: Layout, fonts: u64, row: Line, x: f64, offse
                 else { std.bytes.of_str(expanded.text) }
     let tail = if style == CODE_STYLE { 14.0 } else { 0.0 }
     let width = std.f64.max(1.0, layout.width - x - EDITOR_INSET - tail)
-    let pictures = picture_spans(labels, column, len, expanded, width)
-    let buttons = if style == CODE_STYLE { [] } else { link_buttons(runs, column, len, size) }
-    let gaps = button_spacing(buttons, expanded)
-    let handle = GlyphMeasure.create(fonts, bytes, size, text_face(style, 0), faces,
-                                     pictures, gaps, x - EDITOR_INSET)
+    let objects = picture_spans(labels, column, len, expanded, width)
+    for button in buttons {
+        objects.push(measured_index(expanded, button.end) - 1)
+        objects.push(button.side.to_u64())
+    }
+    let handle = GlyphMeasure.create(fonts, bytes, size, text_face(style, 0), faces, objects, x - EDITOR_INSET)
     assert handle != 0
     defer GlyphMeasure.close(handle)
     let start = 0u64
@@ -80,19 +83,19 @@ priv fn shape_paragraph(mut layout: Layout, fonts: u64, row: Line, x: f64, offse
         let positions = Vec.filled<f64>(measured_count + 1, 0.0)
         let measured = GlyphMeasure.offsets(handle, begin, mut positions)
         assert measured
+        let local = clip_labels(measured_labels, start, count)
         if measured_count > count {
             for i in 0..=count { positions[i] = positions[measured_index(expanded, start + i) - begin] }
             positions.truncate(count + 1)
         }
         let range = Span { start: offset + start, len: count }
         let hard_break = start + count == len && offset + len < layout.length
-        let parts = Vec.new<Run>()
-        copy_runs(mut parts, runs, column + start, column + start + count, 0)
-        let local = clip_labels(labels, column + start, count)
+        let parts = clip_inline_runs(runs, column + start, count)
         let frame = picture_height(local, width, h)
+        let baseline = frame - h + row_baseline(h, size, style)
         layout.lines.push(Fragment {
             text: text[byte_start..end].clone(), range, x, y: layout.height,
-            size, h: frame, baseline: frame - h + row_baseline(h, size, style), runs: parts,
+            size, h: frame, baseline, runs: parts,
             labels: local, buttons: clipped_buttons(buttons, start, count),
             row, first: range.start == row.start, hard_break, positions, stops
         })

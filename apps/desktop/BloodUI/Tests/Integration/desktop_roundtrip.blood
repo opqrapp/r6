@@ -89,7 +89,10 @@ priv fn desktop_link_check(mut b: Backend, folder: u64, dest: u64) needs { Disk,
     let data = call_desktop(mut b, .NewPage, source, .Value(1), make)?
     let .Ok(page) = try std.json.decode<InsertResult>(data) else { fail bad_document() }
     assert named_item(page.catalog, "링크")?.excerpt == "한글"
+    let .Some(saved) = document_input(page.body) else { fail bad_document() }
+    assert saved.saved.tree.rows[0].text == "한글 \u{e000} "
     assert !page.body.contains("/page") && named_item(page.catalog, "연결한 페이지")?.id == page.selected
+    check_blank_page(mut b, page.selected, "연결한 페이지")?
     assert (try call_desktop(mut b, .NewPage, source, .Value(1), make)) is .Err(_)
     let path = "${b.library.app.support}/첨부.txt"
     file_write(path, std.bytes.of_str("첨부"), false)?

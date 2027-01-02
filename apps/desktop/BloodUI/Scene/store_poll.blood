@@ -140,6 +140,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
             if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
         }
         reload_catalog(mut app)
+        if app.focused && mention_active(app) { load_mention_people(mut app) }
         // The service reports one change flag. Other scopes read theirs when entered.
         if remote { mark_scopes_stale(mut app) }
         changed = true

@@ -18,7 +18,7 @@ priv fn fragment_at(layout: Layout, offset: u64, affinity: Affinity = .Downstrea
     let hi = layout.lines.len()
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2
-        if layout.lines[mid].range.start > offset { hi = mid }
+        if layout.lines[mid].range.start + flag(layout.lines[mid].continues) > offset { hi = mid }
         else { lo = mid }
     }
     if affinity == .Upstream && layout.lines[lo].range.start == offset {
@@ -46,8 +46,8 @@ priv fn fragment_at_y(layout: Layout, y: f64) -> u64 {
 
 priv fn fragment_box(line: Fragment, start: u64, end: u64, newline: bool) -> Box {
     assert line.range.start <= start && start <= end && end <= line.range.start + line.range.len
-    let left = line.x + line.positions[start - line.range.start]
-    let right = line.x + line.positions[end - line.range.start] + if newline { 6.0 } else { 0.0 }
+    let left = line.x + line.positions[display_column(line, start - line.range.start)]
+    let right = line.x + line.positions[display_column(line, end - line.range.start)] + if newline { 6.0 } else { 0.0 }
     let w = if start == end && !newline { 1.5 } else { std.f64.abs(right - left) }
     let height = if start == end && !newline && !line.labels.is_empty() { std.f64.min(line.h, line_height(line.size)) } else { line.h }
     // A full-height box starts exactly at line.y; (y + h) - h can drift by one ulp.
@@ -82,7 +82,7 @@ priv fn nearest_stop(line: Fragment, x: f64, length: u64) -> VisualStop {
     let nearest = 0u64
     let distance = std.f64.INFINITY
     for at in line.stops {
-        let delta = std.f64.abs(line.x + line.positions[at] - x)
+        let delta = std.f64.abs(line.x + line.positions[display_column(line, at)] - x)
         if delta < distance {
             nearest = at
             distance = delta
@@ -111,7 +111,7 @@ priv fn range_boxes(layout: Layout, range: Span) -> Vec<Box> {
     }
     let limit = range.start + range.len
     let first = fragment_at(layout, range.start)
-    let last = fragment_at(layout, limit - 1)
+    let last = fragment_at(layout, limit, .Upstream)
     let boxes = Vec.with_capacity<Box>(last - first + 1)
     for i in first..=last {
         let line = layout.lines[i].range

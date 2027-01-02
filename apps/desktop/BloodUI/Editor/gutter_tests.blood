@@ -106,7 +106,8 @@ test "external link buttons reserve inline space while plain text clicks keep ed
         app.bounds = area(0.0, 68.0, 800.0, 360.0)
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
         assert app.layout.lines[0].buttons.len() == 2
-        assert app.layout.lines[0].buttons[0].reserve && !app.layout.lines[0].buttons[1].reserve
+        let last = link_box(app.layout.lines[0], app.layout.lines[0].buttons[1], 6.0)
+        assert last.x + last.w == caret_box(app.layout, units(text)).x
         let first = link_box(app.layout.lines[0], app.layout.lines[0].buttons[0], 6.0)
         assert first.w == 21.0 && first.x + first.w == caret_box(app.layout, units("https://example.org")).x
         assert pointer_down(mut app, marker_event(.MouseDown, 0, 60.0, 86.0))

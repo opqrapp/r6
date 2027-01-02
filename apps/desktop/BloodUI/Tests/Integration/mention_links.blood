@@ -1,0 +1,92 @@
+namespace outline
+
+priv fn check_blank_page(mut b: Backend, handle: u64, title: str)
+    needs { Disk, SQLite, RankEntropy, Workers } fails { Issue } {
+    let space = current_space(b)?
+    for reload in [false, true] {
+        let .Some(input) = document_input(backend_open_document(mut b, handle, reload)?) else { fail bad_document() }
+        assert input.base.lines.len() == 1 && input.base.text.is_empty()
+        assert backend_entry(b, space, handle)?.name == title
+    }
+    backend_save(mut b, handle, first_row_body("첫 문장"), 0, false)?
+    let .Some(saved) = document_input(backend_open_document(mut b, handle, true)?) else { fail bad_document() }
+    assert saved.base.text == "첫 문장" && backend_entry(b, space, handle)?.name == title
+}
+
+priv fn check_mention_links() needs { Disk, SQLite, RankEntropy, Workers, ChannelStorage, Defaults } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/test.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    space.key = issue_id(mut b)
+    b.active = space.key
+    let folder = create_entry(space, "folder", "폴더", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let doc = create_entry(space, "document", "자료", parent, [workspace_text("본문")], .None)?
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("내용"))?
+    let file = create_entry(space, "file", "자료.txt", parent, [], .Some(asset))?
+    let personal = create_personal(mut space, "개인 문서", .None, [])?
+    let rows: Vec<WorkspaceRow> = [workspace_text("🌱 @자료 끝"), workspace_text("@파일"), workspace_text("@계획")]
+    let url = "https://example.org"
+    rows[0].content[0].href = .Some(url.clone())
+    let source = create_entry(space, "document", "원본", .None, rows, .None)?
+    b.spaces.push(space.clone())
+    let handle = handle_for(mut b, space.key, source.id)
+    let target = handle_for(mut b, space.key, doc.id)
+    let _ = backend_open_document(mut b, handle, false)?
+    let link = InsertRequest { start: 3, len: 3, value: "자료", mention: .Some("@자료") }
+    assert (try backend_insert(mut b, .NewPage, handle, 1, std.json.encode(link))) is .Err(_)
+    link.value = ""
+    for invalid in [folder.id.clone(), personal.id.clone(), uuid()] {
+        link.target = .Some(handle_for(mut b, space.key, invalid))
+        assert (try backend_insert(mut b, .InsertLink, handle, 1, std.json.encode(link))) is .Err(_)
+    }
+    assert db_rows(space.db, source.id)? == rows
+    link.target = .Some(target)
+    let result = backend_insert(mut b, .InsertLink, handle, 1, std.json.encode(link))?
+    let .Ok(receipt) = try std.json.decode<InsertResult>(result) else { fail invalid_entry() }
+    assert receipt.selected == handle && receipt.trailing_space
+    let parts = db_rows(space.db, source.id)?[0].content
+    assert parts[0].text == .Some("🌱 ") && parts[1].file_id == .Some(doc.id.clone()) && parts[2].text == .Some(" ")
+    assert parts.len() == 4 && parts[3].text == .Some("끝") && parts[3].href == .Some(url.clone())
+    assert parts[1].name == .Some("")
+    let reopened = desktop_document_from_db(space.db, source.id, db_revision(space.db, source.id)?)?
+    let .Some(saved) = document_input(receipt.body) else { fail invalid_entry() }
+    assert link_at(saved, 2) == url && link_at(saved, 3).is_empty() && link_at(saved, 4).is_empty() && link_at(saved, 5) == url
+    assert saved.saved.runs.lookup(1) == reopened.runs.lookup(1)
+    assert select_input(mut saved, caret_at(5))
+    assert input_event(mut saved, .Mark, 1, 0, u64.MAX, 0, "ㅎ")
+    assert input_event(mut saved, .Insert, 0, 0, u64.MAX, 0, "한글")
+    assert saved.saved.tree.rows[0].text == "🌱 \u{e000} 한글끝"
+    assert link_at(saved, 5).is_empty() && link_at(saved, 6).is_empty() && link_at(saved, 7) == url
+    let hidden = document_token_labels(mut reopened, [], Map.new<str, u64>())
+    assert hidden.len() == 1 && hidden[0].name == "문서" && hidden[0].target == 0
+    let visible = document_token_labels(mut reopened, [doc.clone()], Map.new<str, u64>())
+    assert visible.len() == 1 && visible[0].name == "자료"
+    let _ = db_save(space, SaveRequest { id: doc.id.clone(), revision: 1, rows: [workspace_text("수정")] })?
+    assert backend_entry(b, space, target)?.name == "자료"
+    link.start = 0
+    link.target = .Some(handle_for(mut b, space.key, file.id))
+    assert (try backend_insert(mut b, .InsertLink, handle, 2, std.json.encode(link))) is .Err(_)
+    link.mention = .Some("@파일")
+    let file_result = backend_insert(mut b, .InsertLink, handle, 2, std.json.encode(link))?
+    let .Ok(attached) = try std.json.decode<InsertResult>(file_result) else { fail invalid_entry() }
+    assert !attached.trailing_space
+    let chip = db_rows(space.db, source.id)?[1].content
+    assert chip.len() == 1 && chip[0].file_id == .Some(file.id.clone())
+    let new_page = InsertRequest { start: 0, len: 3, value: "계획", mention: .Some("@계획") }
+    let data = backend_insert(mut b, .NewPage, handle, 3, std.json.encode(new_page))?
+    let .Ok(page) = try std.json.decode<InsertResult>(data) else { fail invalid_entry() }
+    assert page.trailing_space
+    let created = uuid_for(b, page.selected)
+    let inserted = db_rows(space.db, source.id)?[2].content
+    assert inserted.len() == 2 && inserted[0].file_id == .Some(created.clone()) && inserted[1].text == .Some(" ")
+    check_blank_page(mut b, page.selected, "계획")?
+}
+
+test "mention links preserve independent titles, reject stale or private targets and create a page with a blank body" {
+    provide { Disk, SQLite, RankEntropy, Workers, ChannelStorage, Defaults } {
+        if (try check_mention_links()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

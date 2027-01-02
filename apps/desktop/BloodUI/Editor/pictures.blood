@@ -30,8 +30,7 @@ priv fn picture_spans(labels: Vec<InlineLabel>, column: u64, len: u64,
         let w = 0u64
         if label.image is .Some(image) { w = picture_size(image, width).0 }
         else if label.preferred != 0 {
-            let minimum = if label.kind == 1 { 23u64 } else { 48u64 }
-            w = std.num.min(width.to_u64(), std.num.clamp(label.preferred, minimum, 480u64))
+            w = std.num.min(width.to_u64(), std.num.clamp(label.preferred, 48u64, 480u64))
         } else { continue }
         result.push(measured_index(expanded, label.at - column))
         result.push(w)
@@ -82,17 +81,4 @@ priv fn draw_file_caption(mut out: Vec<Draw>, label: InlineLabel, x: f64, bottom
             color: INK, size: 13.0, face: 14, body: true
         })
     }
-}
-
-priv fn draw_page_link(mut out: Vec<Draw>, label: InlineLabel, x: f64, bottom: f64, width: f64) {
-    if width < 16.0 { return }
-    out.push(Draw {
-        rect: area(x, bottom - 20.0, 16.0, 16.0), symbol: label.icon.clone(), color: ACCENT, body: true
-    })
-    if width <= 21.0 { return }
-    out.push(Draw {
-        rect: area(x + 21.0, bottom - 6.0, width - 21.0, 0.0), text: label.title.clone(),
-        color: ACCENT, size: 17.0, face: 14, body: true
-    })
-    out.push(Draw { rect: area(x + 21.0, bottom - 4.0, width - 21.0, 1.0), color: ACCENT, body: true })
 }

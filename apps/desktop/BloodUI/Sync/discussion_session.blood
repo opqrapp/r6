@@ -10,6 +10,7 @@ priv struct DiscussionAction {
     ranges: Vec<CommentRange> = []
     revision: i64 = 0
     pick: Option<MentionPick> = .None
+    body_mention: Option<Span> = .None
 }
 
 priv struct AgentSession {

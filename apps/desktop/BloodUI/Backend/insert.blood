@@ -1,25 +1,43 @@
 namespace outline
 
-priv fn new_link_page(space: Workspace, source: WorkspaceEntry, title: str, replaced: str)
+priv fn new_link_page(space: Workspace, source: WorkspaceEntry, title: str, replaced: str, mention: bool)
     -> WorkspaceEntry needs { SQLite, Disk, RankEntropy } fails { Issue } {
     require_write(space, true)?
-    let invalid = std.text.grapheme_count(title) > 255 || !"/page".starts_with(std.text.lower(replaced))
+    let invalid = std.text.grapheme_count(title) > 255
+    if mention {
+        if !replaced.starts_with("@") || replaced[1..replaced.len()].trim() != title { fail invalid_rows() }
+    } else if !"/page".starts_with(std.text.lower(replaced)) { fail invalid_rows() }
     for c in title.chars() {
         if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { invalid = true }
     }
-    if invalid { fail Issue { message: "페이지 제목 또는 /page 위치를 다시 확인하세요." } }
-    check_destination(db_explorer_entries(space)?, title, source.parent, "")?
+    if invalid { fail Issue { message: "페이지 제목을 다시 확인하세요." } }
+    let entries = db_explorer_entries(space)?
+    check_destination(entries, title, source.parent, "")?
+    if mention {
+        let key = std.text.lower(title)
+        for item in entries {
+            if mention_target_allowed(source, item) && std.text.lower(item.name) == key {
+                fail Issue { message: "같은 이름의 페이지나 파일이 있어요. 다시 선택하세요." }
+            }
+        }
+    }
     let personal = source.personal || source.draft
     WorkspaceEntry { id: uuid(), name: title.clone(), parent: if personal { .None } else { source.parent.clone() },
                      kind: "document", revision: 1, personal }
 }
 
-priv fn insert_document_part(mut doc: DesktopDocument, row: u64, span: Span, part: StoredPart)
+priv fn mention_target_allowed(source: WorkspaceEntry, item: WorkspaceEntry) -> bool {
+    if item.kind != "document" && item.kind != "file" { return false }
+    source.personal || source.draft || (!item.personal && !item.draft)
+}
+
+priv fn insert_document_part(mut doc: DesktopDocument, row: u64, span: Span, part: StoredPart, trailing_space: bool)
     -> WorkspaceRow fails { Issue } {
     let .Some(index) = row_index(doc.tree, row) else { fail invalid_rows() }
     let .Some(key) = doc.ids.lookup(row) else { fail invalid_rows() }
     let text = doc.tree.rows[index].text.clone()
     let token = insert_symbols(mut doc.symbols, [part.clone()])?
+    if trailing_space { token.push(" ") }
     let updated = splice(text, span, token)
     let runs = remap_styles(doc.runs.lookup(row) ?? [], text, updated, span)
     doc.tree.rows[index].text = move updated
@@ -41,25 +59,40 @@ priv fn backend_insert(mut b: Backend, op: StoreOp, handle: u64, row: u64, data:
     let span = Span { start: input.start, len: input.len }
     let text = doc.tree.rows[index].text.clone()
     let .Some((start,end)) = byte_span(text, span) else { fail invalid_rows() }
+    if input.mention is .Some(raw) {
+        if !raw.starts_with("@") || text[start..end] != raw || !space.grant.is_empty() { fail invalid_rows() }
+    } else if input.target.is_some() { fail invalid_rows() }
     let page: Option<WorkspaceEntry> = .None
     let selected = handle
+    let trailing_space = op == .NewPage
     let part = if op == .NewPage {
-        let created = new_link_page(space, source, input.value, text[start..end])?
+        if input.target.is_some() { fail invalid_rows() }
+        let created = new_link_page(space, source, input.value, text[start..end], input.mention.is_some())?
         selected = handle_for(mut b, space.key, created.id)
         page = .Some(created.clone())
-        StoredPart { kind: "link", file_id: .Some(created.id.clone()) }
+        StoredPart { kind: "link", file_id: .Some(created.id.clone()), name: .Some("") }
+    } else if input.mention.is_some() {
+        let .Some(target) = input.target else { fail invalid_entry() }
+        let item = backend_entry(b, space, target)?
+        if !mention_target_allowed(source, item) { fail invalid_entry() }
+        // Readers of the source may not have access to the target document.
+        trailing_space = item.kind == "document"
+        let name = if item.kind == "document" { "" } else { item.name.clone() }
+        StoredPart { kind: "link", file_id: .Some(item.id.clone()), name: .Some(name) }
     } else {
         let _ = check_path(app_paths()?, input.value, "Outlines")?
         import_attachment(store, input.value)?
     }
-    let updated = insert_document_part(mut doc, row, span, part)?
+    // Replace one existing separator too, so it cannot carry a surrounding hyperlink.
+    if trailing_space && text[end..text.len()].starts_with(" ") { span.len += 1 }
+    let updated = insert_document_part(mut doc, row, span, part, trailing_space)?
     doc.revision = db_save(store, SaveRequest { id: source.id.clone(), revision: doc.revision,
                                                 rows: [updated], partial: true, page })?
     let body = document_body(doc)
     b.documents.insert(handle, move doc)
     if source.personal || source.draft { private_wake(mut b) }
     let catalog = backend_catalog(mut b, selected)?
-    std.json.encode(InsertResult { body, catalog, selected })
+    std.json.encode(InsertResult { body, catalog, selected, trailing_space })
 }
 
 priv fn backend_branch(mut b: Backend, handle: u64, target: u64, value: str, copy: bool)

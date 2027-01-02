@@ -1,0 +1,169 @@
+namespace outline
+
+test "body mention link keeps surrounding text and a single undo restores the typed title" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["🌿 @읽을 책 뒤"], 8)
+        let span = Span { start: 3, len: 5 }
+        let choice = MentionChoice { kind: .Document, id: 3, name: "읽을 책" }
+        let query = InsertRequest { start: 3, len: 5, value: "", mention: .Some("@읽을 책"), target: .Some(3) }
+        expect_store(.InsertLink, 2, .Value(1), std.json.encode(query))
+        let body = document_data(ready_input("🌿 \u{e000} 뒤"))
+        reply_store(std.json.encode(InsertResult { body, catalog: std.json.encode(app.shell.catalog), selected: 2, trailing_space: true }))
+        expect_store(.AttachmentLabels, 2, .None, "")
+        reply_store(r#"[{"scalar":57344,"name":"읽을 책","kind":1,"target":3}]"#)
+        assert apply_mention(mut app, choice, span, .Insert)
+        assert StoreScript.finish() == 0 && app.shell.catalog.selected == 2
+        assert app.docs[1].input.base.text == "🌿 \u{e000} 뒤"
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+        assert !dirty(app) && app.docs[1].tokens[0].target == 3
+        assert input_event(mut app.docs[1].input, .Undo, 0, 0, 0, 0, "")
+        assert app.docs[1].input.base.text == "🌿 @읽을 책 뒤"
+        assert input_event(mut app.docs[1].input, .Redo, 0, 0, 0, 0, "")
+        assert app.docs[1].input.base.text == "🌿 \u{e000} 뒤"
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+    }
+}
+
+test "body mention creation keeps the query after a failed write" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["@봄 여행"], 5)
+        let span = Span { start: 0, len: 5 }
+        let choice = MentionChoice { kind: .Create, name: "봄 여행" }
+        let query = InsertRequest { start: 0, len: 5, value: "봄 여행", mention: .Some("@봄 여행") }
+        expect_store(.NewPage, 2, .Value(1), std.json.encode(query))
+        reply_store("이름 중복", true)
+        assert !apply_mention(mut app, choice, span, .Insert)
+        assert app.shell.message == "이름 중복" && StoreScript.finish() == 0
+        assert app.docs[1].input.base.text == "@봄 여행" && app.docs[1].input.saved.selection.span == caret_at(5)
+    }
+}
+
+test "body mention name only never posts and stale recipients cannot be assigned" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["행 @mi"], 5)
+        let pick = MentionPick { member: MentionPerson { userID: "1", email: "min@example.org" }, token: "@min" }
+        app.mention_directory = BodyDirectory { document: 2, people: [pick] }
+        let choice = body_mention_people(app)[0].clone()
+        let span = Span { start: 2, len: 3 }
+        assert apply_mention(mut app, choice, span, .Insert)
+        assert app.docs[1].input.base.text == "행 @min" && app.shell.field == .Idle
+        app.mention_directory.people.clear()
+        assert !apply_mention(mut app, choice, Span { start: 2, len: 4 }, .Activate)
+    }
+}
+
+priv fn pending_page_choice() -> Editor needs { Store, StoreScript, GlyphMeasure } {
+    let app = undo_editor([""], 0)
+    type_mention(mut app, "@")
+    type_mention(mut app, "봄 여행")
+    app.docs[1].saved = app.docs[1].input.version
+    let query = InsertRequest { start: 0, len: 5, value: "봄 여행", mention: .Some("@봄 여행") }
+    expect_store(.NewPage, 2, .Value(1), std.json.encode(query))
+    let catalog = app.shell.catalog.clone()
+    catalog.selected = 5
+    catalog.entries.push(Entry { id: 5, name: "봄 여행", parent: 1, kind: 1 })
+    let source = document_data(ready_input("\u{e000} "))
+    reply_store(std.json.encode(InsertResult { body: source, catalog: std.json.encode(catalog), selected: 5, trailing_space: true }))
+    expect_store(.AttachmentLabels, 2, .None, "")
+    reply_store(r#"[{"scalar":57344,"name":"봄 여행","kind":1,"target":5}]"#)
+    app
+}
+
+test "body mention return creates the unmatched title and continues in the source" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pending_page_choice()
+        let tab = current_tab(app.shell)
+        assert dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert StoreScript.finish() == 0 && !mention_active(app)
+        assert app.shell.catalog.selected == 2 && current_tab(app.shell) == tab
+        assert app.docs[1].tokens[0].target == 5 && app.docs[1].input.saved.selection.span == caret_at(2)
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㄱ")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "계")
+        type_mention(mut app, "계속")
+        assert link_at(app.docs[1].input, 2).is_empty()
+        assert body(app) == "\u{e000} 계속"
+    }
+}
+
+test "body mention return inserts an existing page without opening it" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor([""], 0)
+        type_mention(mut app, "@")
+        type_mention(mut app, "읽을 책")
+        app.docs[1].saved = app.docs[1].input.version
+        let query = InsertRequest { start: 0, len: 5, value: "", mention: .Some("@읽을 책"), target: .Some(3) }
+        expect_store(.InsertLink, 2, .Value(1), std.json.encode(query))
+        let source = document_data(ready_input("\u{e000} "))
+        reply_store(std.json.encode(InsertResult { body: source, catalog: std.json.encode(app.shell.catalog), selected: 2, trailing_space: true }))
+        expect_store(.AttachmentLabels, 2, .None, "")
+        reply_store(r#"[{"scalar":57344,"name":"읽을 책","kind":1,"target":3}]"#)
+        assert dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert StoreScript.finish() == 0 && app.shell.catalog.selected == 2
+        assert app.docs[1].tokens[0].target == 3 && body(app) == "\u{e000} "
+    }
+}
+
+test "body mention click opens the new page and back resumes after the link" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pending_page_choice()
+        let assert .Some(frame) = mention_frame(app)
+        let part = frame.parts[0]
+        expect_store(.OpenDocument, 5, .AllowSection, "")
+        reply_store(document_data(undo_editor([""], 0).docs[1].input))
+        expect_store(.AttachmentLabels, 5, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[2,5]")
+        expect_store(.LoadPreferences, 0, .None, "")
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, marker_event(op, 0, part.x + 5.0, part.y + 5.0), "")
+        }
+        assert app.shell.catalog.selected == 5 && body(app).is_empty()
+        assert app.docs[app.active].input.saved.selection.span == caret_at(0)
+        assert StoreScript.finish() == 0
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert navigate_command(mut app, .NavigateBack)
+        assert StoreScript.finish() == 0
+        assert app.shell.catalog.selected == 2 && app.docs[app.active].input.saved.selection.span == caret_at(2)
+    }
+}
+
+test "body mention preserves zoom, folds and completion filtering while editing the projected row" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["바깥의 긴 문장", "줌", "접힘", "숨은 자식", "대기", "완료", "앞 @책 뒤"], 0)
+        let s = app.docs[1].input.clone()
+        for i in 2..7 { s.saved.tree.rows[i].depth = if i == 3 { 2 } else { 1 } }
+        s.saved.tree.rows[4].style = 10
+        s.saved.tree.rows[5].style = 10
+        s.saved.focus = 2
+        s.saved.folded = [3]
+        s.saved.hide_completed = true
+        s.saved.waiting_rows = [5]
+        s.base = project_waiting(s.saved.tree, [3], 2, true, [5])
+        assert s.base.text == "줌\n접힘\n대기\n앞 @책 뒤"
+        let span = Span { start: s.base.lines[3].start + 2, len: 2 }
+        s.saved.selection = Selection { span: caret_at(span.start + span.len) }
+        app.docs[1].input = s.clone()
+        s.saved.tree.rows[6].text = "앞 \u{e000} 뒤"
+        let query = InsertRequest { start: 2, len: 2, value: "", mention: .Some("@책"), target: .Some(3) }
+        expect_store(.InsertLink, 2, .Value(7), std.json.encode(query))
+        reply_store(std.json.encode(InsertResult {
+            body: document_data(s), catalog: std.json.encode(app.shell.catalog), selected: 2, trailing_space: true
+        }))
+        expect_store(.AttachmentLabels, 2, .None, "")
+        reply_store(r#"[{"scalar":57344,"name":"책","kind":1,"target":3}]"#)
+        let choice = MentionChoice { kind: .Document, id: 3, name: "책" }
+        assert apply_mention(mut app, choice, span, .Insert)
+        assert StoreScript.finish() == 0
+        let updated: view Input = app.docs[1].input
+        assert updated.saved.focus == 2 && updated.saved.folded == [3]
+        assert updated.saved.hide_completed && updated.saved.waiting_rows == [5]
+        assert updated.base.text == "줌\n접힘\n대기\n앞 \u{e000} 뒤"
+        assert updated.saved.selection.span == caret_at(span.start + 2)
+        assert updated.base.lines[line_at(updated.base, updated.saved.selection.span.start)].id == 7
+    }
+}

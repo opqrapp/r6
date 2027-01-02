@@ -56,6 +56,7 @@ typedef NS_ENUM(uint64_t, HGStoreOp) {
     HGStoreRemovePin = 72,
     HGStoreToggleFavorite = 73,
     HGStoreMovePin = 74,
+    HGStoreMentionPeople = 75,
     HGStoreSetDisplayName = 287,
     HGStoreRefreshPicture = 288,
     HGStoreFindResult = 510,

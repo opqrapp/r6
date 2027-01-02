@@ -1,0 +1,174 @@
+namespace outline
+
+priv struct MentionMenu {
+    box: Box
+    metrics: PaneMenuMetrics
+    offset: u64
+    count: u64
+}
+
+priv fn mention_menu(app: Editor, m: BodyMention, total: u64) -> Option<MentionMenu> {
+    let bounds = app.bounds
+    let end = active_end(current_selection(app.docs[app.active].input))
+    let caret = caret_box(app.layout, end)
+    let y = caret.y - app.scroll
+    if total == 0 || y + caret.h <= 0.0 || y >= bounds.h || bounds.w < 110.0 { return .None }
+    let metrics = pane_menu_metrics(app.shell.theme.style, app.shell.theme.spacing)
+    let width = std.f64.min(pane_default_width(app.shell.theme.style, false), bounds.w - 8.0)
+    let left = std.f64.clamp(caret.x, 4.0, bounds.w - width - 4.0)
+    let below = bounds.h - y - caret.h
+    let room = std.f64.max(below, y) - 7.0 - 2.0 * metrics.y
+    if room < metrics.row { return .None }
+    let count = std.num.min(total, std.num.min(7, (room / metrics.row).to_u64()))
+    let height = count.to_f64() * metrics.row + 2.0 * metrics.y
+    let top = if below >= height + 7.0 { y + caret.h + 3.0 } else { y - height - 3.0 }
+    let box = area(bounds.x + left, bounds.y + top, width, height)
+    .Some(MentionMenu { box, metrics, count, offset: std.num.min(m.offset, total - count) })
+}
+
+priv fn mention_row(mut f: ShellFrame, s: Shell, r: Box, c: MentionChoice, selected: bool, enabled: bool) {
+    let person = c.kind == .Person || c.kind == .AI
+    let label = if c.kind == .Create { "새 페이지 만들기" } else { c.name.clone() }
+    let icon = match c.kind {
+        .Document => "doc.text"
+        .File => "doc"
+        .Create => "plus"
+        .Person | .AI => "person"
+    }
+    let detail = c.detail.clone()
+    if (c.kind == .Document || c.kind == .File) && detail.is_empty() && entry_index(s.catalog, c.id) is .Some(i) {
+        let parent = s.catalog.entries[i].parent
+        if parent != 0 { detail = pane_path_label(s, parent) }
+    }
+    let active = selected || over_control(f, r)
+    let face = deskui.menu_item_face(f.style, if active { .Hover } else { .Idle })
+    let ink = view_tone(face.ink)
+    if f.style == .Figma {
+        if active { fill_shell(mut f, r, ui3_menu_active(f.contrast), face.radius.to_f64()) }
+        ink = UI3_MENU_INK
+    } else { draw_face(mut f, r, face) }
+    let note = if active || f.contrast { ink } else if f.style == .Figma { UI3_MENU_NOTE } else { SECONDARY }
+    let size = f.style.font_size().to_f64()
+    symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), icon, 14.0, ink)
+    let width = if person { std.f64.min(54.0, r.w * 0.45) } else { 0.0 }
+    let name = area(r.x, r.y, r.w - width, r.h)
+    let available = name.w - PANE_ITEM_LEAD - 9.0
+    let trail = if detail.is_empty() || available < 72.0 { 0.0 } else { available * 0.45 }
+    let start = name.x + PANE_ITEM_LEAD
+    caption(mut f, area(start, r.y, available - trail, r.h), label, size, ink, false, false, .Some(.MenuTitle))
+    if trail > 0.0 {
+        let rect = area(start + available - trail + 5.0, r.y, trail - 5.0, r.h)
+        caption_face(mut f, rect, detail, size, note, caption_weight(f.style, false), false, false, true)
+    }
+    let key = value_arg(mention_identity(c))
+    let title = if detail.is_empty() { label } else { "$label $detail" }
+    if person {
+        part(mut f, Hit { rect: name, op: .ChooseMention, a: key }, title, BUTTON, selected, enabled)
+        let end = area(r.x + name.w, r.y, width, r.h)
+        let action = if c.kind == .AI { "AI 요청" } else { "할당" }
+        caption(mut f, end, action, size, ink, false, true)
+        title = "$title $action"
+    }
+    let target = if person { area(r.x + name.w, r.y, width, r.h) } else { r }
+    let hit = Hit { rect: target, op: .ChooseMention, a: key, b: .ControlActivate }
+    part(mut f, hit, title, BUTTON, selected, enabled)
+}
+
+priv fn mention_frame(app: Editor) -> Option<ShellFrame> {
+    let .Some(m) = app.mention else { return .None }
+    let span = mention_span(app)?
+    let choices = body_mention_choices(app, span)
+    let menu = mention_menu(app, m, choices.len())?
+    let f = control_frame(app.shell)
+    f.group = PAGE_CHOICE
+    popover_surface(mut f, menu.box, 12.0, if f.style == .Figma { UI3_MENU_SURFACE } else { POPOVER })
+    f.group = ui.key("mention").index(current_tab(app.shell)).index(m.document).index(m.version).index(m.start).bits
+    let selected = selected_mention(app.docs[app.active].input, span, m, choices)
+    let enabled = app.docs[app.active].input.mark.is_none()
+    let metrics = menu.metrics
+    let box = area(menu.box.x + metrics.x, menu.box.y + metrics.y, menu.box.w - 2.0 * metrics.x, menu.box.h - 2.0 * metrics.y)
+    for j in 0..menu.count {
+        let i = menu.offset + j
+        let row = area(box.x, box.y + j.to_f64() * metrics.row, box.w, metrics.row)
+        mention_row(mut f, app.shell, row, choices[i], selected == .Some(i), enabled)
+    }
+    show_focus(mut f, app.shell.controls)
+    for draw in mut f.draws { draw.floating = true }
+    .Some(move f)
+}
+
+priv fn mention_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    let .Some(frame) = mention_frame(app) else { return false }
+    if focus_index(frame.parts, stop_for(p)).is_none() { return false }
+    let .Some(span) = mention_span(app) else { return false }
+    let choices = body_mention_choices(app, span)
+    for choice in choices {
+        if value_arg(mention_identity(choice)) != p.a { continue }
+        app.mention = .None
+        return apply_mention(mut app, choice, span, if p.b == .ControlActivate { .Activate } else { .Insert })
+    }
+    false
+}
+
+priv fn mention_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if e.op == .Focus && e.arg != .Focused { app.mention = .None; return .None }
+    if e.op == .MouseDown && app.docs[app.active].input.mark.is_some() &&
+       mention_frame(app) is .Some(frame) && part_at(frame.parts, e.x, e.y) is .Some(index) {
+        // Clicking a live Hangul result commits the syllable. Only capture
+        // the press if the same target remains under the pointer afterwards.
+        let .Some(before) = mention_span(app) else { return .Some(true) }
+        if !finish_active(mut app) { return .Some(true) }
+        track_mention(mut app, .Some(before.start))
+        reflow(mut app)
+        let .Some(after) = page_hit(app, e.x, e.y) else { return .Some(true) }
+        let pressed: view Part = frame.parts[index]
+        if pressed.a != after.a || pressed.b != after.b { return .Some(true) }
+    }
+    if e.op == .MouseDown || e.op == .ContextMenu {
+        if page_hit(app, e.x, e.y).is_none() { app.mention = .None }
+        return .None
+    }
+    let step = vertical_move(e) && e.option != .ExtendSelection
+    let submit = (e.op == .Newline && e.arg == .None) || (e.op == .Tab && e.arg != .BackTab)
+    if !step && !submit && e.op != .Cancel && e.op != .Scroll { return .None }
+    let span = mention_span(app)?
+    if app.docs[app.active].input.mark.is_some() {
+        if e.op == .Cancel || e.op == .Scroll { return .None }
+        if !finish_active(mut app) { return .Some(false) }
+        track_mention(mut app, .Some(span.start))
+        reflow(mut app)
+        reveal(mut app)
+        return .Some(true)
+    }
+    if e.op == .Cancel { app.mention = .None; return .Some(true) }
+    let .Some(m) = app.mention else { return .None }
+    let choices = body_mention_choices(app, span)
+    let total = choices.len()
+    let menu = mention_menu(app, m, total)?
+    if e.op == .Scroll {
+        if !within(menu.box, e.x, e.b.to_f64()) { return .None }
+        let amount = std.f64.clamp(std.f64.abs(e.y) / menu.metrics.row, 1.0, 7.0).to_u64()
+        let offset = if e.y < 0.0 { std.num.min(total - menu.count, menu.offset + amount) }
+                     else { menu.offset - std.num.min(menu.offset, amount) }
+        app.mention = .Some(BodyMention { offset, selected: .None, ..m })
+        return .Some(true)
+    }
+    let active = selected_mention(app.docs[app.active].input, span, m, choices)
+    if step {
+        let down = e.arg == .VisualDown
+        let index = if active is .Some(i) {
+            if down { (i + 1) % total } else if i == 0 { total - 1 } else { i - 1 }
+        } else if down { menu.offset } else { total - 1 }
+        let offset = if index >= menu.offset + menu.count { index + 1 - menu.count }
+                     else { std.num.min(menu.offset, index) }
+        let selected = mention_identity(choices[index])
+        app.mention = .Some(BodyMention { offset, selected: .Some(selected), ..m })
+        return .Some(true)
+    }
+    let .Some(i) = active else { return .None }
+    if e.op == .Tab && choices[i].kind == .Create { return .Some(true) }
+    app.mention = .None
+    let person = choices[i].kind == .Person || choices[i].kind == .AI
+    let action: MentionAction = if person && e.op == .Newline { .Activate } else { .Insert }
+    .Some(apply_mention(mut app, choices[i], span, action))
+}

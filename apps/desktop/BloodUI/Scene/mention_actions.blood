@@ -1,0 +1,92 @@
+namespace outline
+
+priv struct BodyDirectory {
+    document: u64 = 0
+    people: Vec<MentionPick> = []
+}
+
+priv fn load_mention_people(mut app: Editor) needs { Store } {
+    app.mention_directory = BodyDirectory {}
+    if !app.shell.catalog.synced || app.active == 0 || !app.writable { return }
+    let document = app.docs[app.active].id
+    let (ok, data) = request(.MentionPeople, document, .None, "")
+    if !ok { return }
+    let .Ok(people) = try std.json.decode<Vec<MentionPick>>(data) else { return }
+    app.mention_directory = BodyDirectory { document, people }
+}
+
+priv fn body_mention_people(app: Editor) -> Vec<MentionChoice> {
+    let choices = Vec.new<MentionChoice>()
+    if app.active == 0 || app.mention_directory.document != app.docs[app.active].id { return choices }
+    for pick in app.mention_directory.people {
+        let agent = pick.member.agentRevision.is_some()
+        choices.push(MentionChoice {
+            kind: if agent { .AI } else { .Person }, name: pick.token.clone(),
+            key: std.json.encode(pick), detail: pick.member.email.clone()
+        })
+    }
+    choices
+}
+
+@derive(Copy, Eq)
+priv enum MentionAction { Insert, Activate }
+
+priv fn apply_person(mut app: Editor, choice: MentionChoice, span: Span, action: MentionAction)
+    -> bool needs { Store, GlyphMeasure } {
+    let i = app.active
+    let id = app.docs[i].id
+    if app.mention_directory.document != id { return false }
+    let .Ok(pick) = try std.json.decode<MentionPick>(choice.key) else { return false }
+    let agent = pick.member.agentRevision.is_some()
+    if !app.mention_directory.people.contains(pick) || pick.token != choice.name ||
+       agent != (choice.kind == .AI) { return false }
+    if !insert_input(mut app.docs[i].input, pick.token, span) { return false }
+    reflow(mut app)
+    reveal(mut app)
+    if action == .Insert { return true }
+    let line = app.docs[i].input.base.lines[line_at(app.docs[i].input.base, span.start)]
+    let range = CommentRange { row: line.id, start: span.start - line.start, len: units(pick.token) }
+    if !save_all(mut app) { return false }
+    let query = std.json.encode(BodyMentionRequest { pick, range })
+    let (ok, reply) = request(.MentionPeople, id, .None, query)
+    if !ok { app.shell.message = move reply; return false }
+    if !agent {
+        app.shell.message = "${choice.name}에게 할당했습니다."
+        return true
+    }
+    let .Ok(key) = try std.json.decode<u64>(reply) else { return false }
+    if key == 0 { return false }
+    app.shell.sidebar = 7
+    app.shell.rows.clear()
+    start_prompt(mut app.shell, .AddComment, key, "${choice.name}에게 요청", "")
+    app.docs[0].input = field_input("")
+    app.docs[0].offset = 0.0
+    reflow(mut app)
+    true
+}
+
+priv fn apply_mention(mut app: Editor, choice: MentionChoice, span: Span, action: MentionAction)
+    -> bool needs { Store, GlyphMeasure } {
+    let i = app.active
+    if i == 0 || !app.writable || app.shell.file || app.docs[i].conflict ||
+       app.docs[i].id != app.shell.catalog.selected || app.docs[i].input.mark.is_some() ||
+       app.docs[i].input.saved.selection.span != caret_at(span.start + span.len) { return false }
+    let .Some((a, b)) = page_bytes(app.docs[i].input.base, span) else { return false }
+    let token = app.docs[i].input.base.text[a..b].clone()
+    if !token.starts_with("@") { return false }
+    close_undo_groups(mut app)
+    pin_preview(mut app.shell, current_tab(app.shell))
+    if choice.kind == .Person || choice.kind == .AI {
+        return apply_person(mut app, choice, span, action)
+    }
+    let create = choice.kind == .Create
+    let target: Option<u64> = if create { .None } else { .Some(choice.id) }
+    let title = if create { token[1..token.len()].trim().clone() } else { "" }
+    let .Some(selected) = store_reference(mut app, create, title, span, .Some(move token), target) else { return false }
+    reflow(mut app)
+    reveal(mut app)
+    if action == .Insert { return true }
+    navigation_departure(mut app)
+    let destination = if create { selected } else { choice.id }
+    invoke(mut app, .OpenDocument, value_arg(destination), .None, "")
+}

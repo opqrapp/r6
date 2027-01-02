@@ -63,6 +63,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGOpening = 97,
     HGRestoreRefresh = 98,
     HGInvitationReady = 99,
+    HGMentionActive = 100,
 };
 
 typedef NS_ENUM(uint64_t, HGQuitState) {

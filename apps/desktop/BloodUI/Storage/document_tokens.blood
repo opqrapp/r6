@@ -119,6 +119,7 @@ priv fn document_token_labels(mut doc: DesktopDocument, entries: Vec<WorkspaceEn
             let part: view StoredPart = doc.symbols.parts[part_index]
             let kind = if part.kind == "link" { 1u64 } else if part.kind == "text" { 4u64 } else { 3u64 }
             let name = part.text.clone() ?? part.name.clone() ?? "첨부"
+            if part.kind == "link" && name.is_empty() { name = "문서" }
             let target = 0u64
             if part.file_id is .Some(link) && index.lookup(link) is .Some(i) {
                 if entries[i].kind == "file" { kind = 2 }

@@ -1,0 +1,78 @@
+namespace outline
+
+test "link edits keep one destination across face boundaries during Hangul composition" {
+    let s = ready_input("닷빔 소개 하게 되었습니다.")
+    let href = "https://example.org"
+    let length = units(s.base.text) - 1
+    assert select_input(mut s, Span { start: 0, len: length })
+    assert inline_command(mut s, .WebLink, href)
+    assert select_input(mut s, Span { start: 0, len: 6 })
+    assert inline_command(mut s, .Bold, "")
+    assert mark_input(mut s, "ㅅ", caret_at(1), caret_at(6))
+    assert mark_input(mut s, "소", caret_at(1), caret_at(u64.MAX))
+    let assert .Some(mark) = s.mark
+    let preview = transfer_runs(s, mark.target, mark.page, mark.range.start + mark.range.len)
+    let assert .Some(runs) = preview.lookup(1)
+    assert runs.len() == 2 && runs[1].start == 6 && runs[1].href == href && runs[1].marks == 0
+    assert finish_mark(mut s)
+    assert insert_input(mut s, "개를 ", caret_at(u64.MAX))
+    assert s.base.text == "닷빔 소개 소개를 하게 되었습니다."
+    for i in 0..units(s.base.text) - 1 { assert link_at(s, i) == href }
+    assert link_at(s, units(s.base.text) - 1).is_empty()
+}
+
+test "link edits leave a page token independent inside a web link" {
+    let s = ready_input("앞뒤")
+    let href = "https://example.org"
+    assert select_input(mut s, Span { start: 0, len: 2 })
+    assert inline_command(mut s, .WebLink, href)
+    assert inline_command(mut s, .Bold, "")
+    let assert .Some(before) = s.saved.runs.lookup(1)
+    assert select_input(mut s, caret_at(1))
+    assert apply_attachment(mut s, "\u{e000}")
+    let assert .Some(after) = s.saved.runs.lookup(1)
+    assert after.len() == 2 && after[0].len == 1 && after[1].start == 2
+    assert remap_styles(before, "앞뒤", s.base.text, caret_at(1)) == after
+    assert link_at(s, 1).is_empty()
+    assert link_at(s, 0) == href && link_at(s, 2) == href
+}
+
+test "link edits stop at either edge of a manual link and leave Korean prose plain" {
+    let s = ready_input("닷빔 소개")
+    let href = "https://example.org"
+    assert select_input(mut s, Span { start: 0, len: 5 })
+    assert inline_command(mut s, .WebLink, href)
+    assert mark_input(mut s, "소", caret_at(1), caret_at(5))
+    assert insert_input(mut s, " 소개를 하게 되었습니다.", caret_at(u64.MAX))
+    assert s.base.text == "닷빔 소개 소개를 하게 되었습니다."
+    assert insert_input(mut s, "📎", caret_at(0))
+    let assert .Some(opened) = document_input(document_data(s))
+    let assert .Some(runs) = opened.saved.runs.lookup(1)
+    assert runs == [Run { start: 2, len: 5, marks: 0, href }]
+}
+
+test "link edits keep automatic addresses separate from adjacent page tokens and Hangul" {
+    let href = "https://example.org/소개"
+    let s = ready_input(href)
+    assert select_input(mut s, caret_at(units(href)))
+    assert apply_attachment(mut s, "\u{e000}")
+    assert mark_input(mut s, "소", caret_at(1), caret_at(u64.MAX))
+    assert finish_mark(mut s)
+    assert insert_input(mut s, "개를 하게 되었습니다.", caret_at(u64.MAX))
+    assert s.saved.runs.is_empty()
+    let links = automatic_links(s.base.text, [])
+    assert links == [Run { start: 0, len: units(href), marks: 0, href }]
+}
+
+test "link edits never join different destinations or a gap in the same destination" {
+    let href = "https://example.org"
+    let s = ready_input("첫둘 끝")
+    for pair in [(0u64, href.clone()), (1u64, "https://other.org"), (3u64, "https://other.org")] {
+        assert select_input(mut s, Span { start: pair.0, len: 1 })
+        assert inline_command(mut s, .WebLink, pair.1)
+    }
+    assert insert_input(mut s, "가", caret_at(1))
+    assert insert_input(mut s, "나", Span { start: 3, len: 1 })
+    assert link_at(s, 1).is_empty() && link_at(s, 3).is_empty()
+    assert link_at(s, 0) == href && link_at(s, 2) == "https://other.org" && link_at(s, 4) == link_at(s, 2)
+}

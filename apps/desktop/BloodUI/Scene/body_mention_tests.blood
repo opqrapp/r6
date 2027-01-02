@@ -1,0 +1,178 @@
+namespace outline
+
+priv fn type_mention(mut app: Editor, text: str) needs { Store, GlyphMeasure } {
+    assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), text)
+}
+
+test "body picker follows only a typed at sign and leaves ordinary returns alone" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["a"], 1)
+        type_mention(mut app, "@")
+        assert !mention_active(app)
+        assert dispatch(mut app, body_event(.Paste, 0, 0, u64.MAX), " @")
+        assert !mention_active(app)
+        type_mention(mut app, " ")
+        type_mention(mut app, "@")
+        assert mention_active(app)
+        let assert .Some(frame) = mention_frame(app)
+        assert !frame.parts[0].selected
+        assert dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert !mention_active(app) && body(app) == "a@ @ @\n"
+        type_mention(mut app, "@")
+        type_mention(mut app, "기록")
+        let assert .Some(create) = mention_frame(app)
+        assert create.parts.len() == 1 && create.parts[0].selected && create.parts[0].label == "새 페이지 만들기"
+        assert dispatch(mut app, body_event(.Tab, 0, 0, u64.MAX), "")
+        assert mention_active(app) && body(app).ends_with("@기록")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, u64.MAX), "")
+        assert !mention_active(app) && body(app).ends_with("@기록")
+    }
+}
+
+test "body picker respects Hangul composition and exact document and file titles" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["🌿 "], 3)
+        type_mention(mut app, "@")
+        type_mention(mut app, "읽을 ")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "책")
+        let assert .Some(frame) = mention_frame(app)
+        assert frame.parts.len() == 1 && !frame.parts[0].enabled && frame.parts[0].selected
+        assert dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert body(app) == "🌿 @읽을 책"
+        let assert .Some(span) = mention_span(app)
+        assert span == Span { start: 3, len: 5 }
+        let choices = body_mention_choices(app, span)
+        assert choices.len() == 1 && choices[0].kind == .Document && choices[0].id == 3
+        let other = undo_editor([""], 0)
+        type_mention(mut other, "@")
+        type_mention(mut other, "사진.PNG")
+        let assert .Some(file) = mention_span(other)
+        let assert .Some(file_frame) = mention_frame(other)
+        assert file_frame.parts[0].selected
+        let files = body_mention_choices(other, file)
+        assert files.len() == 1 && files[0].kind == .File && files[0].id == 4
+        other.shell.catalog.entries[3].personal = true
+        assert body_mention_choices(other, file)[0].kind == .Create
+    }
+}
+
+test "body picker separates name insertion from assignment and rejects a replaced recipient" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        type_mention(mut app, "@")
+        let pick = MentionPick { token: "@min", member: MentionPerson { email: "min@example.org", userID: "1" } }
+        app.mention_directory = BodyDirectory { document: 2, people: [pick.clone()] }
+        type_mention(mut app, "mi")
+        let assert .Some(frame) = mention_frame(app)
+        assert frame.parts.len() == 3 && frame.parts[1].label.ends_with("할당")
+        for button in frame.parts { assert !button.selected }
+        let first = frame.parts[0]
+        let x = first.x + 4.0
+        let y = first.y + 6.0
+        assert dispatch(mut app, marker_event(.MouseDown, 0, x, y), "")
+        app.mention_directory.people[0].member.userID = "2"
+        assert dispatch(mut app, marker_event(.MouseUp, 0, x, y), "")
+        assert body(app) == "@mi" && !mention_action(mut app, first)
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualUp), "")
+        let assert .Some(last) = mention_frame(app)
+        assert last.parts[2].selected
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualDown), "")
+        assert dispatch(mut app, body_event(.Tab, 0, 0, u64.MAX), "")
+        assert body(app) == "@min" && !mention_active(app)
+        type_mention(mut app, " ")
+        type_mention(mut app, "@")
+        app.mention_directory = BodyDirectory { document: 2, people: [pick] }
+        assert dispatch(mut app, body_event(.Mark, 2, 0, u64.MAX), "mi")
+        let assert .Some(next) = mention_frame(app)
+        let point = next.parts[0]
+        assert dispatch(mut app, marker_event(.MouseDown, 0, point.x + 2.0, point.y + 2.0), "")
+        assert dispatch(mut app, marker_event(.MouseUp, 0, point.x + 2.0, point.y + 2.0), "")
+        assert body(app) == "@min @min"
+    }
+}
+
+test "body picker excludes code and invalid names" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1].input.saved.tree.rows[0].style = CODE_STYLE
+        type_mention(mut app, "@")
+        assert !mention_active(app)
+        let other = undo_editor([""], 0)
+        type_mention(mut other, "@")
+        type_mention(mut other, "a/b")
+        assert mention_frame(other).is_none()
+        assert dispatch(mut other, body_event(.DeleteBackward, 2, 2, u64.MAX), "")
+        assert body(other) == "@a" && mention_frame(other).is_some()
+    }
+}
+
+test "body picker and selected recipient survive mirror window repaints but not a new tab" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        let other = mirror_window(mut app)
+        type_mention(mut app, "@")
+        let pick = MentionPick { token: "@min", member: MentionPerson { email: "min@example.org", userID: "1" } }
+        app.mention_directory = BodyDirectory { document: 2, people: [pick] }
+        assert show_window(mut app, other)
+        assert app.mention.is_none() && app.mention_directory.people.is_empty()
+        assert show_window(mut app, 0) && mention_active(app)
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualDown), "")
+        assert show_window(mut app, other) && show_window(mut app, 0)
+        let assert .Some(frame) = mention_frame(app)
+        assert frame.parts[0].selected && frame.parts[0].label.starts_with("@min")
+        assert dispatch(mut app, body_event(.Tab, 0, 0, u64.MAX), "")
+        assert body(app) == "@min"
+        type_mention(mut app, " ")
+        type_mention(mut app, "@")
+        assert mention_active(app)
+        let tab = Tab { id: app.shell.next_id, document: 2 }
+        app.shell.next_id += 1
+        let pane = app.shell.active
+        assert receive_tab(mut app.shell, tab, pane, 0)
+        reflow(mut app)
+        assert app.mention.is_none()
+    }
+}
+
+test "body picker ignores foreign tab titles for exact matches and page creation" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.shell.catalog.entries.push(Entry { id: 20, name: "읽을 책", kind: 1, parent: u64.MAX })
+        type_mention(mut app, "@")
+        type_mention(mut app, "읽을 책")
+        let assert .Some(span) = mention_span(app)
+        let local = body_mention_choices(app, span)
+        assert local.len() == 1 && local[0].kind == .Document && local[0].id == 3
+        app.shell.catalog.entries[2].name = "다른 제목"
+        let create = body_mention_choices(app, span)
+        assert create.len() == 1 && create[0].kind == .Create && create[0].name == "읽을 책"
+        app.shell.catalog.entries[0].parent = u64.MAX
+        assert !mention_active(app) && body_mention_choices(app, span).is_empty()
+    }
+}
+
+test "body picker uses theme menu metrics and selects a partial page match without a key hint" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        type_mention(mut app, "@")
+        type_mention(mut app, "오늘")
+        let styles: Vec<deskui.ThemeStyle> = [.Figma, .MacOS, .Desk]
+        for style in styles {
+            app.shell.theme.style = style
+            let metrics = pane_menu_metrics(style, app.shell.theme.spacing)
+            let assert .Some(frame) = mention_frame(app)
+            assert frame.parts.len() == 2 && frame.parts[0].selected && !frame.parts[1].selected
+            assert frame.parts[0].label == "오늘 할 일 기록" && frame.parts[1].label == "새 페이지 만들기"
+            assert frame.parts[0].h == metrics.row && frame.parts[1].y == frame.parts[0].y + metrics.row
+            assert frame.parts[0].w == pane_default_width(style, false) - 2.0 * metrics.x
+            for draw in frame.draws {
+                if draw.text.is_empty() { continue }
+                assert draw.text == "오늘 할 일" || draw.text == "기록" || draw.text == "새 페이지 만들기"
+                assert draw.size == style.font_size().to_f64()
+            }
+        }
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualDown), "")
+        let assert .Some(next) = mention_frame(app)
+        assert next.parts[1].selected && !next.parts[0].selected
+    }
+}

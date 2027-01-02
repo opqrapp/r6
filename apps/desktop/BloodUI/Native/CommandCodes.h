@@ -406,4 +406,5 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGFeedback = 989,
     HGLogs = 990,
     HGShareModal = 991,
+    HGChooseMention = 992,
 };

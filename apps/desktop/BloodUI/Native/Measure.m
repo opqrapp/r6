@@ -197,8 +197,22 @@ static CTFontRef measureFace(MeasurementFonts *set, double size, uint64_t face) 
     return set->fonts[face];
 }
 
-// CoreText places the placeholder and wraps it as a unit. Blood decides
-// both the requested width and the final line height.
+// A leading U+FEFF here is document content. Keep it away from the UTF-8
+// decoder's BOM position so all original UTF-16 offsets survive decoding.
+static NSString *documentString(const uint8_t *bytes, size_t length) {
+    if (length < 3 || bytes[0] != 0xef || bytes[1] != 0xbb || bytes[2] != 0xbf) {
+        return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    }
+    if (length >= INTPTR_MAX) return nil;
+    NSMutableData *data = [NSMutableData dataWithCapacity:length + 1];
+    [data appendBytes:" " length:1];
+    [data appendBytes:bytes length:length];
+    NSString *prefixed = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return [prefixed substringFromIndex:1];
+}
+
+// Images and link buttons occupy one measured placeholder each. Blood
+// decides both the requested width and the final line height.
 static CGFloat imageWidth(void *context) { return (CGFloat)(uintptr_t)context; }
 static CGFloat imageMetric(void *context) { (void)context; return 0; }
 static void imageRelease(void *context) { (void)context; }
@@ -206,16 +220,14 @@ static void imageRelease(void *context) { (void)context; }
 // Blood owns the typesetter only while measuring one non-empty paragraph.
 uint64_t hg_os_shape(uint64_t handle, const uint8_t *bytes, size_t count, double size, uint64_t face,
                      const uint64_t *spans, size_t spanCount,
-                     const uint64_t *images, size_t imageCount,
-                     const uint64_t *gaps, size_t gapCount, double indent) {
-    if (gapCount % 2 || (gapCount && !gaps) || !isfinite(indent) || indent < 0) return 0;
+                     const uint64_t *images, size_t imageCount, double indent) {
+    if (!isfinite(indent) || indent < 0) return 0;
     if (imageCount % 2 || (imageCount && !images)) return 0;
     MeasurementFonts *set = (MeasurementFonts *)(uintptr_t)handle;
     if (!set) return 0;
     if ((face > 4 && face != 12) || spanCount % 3 != 0 || (spanCount && !spans)) return 0;
     if (!bytes || count == 0 || count > INTPTR_MAX || !(size > 0)) return 0;
-    CFStringRef string = CFStringCreateWithBytes(NULL, bytes, (CFIndex)count,
-                                                kCFStringEncodingUTF8, false);
+    CFStringRef string = (__bridge_retained CFStringRef)documentString(bytes, count);
     if (!string) return 0;
     CTFontRef font = measureFace(set, size, face);
     CFDictionaryRef attributes = attribute(kCTFontAttributeName, font);
@@ -230,12 +242,6 @@ uint64_t hg_os_shape(uint64_t handle, const uint8_t *bytes, size_t count, double
         CTFontRef variant = measureFace(set, override == 4 ? size * 0.9 : size, override);
         CFAttributedStringSetAttribute(text, CFRangeMake((CFIndex)start, (CFIndex)len),
                                        kCTFontAttributeName, variant);
-    }
-    for (size_t i = 0; i < gapCount; i += 2) {
-        uint64_t offset = gaps[i], width = gaps[i + 1];
-        if (offset >= length || width < 16 || width > 30) goto cleanup;
-        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(string, (CFIndex)offset);
-        CFAttributedStringSetAttribute(text, cluster, kCTKernAttributeName, (__bridge CFNumberRef)@(width));
     }
     if (memchr(bytes, '\t', count)) {
         NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
@@ -291,28 +297,14 @@ void hg_os_release(uint64_t handle) {
     if (handle) CFRelease((CTTypesetterRef)handle);
 }
 
-// A leading U+FEFF here is document content. Keep it away from the UTF-8
-// decoder's BOM position so all original UTF-16 offsets survive decoding.
-static NSString *documentSearchString(const uint8_t *bytes, size_t length) {
-    if (length < 3 || bytes[0] != 0xef || bytes[1] != 0xbb || bytes[2] != 0xbf) {
-        return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-    }
-    if (length >= INTPTR_MAX) return nil;
-    NSMutableData *data = [NSMutableData dataWithCapacity:length + 1];
-    [data appendBytes:" " length:1];
-    [data appendBytes:bytes length:length];
-    NSString *prefixed = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    return [prefixed substringFromIndex:1];
-}
-
 // NSString returns offsets in the original UTF-16 string, including when a
 // decomposed syllable matches a composed query. Report required buffer slots.
 uint64_t hg_os_document_ranges(const uint8_t *bytes, size_t n, const uint8_t *term, size_t m,
                                uint64_t resume, uint64_t *ranges, size_t capacity) {
     if (!bytes || !term || !ranges || !n || !m || n > INTPTR_MAX || m > INTPTR_MAX) return 0;
     @autoreleasepool {
-        NSString *text = documentSearchString(bytes, n);
-        NSString *query = documentSearchString(term, m);
+        NSString *text = documentString(bytes, n);
+        NSString *query = documentString(term, m);
         if (!text || !query) return 0;
         NSUInteger start = 0;
         NSUInteger previousEnd = 0;

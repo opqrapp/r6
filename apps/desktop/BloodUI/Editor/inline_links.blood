@@ -1,0 +1,70 @@
+namespace outline
+
+// A page may occur twice in succession. Keep each occurrence one link,
+// even when its name and destination are identical to its neighbor's.
+@derive(Copy, Eq)
+priv struct PageLink { scalar: u64, at: u64 }
+
+@derive(Eq)
+priv enum LinkDestination { Address(str), Page(PageLink) }
+
+priv struct InlineRun {
+    start: u64
+    len: u64
+    marks: u64
+    target: Option<LinkDestination> = .None
+}
+
+// Font changes may split either kind of link. Join the two ordered lists
+// in display coordinates, giving a stored page priority over enclosing styles.
+priv fn inline_runs(runs: Vec<Run>, pages: Vec<InlineLabel>, boundaries: Vec<u64>) -> Vec<InlineRun> {
+    let result = Vec.with_capacity<InlineRun>(runs.len() + pages.len())
+    let at = 0u64
+    let r = 0u64
+    let p = 0u64
+    while r < runs.len() || p < pages.len() {
+        let start = if r < runs.len() { runs[r].start } else { u64.MAX }
+        let title = if p < pages.len() { boundaries[pages[p].at] } else { u64.MAX }
+        at = std.num.max(at, std.num.min(start, title))
+        let marks = if start <= at { runs[r].marks } else { 0u64 }
+        let next = if start <= at { start + runs[r].len } else { start }
+        let end = next
+        let target: Option<LinkDestination> = .None
+        if title <= at {
+            let limit = boundaries[pages[p].at + 1]
+            end = std.num.min(end, limit)
+            target = .Some(.Page(PageLink { scalar: pages[p].scalar, at: title }))
+            if limit == end { p += 1 }
+        } else {
+            end = std.num.min(end, title)
+            if !runs[r].href.is_empty() { target = .Some(.Address(runs[r].href.clone())) }
+        }
+        assert end > at
+        result.push(InlineRun { start: at, len: end - at, marks, target })
+        if start <= at && end == next { r += 1 }
+        at = end
+    }
+    result
+}
+
+priv fn clip_inline_runs(runs: Vec<InlineRun>, start: u64, count: u64) -> Vec<InlineRun> {
+    let parts = Vec.new<InlineRun>()
+    for run in runs {
+        if run.start >= start + count { break }
+        let left = std.num.max(start, run.start)
+        let right = std.num.min(start + count, run.start + run.len)
+        if right <= left { continue }
+        parts.push(InlineRun { start: left - start, len: right - left, ..run.clone() })
+    }
+    parts
+}
+
+priv fn link_hit(line: Fragment, x: f64) -> Option<LinkDestination> {
+    for run in line.runs {
+        if run.target.is_none() { continue }
+        let left = line.x + line.positions[run.start]
+        let right = line.x + line.positions[run.start + run.len]
+        if x >= left && x < right { return run.target.clone() }
+    }
+    .None
+}

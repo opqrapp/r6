@@ -484,7 +484,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
         if (fieldIgnoresRepeatedEnter(field, enter, event.isARepeat)) return;
         if (event.keyCode == 53 && event.isARepeat && inlineNameInput(field)) return;
         BOOL documentFind = field == HGFind || field == HGReplaceInDocument;
-        if ((documentFind || panelConsumesCompositionKey(field)) && self.hasMarkedText) {
+        if (self.hasMarkedText && (documentFind || panelConsumesCompositionKey(field) || hg_query(self.handle, HGMentionActive))) {
             // The IME can commit and forward a selector in the same key event.
             _fieldCompositionKey = YES;
             [self interpretKeyEvents:@[event]];

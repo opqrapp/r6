@@ -234,6 +234,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .Archive => begin_archive(mut b, a, value)?
         .PollArchive => poll_archive(mut b, a)?
         .Panel => backend_panel(mut b, a, value)?
+        .MentionPeople => backend_mention_people(mut b, a, value)?
         .PollPanel => {
             let .Panel(panel) = arg else { fail invalid_entry() }
             match try backend_poll_panel(mut b, a, panel) {

@@ -1,8 +1,27 @@
 namespace outline
 
+// Face changes can split one destination into many runs. Only the link
+// continues across those boundaries. A token is its own interactive object.
+priv fn inherit_run(mut out: Vec<Run>, runs: Vec<Run>, start: u64, old_end: u64,
+                    new_end: u64, inserted: str) {
+    if new_end <= start || has_tokens(inserted) { return }
+    for i in 0..runs.len() {
+        let run: view Run = runs[i]
+        if run.start >= start { return }
+        if run.start + run.len < start { continue }
+        if old_end < run.start + run.len {
+            append_run(mut out, start, new_end, run.marks, run.href)
+        } else if !run.href.is_empty() && old_end < link_end(runs, i) {
+            append_run(mut out, start, new_end, 0, run.href)
+        }
+        return
+    }
+}
+
 // Transfer styles by the exact replaced span. Repeated syllables make a
 // text-diff guess ambiguous. New text inside a styled run inherits its style.
-priv fn transfer_runs(s: Input, target: Span, page: Page, inserted_end: u64) -> Map<u64, Vec<Run>> {
+priv fn transfer_runs(s: Input, target: Span, page: Page, inserted_end: u64,
+                      inserted: str = "") -> Map<u64, Vec<Run>> {
     let result = s.saved.runs.clone()
     if result.is_empty() { return result }
     let begin = line_at(s.base, target.start)
@@ -20,11 +39,7 @@ priv fn transfer_runs(s: Input, target: Span, page: Page, inserted_end: u64) -> 
     let row = page.lines[destination]
     let at = inserted_end - row.start
     if begin == end && row.id == left.id && at > head {
-        for run in first {
-            if run.start < head && tail < run.start + run.len {
-                append_run(mut prefix, head, at, run.marks, run.href)
-            }
-        }
+        inherit_run(mut prefix, first, head, tail, at, inserted)
     }
     set_runs(mut result, left.id, move prefix)
     if last.is_empty() { return result }
@@ -47,8 +62,8 @@ priv fn transfer_runs(s: Input, target: Span, page: Page, inserted_end: u64) -> 
 }
 
 priv fn record_replacement(mut s: Input, move tree: Tree, move page: Page, cursor: Span,
-                           target: Span, inserted_end: u64) {
-    let runs = transfer_runs(s, target, page, inserted_end)
+                           target: Span, inserted_end: u64, inserted: str = "") {
+    let runs = transfer_runs(s, target, page, inserted_end, inserted)
     let next = Snapshot {
         tree, hide_completed: s.saved.hide_completed, waiting_rows: s.saved.waiting_rows.clone(),
         folded: s.saved.folded.clone(), selection: Selection { span: cursor },

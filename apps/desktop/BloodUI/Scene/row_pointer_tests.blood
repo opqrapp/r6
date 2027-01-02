@@ -75,9 +75,15 @@ test "caption width affects wrapping and clicking while each stored token remain
         let wide = empty_layout()
         layout_buffer(mut wide, doc, 720.0, 18.0)
         assert wide.length == 6 && wide.lines.len() == 1
-        assert wide.lines[0].text == content && wide.lines[0].labels.len() == 2
-        let label = wide.lines[0].labels[0].title.clone()
-        let measured = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), 17.0, 14)) + 23.0
+        assert wide.lines[0].text == "앞페이지 한글뒤🌱\u{e002}" && wide.lines[0].labels.len() == 1
+        let label = doc.tokens[0].name.clone()
+        let assert .Some(file) = attachment_target(doc, wide.lines[0], wide.lines[0].labels[0])
+        assert file.start == 5 && picture_anchor(wide, file, 0.0).is_some()
+        let web = Buffer { id: 2, input: ready_input(label) }
+        set_runs(mut web.input.saved.runs, 1, [Run { start: 0, len: units(label), marks: 0, href: "https://example.org" }])
+        let linked = empty_layout()
+        layout_buffer(mut linked, web, 720.0, 18.0)
+        let measured = caret_box(linked, units(label)).x - caret_box(linked, 0).x
         let width = caret_box(wide, 2).x - caret_box(wide, 1).x
         assert std.f64.abs(width - measured) < 0.1
         let out = Vec.new<Draw>()
@@ -86,7 +92,14 @@ test "caption width affects wrapping and clicking while each stored token remain
         let captions = 0u64
         for draw in out {
             assert !has_tokens(draw.text)
-            if draw.text.contains("페이지 한글") || draw.text.contains("파일.txt") { captions += 1 }
+            assert draw.symbol != "doc.text"
+            if draw.text == label {
+                assert draw.editor && draw.color == ACCENT && draw.size == linked.lines[0].size
+                assert draw.rect.x == caret_box(wide, 1).x && draw.rect.y == 6.0 + linked.lines[0].baseline
+                assert draw.face == draw_text_face(linked.lines[0].style, 0)
+                captions += 1
+            }
+            if draw.text == "파일.txt" { captions += 1 }
         }
         assert captions == 2
         let previous = caret_box(wide, 2).x
@@ -103,6 +116,8 @@ test "caption width affects wrapping and clicking while each stored token remain
         assert app.effect == .OpenToken && app.payload == "57345"
         layout_buffer(mut app.layout, app.docs[1], 134.0, 18.0)
         assert app.layout.lines.len() > 1
+        let page: view Fragment = app.layout.lines[fragment_at(app.layout, 1)]
+        assert page.x + page.positions[1] <= 134.0
         for pos in [0u64, 1, 2, 3, 5, 6] {
             let box = caret_box(app.layout, pos)
             assert hit(app.layout, box.x, box.y + 10.0) == pos

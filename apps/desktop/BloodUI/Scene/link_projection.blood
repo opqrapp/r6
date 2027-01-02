@@ -1,0 +1,79 @@
+namespace outline
+
+// Keep editing, IME and persistence in document UTF-16 coordinates. Only
+// the displayed text, styles, buttons and attachment positions are expanded.
+priv fn shape_content(mut layout: Layout, fonts: u64, row: Line, x: f64, text: str, style: u64,
+                      move runs: Vec<Run>, labels: Vec<InlineLabel>, language: str) needs { GlyphMeasure } {
+    let pages = Vec.new<InlineLabel>()
+    let others = Vec.new<InlineLabel>()
+    for label in labels {
+        if label.kind == 1 { pages.push(label.clone()) }
+        else { others.push(label.clone()) }
+    }
+    if pages.is_empty() {
+        shape_links(mut layout, fonts, row, x, text, style, move runs, labels, language, [], [])
+        return
+    }
+    let expanded = expand_labels(text, pages, 0, units(text))
+    expand_runs(mut runs, expanded)
+    for label in mut others { label.at = expanded.boundaries[label.at] }
+    if style == CODE_STYLE { pages.clear() }
+    let first = layout.lines.len()
+    shape_links(mut layout, fonts, row, x, expanded.text, style, move runs, others, language, pages, expanded.boundaries)
+    restore_columns(mut layout, first, expanded.boundaries)
+}
+
+priv fn shape_links(mut layout: Layout, fonts: u64, row: Line, x: f64, text: str, style: u64,
+                    move runs: Vec<Run>, labels: Vec<InlineLabel>, language: str,
+                    pages: Vec<InlineLabel>, boundaries: Vec<u64>) needs { GlyphMeasure } {
+    let first = layout.lines.len()
+    if style != CODE_STYLE && layout.hangul { runs = font_runs(text, runs) }
+    let parts = inline_runs(runs, pages, boundaries)
+    shape_row(mut layout, fonts, row, x, text, style, parts, labels)
+    if !language.is_empty() && runs.is_empty() { highlight_row(mut layout, first, text, language) }
+}
+
+priv fn display_column(line: Fragment, column: u64) -> u64 {
+    if line.columns.is_empty() { column } else { line.columns[column] }
+}
+
+priv fn source_column(line: Fragment, column: u64) -> u64 {
+    if line.columns.is_empty() { return column }
+    let lo = 0u64
+    let hi = line.columns.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if line.columns[mid] > column { hi = mid } else { lo = mid }
+    }
+    lo
+}
+
+// Wrapped portions of the same token share its source range. The first
+// piece owns the leading caret, the last piece owns the trailing caret.
+priv fn restore_columns(mut layout: Layout, first: u64, boundaries: Vec<u64>) {
+    let left = 0u64
+    let count = layout.lines.len()
+    for i in first..count {
+        let start = layout.lines[i].range.start - layout.lines[i].row.start
+        let end = start + layout.lines[i].range.len
+        while left + 1 < boundaries.len() && boundaries[left + 1] <= start { left += 1 }
+        let right = left
+        while boundaries[right] < end { right += 1 }
+        let range = Span { start: layout.lines[i].row.start + left, len: right - left }
+        let columns = Vec.with_capacity<u64>(range.len + 1)
+        let stops = Vec.new<u64>()
+        let cursor = 0u64
+        for j in left..=right {
+            let column = std.num.min(end, std.num.max(start, boundaries[j])) - start
+            columns.push(column)
+            while layout.lines[i].stops[cursor] < column { cursor += 1 }
+            if layout.lines[i].stops[cursor] == column { stops.push(j - left) }
+        }
+        layout.lines[i].columns = move columns
+        layout.lines[i].stops = move stops
+        layout.lines[i].continues = boundaries[left] < start
+        layout.lines[i].range = range
+        layout.lines[i].hard_break = if i + 1 == count { range.start + range.len < layout.length }
+                                     else { layout.lines[i + 1].range.start > layout.lines[i].row.start + end }
+    }
+}
