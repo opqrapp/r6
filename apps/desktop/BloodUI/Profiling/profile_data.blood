@@ -48,7 +48,7 @@ priv fn profile_track(data: [f64], metric: ProfileMetric) -> ProfileTrack {
 }
 
 priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str) -> bool {
-    let n: u64 = if s.span == .Minutes { 60 } else { 120 }
+    let n: u64 = if s.span == .Minutes { 300 / profile_seconds(s.interval) } else { 120 }
     if !s.active || data.len() != n * 13 || !std.f64.is_finite(end) || end <= 0.0 ||
        !std.f64.is_finite(now) || now <= 0.0 { return false }
     for value in data {
@@ -60,6 +60,12 @@ priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str)
     for i in 0..n {
         if data[i * 13] > 1000000.0 { return false }
         counts.push(data[i * 13].to_u64())
+    }
+    // The old and new grids share the pinned time range. Map the old bar's midpoint.
+    if s.selected is .Some(i) {
+        let old = s.counts.len()
+        if i >= old { return false }
+        s.selected = .Some((2 * i + 1) * n / (2 * old))
     }
     s.labels = move labels
     s.counts = move counts
@@ -75,7 +81,8 @@ priv fn profile_read(mut s: Profile, end: f64, now: f64, data: [f64], text: str)
 
 @export("hg_profile_data")
 pub fn profile_data(h: u64, end: f64, now: f64, data: [f64], bytes: [u8]) -> bool {
-    if bytes.len() > 4096 { return false }
+    // Up to 301 timestamps in "MM/dd HH:mm:ss" format, separated by newlines.
+    if bytes.len() > 301 * 15 - 1 { return false }
     let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return false }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         profile_read(mut app.shell.profile, end, now, data, text)

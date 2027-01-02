@@ -67,10 +67,14 @@ BOOL HGWriteInterval(sqlite3 *db, HGProfilerReading before, HGProfilerReading af
     return ok;
 }
 
-NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, double end, double now) {
+NSData *HGReadHistory(sqlite3 *db, HGProfilerRange range, uint64_t seconds, double end, double now) {
     double duration = HGProfilerDuration(range);
     if (!db || !duration || !isfinite(end) || !isfinite(now)) return nil;
-    NSUInteger count = range == HGProfilerFiveMinutes ? 60 : HGProfilerBucketCount;
+    NSUInteger count = HGProfilerBucketCount;
+    if (range == HGProfilerFiveMinutes) {
+        if (seconds != 1 && seconds != 2 && seconds != 3 && seconds != 5) return nil;
+        count = (NSUInteger)duration / seconds;
+    }
     NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(HGProfilerBucket)];
     HGProfilerBucket *buckets = data.mutableBytes;
     const char *sql =
