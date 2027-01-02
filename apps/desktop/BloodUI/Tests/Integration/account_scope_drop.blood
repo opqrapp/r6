@@ -78,12 +78,13 @@ priv fn check_scope_drop_stale(mut b: Backend, source: Workspace, target: Worksp
 
 priv fn check_scope_drop_review(mut b: Backend, source: Workspace, target: Workspace, drop: SpaceDropRequest,
                                 folder: WorkspaceEntry) needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
-    // A collection never lands inside another collection, so the mixed drop has no plan.
+    // Include both roots and the selected folder’s child in the review.
     let mixed = scope_drop_select(mut b, source.key, target.key, drop, scope_drop_query(52, target.key, drop))?
     assert mixed.preview.len() == drop.items.len()
     capture_transfer_drop(b, source, target, mut mixed)?
     assert mixed.initial.len() == 2 && mixed.initial[0].kind == "folder" && mixed.initial[1].kind == "document"
-    assert (try transfer_plan(b, source, target, mixed)) is .Err(_)
+    let nested = transfer_plan(b, source, target, mixed)?
+    assert nested.items.len() == 3 && nested.parent == .Some(folder.id.clone())
     let documents = drop.clone()
     documents.items = [drop.items[1].clone()]
     let selection = scope_drop_select(mut b, source.key, target.key, documents,

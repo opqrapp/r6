@@ -58,8 +58,14 @@ priv fn backend_modify(mut b: Backend, operation: StoreOp, handle: u64, target: 
         parent = .Some(folder.id.clone())
         if original.id.is_empty() { personal = folder.personal || folder.draft }
     }
-    if op == .CreateCollection { validate_creation("folder", parent.is_none())? }
-    if op == .CreateDocument || op == .ImportOutline || operation == .CopyDocument { validate_creation("document", parent.is_none())? }
+    // A distinct source handle requests a private sibling. Never fall back to a shared document.
+    if op == .CreateDocument && handle != 0 && handle != target {
+        let source = backend_entry(b, space, handle)?
+        if source.kind != "document" || !(source.personal || source.draft) || source.parent != parent {
+            fail invalid_entry()
+        }
+        personal = true
+    }
 
     let text = input.clone()
     let copy = ""

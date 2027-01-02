@@ -43,3 +43,33 @@ test "private document creation protects sibling names, stale revisions and inde
         if (try test_private_document_creation()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
+
+priv fn private_sibling_creation(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "기록")?, "기록")?
+    let space = current_space(b)?
+    let parent: Option<str> = .Some(uuid_for(b, folder.id))
+    let original = create_personal(mut b.spaces[0], "개인", parent, [workspace_text("")])?
+    let source = handle_for(mut b, space.key, original.id)
+    let before = db_entries(space.db)?
+    let ordinary = named_item(call_desktop(mut b, .Catalog)?, "제목 없음")?
+    assert (try call_desktop(mut b, .CreateDocument, ordinary.id, .None, "공개 범위 변경")) is .Err(_)
+    let sibling = named_item(call_desktop(mut b, .CreateDocument, source, .Value(folder.id), "비공개")?, "비공개")?
+    assert sibling.personal && sibling.parent == folder.id
+    assert (try call_desktop(mut b, .CreateDocument, source, .None, "잘못된 위치")) is .Err(_)
+    assert (try call_desktop(mut b, .CreateDocument, folder.id, .None, "다른 유형")) is .Err(_)
+    let _ = call_desktop(mut b, .MoveEntry, source)?
+    let root = named_item(call_desktop(mut b, .CreateDocument, source, .None, "개인 루트")?, "개인 루트")?
+    assert root.personal && root.parent == 0
+    assert (try call_desktop(mut b, .CreateDocument, source, .Value(folder.id), "이전 위치")) is .Err(_)
+    assert db_entries(space.db)? == before
+}
+
+test "new siblings of private documents stay private at the root and reject stale folder targets" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        let b = Backend {}
+        assert (try new_desktop_fixture(mut b)) is .Ok(_)
+        defer end_desktop_fixture(mut b)
+        if (try private_sibling_creation(mut b)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

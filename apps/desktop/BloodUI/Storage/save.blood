@@ -1,11 +1,9 @@
 namespace outline
 
-priv fn validate_creation(kind: str, root: bool) fails { Issue } {
-    if kind == "folder" {
-        if !root { fail Issue { message: "컬렉션은 워크스페이스 최상위에만 만들 수 있습니다." } }
-    } else if kind == "document" {
-        if root { fail Issue { message: "문서를 만들 컬렉션을 선택해 주세요." } }
-    } else { fail Issue { message: "파일은 문서 안에 첨부해 주세요." } }
+priv fn validate_copy_kind(kind: str) fails { Issue } {
+    if kind != "folder" && kind != "document" {
+        fail Issue { message: "파일은 문서 안에 첨부해 주세요." }
+    }
 }
 
 priv fn linked_title(parts: Vec<StoredPart>) -> str {

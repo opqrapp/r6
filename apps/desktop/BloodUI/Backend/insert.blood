@@ -3,7 +3,6 @@ namespace outline
 priv fn new_link_page(space: Workspace, source: WorkspaceEntry, title: str, replaced: str)
     -> WorkspaceEntry needs { SQLite, Disk, RankEntropy } fails { Issue } {
     require_write(space, true)?
-    if source.parent.is_none() { fail Issue { message: "컬렉션 안의 문서에서 새 페이지를 만들 수 있습니다." } }
     let invalid = std.text.grapheme_count(title) > 255 || !"/page".starts_with(std.text.lower(replaced))
     for c in title.chars() {
         if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { invalid = true }

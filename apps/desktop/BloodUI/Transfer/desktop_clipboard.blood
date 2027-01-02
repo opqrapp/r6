@@ -18,14 +18,14 @@ priv fn validate_clipboard(clip: DesktopClipboard, entries: Vec<WorkspaceEntry>,
     let index = workspace_index(entries)
     for item in clip.items {
         let source: view WorkspaceEntry = item.entry
-        if !clip.cutting { validate_creation(source.kind, parent.is_none())? }
+        if !clip.cutting { validate_copy_kind(source.kind)? }
         let .Some(now) = index.get_view(source.id) else { fail revision_conflict() }
         if now.kind != source.kind || now.personal != source.personal || now.draft != source.draft ||
            now.asset != source.asset || (clip.cutting && (now.name != source.name || now.parent != source.parent)) {
             fail Issue { message: "원본 항목이 바뀌었습니다. 다시 선택해 주세요." }
         }
         if !allows_parent(index, source.id, parent) {
-            fail Issue { message: "컬렉션을 자기 자신이나 하위 컬렉션으로 옮길 수 없습니다." }
+            fail Issue { message: "폴더를 자기 자신이나 하위 폴더로 옮길 수 없습니다." }
         }
     }
 }

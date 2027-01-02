@@ -66,7 +66,7 @@ priv fn transfer_destination_rows(mut b: Backend, source: Workspace, moving: boo
 }
 
 priv fn transfer_folder_rows(mut b: Backend, target: Workspace) -> str needs { SQLite, Disk } fails { Issue } {
-    let rows: Vec<PanelRow> = [PanelRow { title: target.name.clone(), detail: "대상 컬렉션 선택" }]
+    let rows: Vec<PanelRow> = [PanelRow { title: target.name.clone(), detail: "대상 폴더 선택" }]
     rows.push(transfer_option(mut b, "최상위", target.name, TransferOption { action: "folder" }))
     let entries = db_explorer_entries(target)?
     let index = workspace_index(entries)

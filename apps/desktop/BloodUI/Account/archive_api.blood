@@ -24,7 +24,7 @@ priv const ARCHIVE_MAX_ROWS: u64 = 1000000
 priv fn archive_size_error(query: ArchiveRPC) -> Issue {
     let message = match query.action {
         "preview" | "archive" => "휴지통으로 옮길 자료가 너무 큽니다. 문서당 25만 행, 복원 데이터 합계 64 MiB까지입니다. 긴 제목을 줄이거나 문서를 나눠 옮기세요."
-        "restore" => "복원 요청이 너무 큽니다. 이름과 상위 컬렉션 이름을 줄여 다시 시도하세요."
+        "restore" => "복원 요청이 너무 큽니다. 이름과 상위 폴더 이름을 줄여 다시 시도하세요."
         _ => "휴지통 목록을 한 번에 읽을 수 있는 크기를 초과했습니다."
     }
     Issue { code: 413, message }

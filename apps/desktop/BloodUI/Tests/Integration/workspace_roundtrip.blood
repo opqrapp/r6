@@ -152,7 +152,7 @@ priv fn verify_local_preview_open(mut b: Backend, space: u64, original: u64, sel
 priv fn verify_workspace_isolation(mut b: Backend, fixture: SyncFixture)
     needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = current_space(b)?
-    let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "기존 컬렉션")?, "기존 컬렉션")?.id
+    let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "기존 폴더")?, "기존 폴더")?.id
     let original = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "이전 문서")?, "이전 문서")?.id
     let _ = call_desktop(mut b, .OpenDocument, original)?
     let _ = call_desktop(mut b, .SaveDocument, original, .None, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"첫 공간"}]}"#)?
@@ -172,20 +172,20 @@ priv fn verify_workspace_isolation(mut b: Backend, fixture: SyncFixture)
     }
     assert (try call_desktop(mut b, .CreateDocument, 0, .Value(folder), "잘못된 곳")) is .Err(_)
     assert (try call_desktop(mut b, .RenameEntry, original, .None, "잘못된 변경")) is .Err(_)
-    let new_folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "새 컬렉션")?, "새 컬렉션")?.id
+    let new_folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "새 폴더")?, "새 폴더")?.id
     let new_document = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(new_folder), "새 문서")?, "새 문서")?.id
     let _ = call_desktop(mut b, .OpenDocument, new_document)?
     let back = read_catalog(call_desktop(mut b, .FollowTab, original)?)?
     assert back.activeSpace == first.key && back.selected == original
     assert call_desktop(mut b, .OpenDocument, original)?.contains("첫 공간")
-    assert backend_entry(b, first, folder)?.name == "기존 컬렉션"
-    for item in back.entries { assert item.name != "새 컬렉션" && item.name != "새 문서" }
+    assert backend_entry(b, first, folder)?.name == "기존 폴더"
+    for item in back.entries { assert item.name != "새 폴더" && item.name != "새 문서" }
     let again = read_catalog(call_desktop(mut b, .FollowTab, new_document)?)?
     assert again.selected == new_document && again.activeSpace == second.key
     verify_preview_after_switch(mut b, first.key, original, new_document)?
     verify_local_preview_open(mut b, first.key, original, new_document)?
     let only = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert only.entries.len() == 2 && only.entries[0].name == "새 컬렉션" && only.entries[1].name == "새 문서"
+    assert only.entries.len() == 2 && only.entries[0].name == "새 폴더" && only.entries[1].name == "새 문서"
     let local = preview_local(second, b.api)?
     assert local == db_explorer_entries(second)?
     if !b.api.local {
@@ -219,7 +219,7 @@ priv fn verify_workspace_isolation(mut b: Backend, fixture: SyncFixture)
     assert b.trash.is_empty() && b.spaces[space_index(b, restored)?].id == second.id
     let _ = admin_request(mut b, .OpenWorkspace, restored, "")?
     let reopened = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert reopened.entries.len() == 2 && reopened.entries[0].name == "새 컬렉션"
+    assert reopened.entries.len() == 2 && reopened.entries[0].name == "새 폴더"
     verify_archive_roundtrip(mut b, new_folder, new_document)?
 }
 

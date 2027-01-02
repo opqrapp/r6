@@ -20,9 +20,15 @@ priv fn desktop_roundtrip(mut b: Backend) needs { Disk, SQLite, RankEntropy, Wor
     let initial = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert initial.entries.len() == 1 && initial.selected != 0
     let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "폴더")?, "폴더")?.id
-    assert (try call_desktop(mut b, .CreateCollection, 0, .Value(folder), "하위")) is .Err(_)
-    assert (try call_desktop(mut b, .CreateDocument, 0, .None, "최상위")) is .Err(_)
-    assert (try call_desktop(mut b, .CreateDocument)) is .Err(_)
+    let child = named_item(call_desktop(mut b, .CreateCollection, folder, .Value(folder), "하위")?, "하위")?
+    assert child.parent == folder
+    let nested = named_item(call_desktop(mut b, .CreateDocument, child.id, .Value(child.id), "중첩")?, "중첩")?
+    assert nested.parent == child.id && !nested.personal
+    assert (try call_desktop(mut b, .CreateCollection, 0, .Value(nested.id), "잘못된 부모")) is .Err(_)
+    assert (try call_desktop(mut b, .MoveEntry, folder, .Value(child.id))) is .Err(_)
+    let root = named_item(call_desktop(mut b, .CreateDocument, 0, .None, "최상위")?, "최상위")?
+    assert root.parent == 0 && !root.personal
+    assert named_item(call_desktop(mut b, .CreateDocument)?, "제목 없음 1")?.parent == 0
     let id = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "문서")?, "문서")?.id
     assert (try call_desktop(mut b, .CreateDocument, 0, .Value(folder), "문서")) is .Err(_)
     assert (try call_desktop(mut b, .MoveEntry, folder, .Value(folder))) is .Err(_)
@@ -55,13 +61,18 @@ priv fn desktop_roundtrip(mut b: Backend) needs { Disk, SQLite, RankEntropy, Wor
     let _ = call_desktop(mut b, .RenameEntry, id, .None, "새 이름")?
     let moved = named_item(call_desktop(mut b, .MoveEntry, id)?, "새 이름")?
     assert moved.id == id && moved.parent == 0
-    assert (try call_desktop(mut b, .CopyDocument, id)) is .Err(_)
+    let duplicate = named_item(call_desktop(mut b, .CopyDocument, id, .None, "최상위 사본")?, "최상위 사본")?
+    assert duplicate.parent == 0 && duplicate.id != id
     let page = std.json.encode(InsertRequest { start: 0, len: 0, value: "최상위 페이지" })
-    assert (try call_desktop(mut b, .NewPage, id, .Value(1), page)) is .Err(_)
+    let data = call_desktop(mut b, .NewPage, id, .Value(1), page)?
+    let .Ok(link) = try std.json.decode<InsertResult>(data) else { fail bad_document() }
+    let linked = named_item(link.catalog, "최상위 페이지")?
+    assert linked.parent == 0 && linked.id == link.selected
     let copied = named_item(call_desktop(mut b, .CopyDocument, id, .Value(folder))?, "새 이름 사본")?.id
     let copy_rows = db_rows(space.db, uuid_for(b,copied))?
     assert copy_rows.len() == 2 && copy_rows[0].id != original
-    assert (try call_desktop(mut b, .ImportOutline, 0, .None, value)) is .Err(_)
+    let at_root = named_item(call_desktop(mut b, .ImportOutline, 0, .None, value)?, "가져온 개요")?
+    assert at_root.parent == 0 && call_desktop(mut b, .OpenDocument, at_root.id)?.contains("한글")
     let imported = read_catalog(call_desktop(mut b, .ImportOutline, 0, .Value(folder), value)?)?.selected
     assert !call_desktop(mut b, .OpenDocument, imported)?.is_empty()
     desktop_link_check(mut b, folder, copied)?

@@ -43,7 +43,8 @@ priv fn test_clipboard_entries() needs { SQLite, Disk, RankEntropy, Workers } fa
     assert (try explorer_clipboard(mut b, .PasteFiles, root, marker)).is_err()
     assert db_entries(space.db)?.len() == 4
     let _ = explorer_clipboard(mut b, .CopyFiles, 0, single)?
-    assert (try explorer_clipboard(mut b, .PasteFiles, 0, marker)).is_err()
+    let at_root = one_copy(mut b, 0, marker)?
+    assert at_root != handle && backend_entry(b, space, at_root)?.parent.is_none()
     let names = Set.new<str>()
     for _ in 0..3 {
         let copy = one_copy(mut b, root, marker)?
@@ -90,7 +91,7 @@ priv fn test_clipboard_personal() needs { SQLite, Disk, RankEntropy, Workers } f
     defer close_package(space)
     let b = Backend { phase: "ready" }
     space.key = issue_id(mut b)
-    let folder = create_entry(space, "folder", "컬렉션", .None, [], .None)?
+    let folder = create_entry(space, "folder", "폴더", .None, [], .None)?
     let parent: Option<str> = .Some(folder.id.clone())
     let common = create_entry(space, "document", "일반", parent, [workspace_text("일반 내용")], .None)?
     let item = create_personal(mut space, "개인", parent, [workspace_text("개인 내용")])?

@@ -79,7 +79,7 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     let child = if both.items[0].kind == "document" { 0u64 } else { 1u64 }
     let parent = if child == 0 { 1u64 } else { 0u64 }
     assert both.movedKey == both.items[parent].key
-    assert both.items[child].path.contains("새 컬렉션")
+    assert both.items[child].path.contains("새 폴더")
     assert both.items[parent].admin && !both.items[parent].identity.is_empty()
     let batch = ArchiveRequest { action: "restore", keys: [both.items[child].key, both.items[parent].key] }
     let result = archive_test_request(mut b, batch)?

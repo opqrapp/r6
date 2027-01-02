@@ -41,7 +41,8 @@ priv fn check_drop_review(mut b: Backend, source: Workspace, target: Workspace, 
     let captured = new_transfer_selection(b, query)?
     capture_transfer_drop(b, source, target, mut captured)?
     assert captured.initial.len() == 2 && captured.initial[0].kind == "folder" && captured.initial[1].kind == "document"
-    assert (try transfer_plan(b, source, target, captured)) is .Err(_)
+    let nested = transfer_plan(b, source, target, captured)?
+    assert nested.items.len() == 3 && nested.parent == .Some(folder.id.clone())
     let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
     let folder_drop = drop.clone()
     folder_drop.folder = 0

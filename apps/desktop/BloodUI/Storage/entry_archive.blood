@@ -12,7 +12,7 @@ priv fn archive_location(index: Map<str, WorkspaceEntry>, parent: Option<str>) -
     let parts = Vec.new<str>()
     while id is .Some(key) {
         if parts.len() == 4 { parts.push("…"); break }
-        let .Some(item) = index.get_view(key) else { return "상위 컬렉션 없음" }
+        let .Some(item) = index.get_view(key) else { return "상위 폴더 없음" }
         parts.push(item.name.clone())
         id = item.parent.clone()
     }
@@ -44,7 +44,7 @@ priv fn entry_archive_record(space: Workspace, root: WorkspaceEntry, entries: Ve
                 folders = next
             }
         }
-        detail.push(" · 컬렉션 ${folders}개 · 문서 ${documents}개")
+        detail.push(" · 폴더 ${folders}개 · 문서 ${documents}개")
         if !titles.is_empty() {
             let names = std.text.join(titles, ", ")
             detail.push(" ($names")

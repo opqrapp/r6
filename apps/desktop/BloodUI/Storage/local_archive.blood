@@ -47,11 +47,11 @@ priv fn archive_destination(items: Vec<WorkspaceEntry>, parent: str, original: s
         if parent.is_empty() {
             if item.id == original { return .Some(item.id.clone()) }
         } else if disk_value(5, item.name)? == key {
-            if found.is_some() { fail Issue { message: "같은 이름의 컬렉션이 여러 개입니다. 다른 위치를 선택하세요." } }
+            if found.is_some() { fail Issue { message: "같은 이름의 폴더가 여러 개입니다. 다른 위치를 선택하세요." } }
             found = .Some(item.id.clone())
         }
     }
-    if found.is_none() { fail Issue { message: "상위 컬렉션을 먼저 복원하거나 새 위치를 선택하세요." } }
+    if found.is_none() { fail Issue { message: "상위 폴더를 먼저 복원하거나 새 위치를 선택하세요." } }
     found
 }
 

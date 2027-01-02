@@ -155,7 +155,7 @@ priv fn explorer_clipboard(mut b: Backend, op: StoreOp, target: u64, value: str)
     let personal = false
     for item in clip.items {
         if !clip.cutting && item.entry.kind == "folder" {
-            fail Issue { message: "같은 공간의 컬렉션은 오려두기로 이동할 수 있습니다." }
+            fail Issue { message: "같은 공간의 폴더는 오려두기로 이동할 수 있습니다." }
         }
         if item.entry.personal || item.entry.draft { personal = true }
     }

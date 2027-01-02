@@ -111,8 +111,7 @@ priv fn transfer_plan(b: Backend, source: Workspace, target: Workspace, selectio
     check_transfer_editors(b, source.key, items)?
     if selection.moving { db_check_removal(source, items)? }
     else {
-        let selected = workspace_index(roots)
-        for item in items { validate_creation(item.kind, selection.folder.is_none() && selected.contains(item.id))? }
+        for item in items { validate_copy_kind(item.kind)? }
     }
     let links = db_transfer_links(source, items)?
     let count = items.len()
