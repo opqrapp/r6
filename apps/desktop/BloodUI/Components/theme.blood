@@ -52,8 +52,13 @@ priv const DARK_COLORS: [u64; 30] = [
     0x40393a, 0x5a5151, 0x5e5556, 0x393435, 0x534c48, 0x000000, 0x303030, 0x45d357
 ]
 
+priv const DOTBEAM_SPACING: deskui.UISpacing = .Small
+
 @derive(Copy)
 priv struct Theme {
+    spacing: deskui.UISpacing = DOTBEAM_SPACING
+    spacing_override: Option<deskui.UISpacing> = .None
+    spacing_changed: bool = false
     style: deskui.ThemeStyle = .Figma
     system_accent: u64 = 0x007aff
     mode: u64 = 0
@@ -66,6 +71,10 @@ priv struct Theme {
     accent: u64 = 0
     action: u64 = 0
     ring: u64 = 0
+}
+
+priv fn theme_settings(theme: Theme) -> deskui.ThemeSettings {
+    deskui.ThemeSettings { style: theme.style, spacing: theme.spacing_override }
 }
 
 priv fn scene_rgb(color: u64, dark: bool) -> u64 {
@@ -114,8 +123,9 @@ priv fn apply_environment(mut s: Shell, mode: u64, flags: u64, accent: u64) {
     let writing = (flags & 8) != 0
     s.night = writing || mode == 2 || (mode == 0 && system_dark)
     let t = Theme {
-        style: s.theme.style, system_accent: accent,
-        mode, writing, configured: true, system_dark, contrast, solid: solid || contrast
+        system_accent: accent, changed: false,
+        mode, writing, configured: true, system_dark, contrast, solid: solid || contrast,
+        ..s.theme
     }
     let base = scene_rgb(CANVAS, s.night)
     // Bound the brightness of yellow, graphite and custom system accents.

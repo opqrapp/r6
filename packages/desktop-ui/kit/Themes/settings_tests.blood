@@ -34,3 +34,30 @@ test "mac accessibility preferences do not depend on the chosen appearance" {
     system.reduce_motion = false
     assert system.motion_preference() == .Full && settings.resolve(system) == theme
 }
+
+test "explicit spacing survives a new theme default until the override is cleared" {
+    let settings = ThemeSettings { style: .Figma }
+    assert settings.resolve_spacing(.Small) == .Small
+    settings.spacing = .Some(.Small)
+    settings.appearance = .Dark
+    assert settings.resolve_spacing(.Medium) == .Small
+    settings.style = .MacOS
+    assert settings.resolve_spacing(.Large) == .Small
+    settings.spacing = .None
+    assert settings.resolve_spacing(.Large) == .Large
+}
+
+test "spacing keeps dense lists legible and leaves space for editing" {
+    let s = UISpacing.Small
+    let m = UISpacing.Medium
+    let l = UISpacing.Large
+    assert s.row_height(.Browse) == 24.0 && m.row_height(.Browse) == 32.0 && l.row_height(.Browse) == 38.0
+    assert s.row_height(.Search) >= 24.0 && s.row_height(.Shortcut) >= 22.0
+    for role in [RowRole.Browse, .Search, .Shortcut, .Setting, .Input, .Detail, .Reading] {
+        assert s.row_height(role) < m.row_height(role) && m.row_height(role) < l.row_height(role)
+    }
+    for spacing in [s, m, l] {
+        assert spacing.row_height(.Input) >= spacing.row_height(.Browse)
+        assert spacing.inset() >= spacing.padding() && spacing.group_gap() >= spacing.padding()
+    }
+}

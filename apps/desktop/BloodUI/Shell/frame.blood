@@ -7,6 +7,7 @@ priv struct Viewport { search: bool = false, id: u64, tab: u64, document: u64, r
 
 priv struct ShellFrame {
     style: deskui.ThemeStyle = .Figma
+    spacing: deskui.UISpacing = DOTBEAM_SPACING
     dark: bool = false
     contrast: bool = false
     group: u64 = 1
@@ -89,7 +90,7 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
 }
 
 priv fn control_frame(shell: Shell) -> ShellFrame {
-    ShellFrame { style: shell.theme.style, dark: shell.night, contrast: shell.theme.contrast,
+    ShellFrame { style: shell.theme.style, spacing: shell.theme.spacing, dark: shell.night, contrast: shell.theme.contrast,
                  pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
 }
 

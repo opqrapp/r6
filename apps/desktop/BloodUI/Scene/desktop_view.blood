@@ -20,7 +20,7 @@ priv enum ViewWidget {
 }
 
 priv fn view_theme(s: Shell) -> deskui.Theme {
-    let settings = deskui.ThemeSettings { style: s.theme.style }
+    let settings = theme_settings(s.theme)
     settings.resolve(deskui.SystemAppearance {
         increase_contrast: s.theme.contrast
         dark: s.night, accent: s.theme.system_accent.to_u32(), reduce_transparency: s.theme.solid
