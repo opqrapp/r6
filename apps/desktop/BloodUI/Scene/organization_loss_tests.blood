@@ -1,6 +1,10 @@
 namespace outline
 
 test "a kept layout of an organization the account lost is dropped unless it holds unsaved text" {
+    provide { Store } { check_lost_organizations() }
+}
+
+priv fn check_lost_organizations() needs { Store } {
     let app = organization_app()
     assert install_organization(mut app, organization_catalog(9, 13, 21))
     assert install_organization(mut app, organization_catalog(10, 0, 0))
@@ -20,8 +24,10 @@ test "a kept layout of an organization the account lost is dropped unless it hol
     let typing = ready_input("본문")
     assert mark_input(mut typing, "ㅎ", caret_at(1), caret_at(u64.MAX))
     app.docs.push(Buffer { id: doc, input: typing })
+    app.stashes[k].shell.feedback.photo = 173
     app.shell.catalog.organizationChoices = [OrganizationChoice { id: 10, title: "빈 조직", role: "admin" }]
     assert !forget_lost_organizations(mut app) && stash_index(app, 0, 8).is_some()
+    assert app.stashes[0].shell.feedback.photo == 0
     // A local window offers no organizations and forgets nothing.
     app.shell.catalog.organizationChoices = []
     assert !forget_lost_organizations(mut app) && app.stashes.len() == 1
@@ -171,7 +177,7 @@ test "an ordinary refresh, a move inside the organization or a new workspace kee
     }
 }
 
-test "another workspace going away takes only the results, and another organization's window keeps its own" {
+test "feedback photo and search results expire on sibling access loss while another organization keeps its search" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         let app = organization_app()
@@ -184,6 +190,7 @@ test "another workspace going away takes only the results, and another organizat
         assert show_window(mut app, 0)
         read_workspace(mut app.shell)
         let next = app.shell.catalog.clone()
+        app.shell.feedback = FeedbackState { open: true, photo: 71, preview: .Photo, photo_documents: [2] }
         // Workspace 12 of this organization is gone; this window's own workspace 11 stays.
         assert next.spaces[1].id == 12
         let _ = next.spaces.try_remove(1)
@@ -194,6 +201,8 @@ test "another workspace going away takes only the results, and another organizat
         assert apply_catalog(mut app, std.json.encode(next), false, false, true)
         assert StoreScript.finish() == 0
         assert forgot_results(app.shell) && kept_workspace(app.shell) && app.writable
+        assert app.shell.feedback.photo == 0 && app.shell.feedback.photo_documents.is_empty()
+        assert app.shell.feedback.preview == .None && app.shell.feedback.error.contains("권한")
         let .Some(w) = window_index(app, other) else { assert false; return }
         assert app.windows[w].shell.catalog.activeOrganization == 9
         assert app.windows[w].shell.find.rows.len() == 1 && app.windows[w].shell.find.ticket == 6

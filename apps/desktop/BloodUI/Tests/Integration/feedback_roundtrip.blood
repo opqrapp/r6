@@ -1,0 +1,125 @@
+namespace outline
+
+priv extern service FeedbackFixture {
+    fn register(window: u64, bytes: [u8]) -> u64 = "dp_test_feedback_photo"
+    fn release(key: u64) = "dp_feedback_release"
+}
+
+priv fn feedback_wait(mut b: Backend, window: u64, id: str) -> FeedbackReply
+        needs { WorktreeFixture, RankEntropy, Workers } fails { Issue } {
+    for _ in 0..500 {
+        WorktreeFixture.pause()
+        feedback_background(mut b)
+        let value = feedback_service(mut b, .PollFeedback, window, id)?
+        let .Ok(reply) = try std.json.decode<FeedbackReply>(value) else { fail invalid_account() }
+        if reply.state != .Sending && reply.state != .Checking { return reply }
+    }
+    fail worker_error()
+}
+
+priv fn local_feedback() needs { Helper, ServerFixture, WorktreeFixture, AuthHost, HTTP, Workers, RankEntropy,
+                                ProfileImage, FeedbackFixture, DocumentImages, SQLite, Disk } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let output = Vec.filled<u8>(32, 0)
+    let n = Helper.start(std.bytes.of_str(f.directory), std.bytes.of_str(f.token), true, mut output)
+    if n == 0 || n > output.len() { fail worker_error() }
+    defer Helper.stop()
+    output.truncate(n)
+    let .Ok(server) = try std.text.from_utf8(output) else { fail invalid_account() }
+    let api = AccountAPI { local: true, server, worktree: f.token.clone() }
+    let saved = account_login(api)?
+    let b = Backend { api: account_client(api, saved.credentials), phase: "ready", next_id: fixture_worker() }
+    defer feedback_reset(mut b)
+    b.organization = "A"
+    let id = feedback_service(mut b, .NewFeedback, 8, "")?
+    let png = Vec.filled<u8>(65536, 0)
+    let size = ProfileImage.png(mut png)
+    assert size > 0 && size < png.len()
+    png.truncate(size)
+    let photo = FeedbackFixture.register(8, png)
+    assert photo != 0
+    let task = FeedbackRequest { id: id.clone(), photo, category: "performance", message: "조합 중 입력", text: "보이는 줄" }
+    let .Ok(env) = try std.json.decode<FeedbackEnvironment>(feedback_environment(b)) else { fail worker_error() }
+    assert env.local && env.app.contains("로컬 서버")
+    task.diagnostics.insert("app", env.app.clone())
+    task.diagnostics.insert("history", "CPU 7%")
+    let rows = Vec.new<str>()
+    for ms in ["5000", "10000", "15000", "20000", "25000", "30000"] {
+        let values = r#","cpuPercent":7.0,"footprintBytes":1024,"residentBytes":900,"heapBytes":110,"editorBytes":40,"sentBytes":0,"receivedBytes":77}"#
+        rows.push("{\"endMs\":$ms$values")
+    }
+    let csv_rows = std.text.join(rows, ",")
+    task.performance = "[$csv_rows]"
+    // A registered image in this window does not attach itself to an unchecked request.
+    let unchecked = feedback_upload(8, FeedbackRequest { id: id.clone(), message: task.message.clone() })?
+    let .Ok(plain) = try std.json.decode<FeedbackUpload>(unchecked) else { fail worker_error() }
+    assert plain.photo.is_empty() && plain.githubPhoto == .None
+    assert (try feedback_upload(7, task)).is_err()
+    let body = std.json.encode(task)
+    assert (try feedback_service(mut b, .SendFeedback, 7, body)).is_err()
+    let submitted = feedback_service(mut b, .SendFeedback, 8, body)?
+    let ticket = b.next_id
+    assert feedback_service(mut b, .SendFeedback, 8, body)? == submitted && ticket == b.next_id
+    // The shell of organization A is parked while B opens a different draft.
+    b.organization = "B"
+    let second = feedback_service(mut b, .NewFeedback, 8, "")?
+    assert second != id && (try feedback_service(mut b, .SendFeedback, 8, body)).is_err()
+    let second_photo = FeedbackFixture.register(8, png)
+    assert second_photo != photo && second_photo != 0
+    let uploaded = feedback_upload(8, task)?
+    let .Ok(parsed) = try std.json.decode<FeedbackUpload>(uploaded) else { fail worker_error() }
+    assert parsed.githubPhoto == .Some(true) && parsed.photo == std.enc.base64_str(png, .Standard)
+    assert parsed.performance == .Some(task.performance.clone())
+    let second_task = FeedbackRequest { id: second.clone(), message: "두 번째 의견", photo: second_photo }
+    let _ = feedback_service(mut b, .SendFeedback, 8, std.json.encode(second_task))?
+    let other = feedback_wait(mut b, 8, second)?
+    assert other.state == .Accepted
+    b.organization = "A"
+    let reply = feedback_wait(mut b, 8, id)?
+    assert reply.receipt != other.receipt
+    assert reply.state == .Accepted && reply.receipt.starts_with("LOCAL-")
+    FeedbackFixture.release(photo)
+    assert (try feedback_upload(8, task)).is_err()
+    // Lose the result and interrupt its GET on expiry. After reauthentication
+    // only the UUID is available, neither photo can be read or submitted.
+    let .Some(session) = b.feedback.lookup(id) else { fail worker_error() }
+    session.reply = feedback_uncertain()
+    b.feedback.insert(id.clone(), move session)
+    let _ = feedback_service(mut b, .CheckFeedback, 8, id)?
+    stop_jobs(mut b)
+    assert (try feedback_upload(8, second_task)).is_err()
+    let before = b.next_id
+    b.api.user = "other"
+    assert (try feedback_service(mut b, .CheckFeedback, 8, id)).is_err()
+    let login = account_login(api)?
+    b.api = account_client(api, login.credentials)
+    assert (try feedback_service(mut b, .PollFeedback, 7, id)).is_err()
+    assert before == b.next_id
+    let found = feedback_wait(mut b, 8, id)?
+    assert found.state == .Accepted && found.receipt == reply.receipt && b.next_id == before + 1
+    let kept = feedback_wait(mut b, 8, second)?
+    assert kept.receipt == other.receipt
+    // A dropped job before POST yields a negative GET. The user must
+    // explicitly retry before a new receipt can exist.
+    let missing = feedback_service(mut b, .NewFeedback, 8, "")?
+    let .Some(lost) = b.feedback.lookup(missing) else { fail worker_error() }
+    lost.reply = feedback_uncertain()
+    b.feedback.insert(missing.clone(), move lost)
+    let _ = feedback_service(mut b, .CheckFeedback, 8, missing)?
+    let unsubmitted = feedback_wait(mut b, 8, missing)?
+    assert unsubmitted.state == .Failed && unsubmitted.receipt.is_empty()
+    let retry = FeedbackRequest { id: missing.clone(), message: "다시 보내기" }
+    let _ = feedback_service(mut b, .SendFeedback, 8, std.json.encode(retry))?
+    let retried = feedback_wait(mut b, 8, missing)?
+    assert retried.state == .Accepted && retried.receipt != found.receipt
+    feedback_reset(mut b, .Some(8))
+    assert b.feedback.is_empty() && (try feedback_service(mut b, .CheckFeedback, 8, id)).is_err()
+}
+
+test "feedback worktree accepts a selected photo without preview and retrieves the same receipt without reposting" {
+    provide { Helper, ServerFixture, WorktreeFixture, AuthHost, HTTP, Workers, RankEntropy,
+              ProfileImage, FeedbackFixture, DocumentImages, SQLite, Disk } {
+        if (try local_feedback()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
