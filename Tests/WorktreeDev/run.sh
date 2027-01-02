@@ -115,6 +115,9 @@ dev="$PWD/dist/dev/dotbeam Dev.app"
 sync="$PWD/dist/dev-sync/dotbeam Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
+expect_rejection "$build" --update-preview --update-preview --build
+expect_rejection "$build" --update-preview --verify
+expect_rejection "$build" --update-preview --stop
 mkdir -p "$dev/Contents/Resources"
 cp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/"
 touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
@@ -137,7 +140,10 @@ cmp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$dev/Contents/Resources/NanumSqu
 [[ ! -e "$dev/Contents/Resources/Prism.js" && ! -e "$dev/Contents/Resources/Prism-LICENSE.txt" ]]
 [[ ! -e repository/r6-dev-id ]]
 
+"$build" --update-preview --build
+[[ $(value "$dev" R6TestBetaUpdates) == true ]]
 "$build" --channel dev --build
+if value "$dev" R6TestBetaUpdates >/dev/null 2>&1; then exit 1; fi
 [[ ! -e "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt" ]]
 
 for channel in beta prod; do

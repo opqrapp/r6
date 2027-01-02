@@ -119,3 +119,70 @@ test "retained download controls cannot approve a different build or channel aft
         }
     }
 }
+
+test "dev beta preview downloads only the confirmed archive and holds the restart decision" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let app = organization_app()
+        app.width = 1000.0
+        app.height = 680.0
+        let s = update_fixture(true)
+        s.host.server = CHANNEL_DEV
+        let h = std.hot.box_new(move s)
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let equal = std.json.encode(UpdateVersion { file_id: "same", ..update_candidate("100", "beta") })
+        assert on_update_event(h, 2, 0, std.bytes.of_str(equal), 32) == UPDATE_DISMISS
+        assert !refresh_updates(mut app) && app.shell.update.phase == .Idle
+        let beta = std.json.encode(UpdateVersion { file_id: "first", ..update_candidate("101", "beta") })
+        assert on_update_event(h, 2, 0, std.bytes.of_str(beta), 32) == UPDATE_DISMISS
+        assert refresh_updates(mut app) && app.shell.update.phase == .Available
+        assert click_update(mut app, .Updates) && app.shell.update_open
+        assert app.shell.controls.active && app.shell.controls.stop.op == .Dismiss
+        let frame = interactive_frame(app)
+        let old = update_test_button(frame, .DownloadPreview)
+        assert old.label == "베타 ZIP 받기, 베타 0.1.4 · 빌드 101"
+        let assert .Some(index) = focus_index(frame.parts, stop_for(old))
+        let activation = Event { op: .ActivateControl, a: index, b: command_code(old.op),
+                                 c: arg_code(old.a), d: arg_code(old.b), x: 0.0, y: 0.0 }
+        let changed = std.json.encode(UpdateVersion { file_id: "second", ..update_candidate("101", "beta") })
+        assert on_update_event(h, 2, 0, std.bytes.of_str(changed), 32) == UPDATE_DISMISS
+        assert refresh_updates(mut app) && !dispatch(mut app, activation, old.label)
+        assert UpdateFixture.attach(h) == 0
+        let assert .Some(snapshot) = update_snapshot(h)
+        assert snapshot.preview && !update_can_subscribe(snapshot)
+        for row in update_rows(snapshot) { assert row.op == .Idle }
+        assert click_update(mut app, .DownloadPreview) && UpdateFixture.attach(h) == command_code(.DownloadPreview)
+        assert on_update_event(h, command_code(.DownloadPreview), 0, [], 32) == UPDATE_PREVIEW_DOWNLOAD
+        assert on_update_event(h, 7, 0, [], 32) == 0 && refresh_updates(mut app)
+        assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
+        assert app.shell.controls.stop.op == .CancelDownload
+        assert on_update_event(h, 8, 100, [], 32) == 0
+        assert on_update_event(h, 9, 42, [], 32) == 0 && refresh_updates(mut app)
+        assert app.shell.controls.active && app.shell.controls.stop.op == .CancelDownload
+        let cancel = update_test_button(interactive_frame(app), .CancelDownload)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            let e = organization_event(op, .None, cancel.x + 5.0, cancel.y + 5.0)
+            assert dispatch(mut app, Event { a: 2, ..e }, "")
+        }
+        assert UpdateFixture.attach(h) == 0
+        assert on_update_event(h, 9, 58, [], 32) == 0
+        assert on_update_event(h, 20, 0, [], 32) == 0 && refresh_updates(mut app)
+        assert app.shell.controls.stop.op == .Dismiss && app.shell.controls.active
+        assert on_update_event(h, 21, 0, [], 32) == 0 && update_flag(h, 6)
+        assert refresh_updates(mut app) && update_flag(h, 6)
+        assert on_update_event(h, 14, 0, [], 32) == 0 && !refresh_updates(mut app)
+        let restart = update_test_button(interactive_frame(app), .RestartPreview)
+        assert restart.label == "재시작하여 설치, 베타 0.1.4 · 빌드 101"
+        assert click_update(mut app, .Dismiss) && !update_flag(h, 6)
+        assert app.shell.controls.active && app.shell.controls.stop.a == .UpdateStatus
+        assert click_update(mut app, .Updates) && update_flag(h, 6)
+        assert click_update(mut app, .RestartPreview) && UpdateFixture.attach(h) == command_code(.RestartPreview)
+        assert on_update_event(h, command_code(.RestartPreview), 0, [], 32) == UPDATE_PREVIEW_RESTART
+        assert refresh_updates(mut app) && update_flag(h, 7)
+        assert click_update(mut app, .Dismiss) && update_flag(h, 6)
+        assert on_update_event(h, 22, 0, std.bytes.of_str("재시작 실패"), 32) == 0
+        assert refresh_updates(mut app) && !update_flag(h, 6) && !update_flag(h, 7)
+        assert on_update_event(h, 14, 0, [], 32) == 0
+        assert refresh_updates(mut app) && app.shell.update.phase == .Idle && !app.shell.update_open
+    }
+}
