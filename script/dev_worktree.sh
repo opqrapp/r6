@@ -6,6 +6,21 @@ if [[ ! "$dev_git_dir" -ef "$dev_common_dir" ]]; then
   linked_dev=true
 fi
 
+# Finder launches the helper without the developer's shell PATH. Only the
+# executable location and this app's registered scheme belong in the build.
+sync_invitation_flags() {
+  local scheme=$1 fnox_path
+  fnox_path=$(command -v fnox || true)
+  if [[ -z $fnox_path || $fnox_path == */shims/fnox ]]; then
+    fnox_path=$(mise which fnox 2>/dev/null || true)
+  fi
+  if [[ $fnox_path != /* || ! -x $fnox_path || $fnox_path == *"'"* ]]; then
+    echo "fnox 실행 파일을 찾지 못해 개발 앱의 초대 메일 발송을 끕니다." >&2
+    return 0
+  fi
+  printf "%s" "-X main.developmentScheme=$scheme -X 'main.developmentFnox=$fnox_path'"
+}
+
 worktree_dev_id() (
   set -e
   file="$dev_git_dir/r6-dev-id"

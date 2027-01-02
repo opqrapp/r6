@@ -59,6 +59,7 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
             1 => .ShowTool
             2 => .HideTool
             3 => .RestoreTool
+            4 => .ShowInvitations
             _ => .Invalid(raw)
         }
         .Dismiss => match raw {

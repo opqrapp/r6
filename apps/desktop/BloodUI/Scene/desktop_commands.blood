@@ -82,6 +82,7 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
 }
 
 priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
+    if op == .Sidebar && b == .ShowInvitations { return a == .Organizations && show_invitations(mut app) }
     if inspection_command(op) { return request_inspection(mut app, op, a, b) }
     if op == .Updates && b == .Settings { return open_update_settings(mut app) }
     if app.shell.update_settings.is_some() { return update_settings_command(mut app, op, a) }

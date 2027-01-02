@@ -198,7 +198,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .CopyAfter => 5
         .CopyInside => 6
         .NewDocument => 1
-        .ToggleTool | .ShowTool | .HideTool | .RestoreTool => tool_action(arg)
+        .ToggleTool | .ShowTool | .HideTool | .RestoreTool | .ShowInvitations => tool_action(arg)
         .CloseOverlay => 1
         .NumberedDocument | .ExplicitTarget => 1
         .OtherDock => 1

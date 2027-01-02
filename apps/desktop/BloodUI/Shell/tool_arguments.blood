@@ -47,6 +47,7 @@ priv fn tool_action(arg: CommandArg) -> u64 {
         .ShowTool => 1
         .HideTool => 2
         .RestoreTool => 3
+        .ShowInvitations => 4
         _ => u64.MAX
     }
 }

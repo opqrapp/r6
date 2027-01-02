@@ -96,7 +96,7 @@ func TestInvitation(t *testing.T) {
 
 func TestNoInvitationMessage(t *testing.T) {
 	for _, message := range []string{"", "  \r\n　"} {
-		data, err := invitation(catalog.Invitation{Email: to, InviterEmail: inviter, OrganizationName: "팀", Message: message})
+		data, err := new(Client).invitation(catalog.Invitation{Email: to, InviterEmail: inviter, OrganizationName: "팀", Message: message})
 		var msg map[string]string
 		if err != nil || json.Unmarshal(data, &msg) != nil || strings.Contains(msg["html"], "<blockquote>") ||
 			strings.Contains(msg["text"], "\n> ") {

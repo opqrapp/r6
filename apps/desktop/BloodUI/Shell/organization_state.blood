@@ -21,6 +21,7 @@ priv struct OrganizationTree {
     previous_selection: str = ""
     pending: bool = false
     error: str = ""
+    revealInvitations: bool = false
     reveal: str = ""
     revealAgent: str = ""
 }

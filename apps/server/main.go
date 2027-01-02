@@ -47,6 +47,7 @@ type server struct {
 	catalog               *catalog.Store
 	google                *auth.Google
 	agentModels           *agents.Client
+	developmentLinks      *developmentLinks
 	sendInvitationMail    func(context.Context, catalog.Invitation) error
 	agentWork             chan string
 	agentScan             chan struct{}
@@ -269,6 +270,9 @@ func newHandler(root string, localOnly bool) (*server, error) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.developmentLinks != nil && s.developmentLinks.open(w, r) {
+		return
+	}
 	reader := !s.localOnly && strings.HasPrefix(r.URL.Path, "/p/")
 	if !reader && s.worktreeKey != "" && (len(r.Header.Values("X-R6-Worktree")) != 1 ||
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1) {

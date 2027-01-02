@@ -2,6 +2,7 @@ namespace outline
 
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
+    if b == .ShowInvitations && (op != .Sidebar || a != .Organizations || !invitation_ready(app)) { return false }
     if confirming_invite(app.shell) {
         let ok = revoke_decision(mut app, op, a, b)
         reflow(mut app)

@@ -36,6 +36,15 @@
 - 워크트리의 Git 관리 디렉터리에서 `r6-dev-id`를 보관합니다. 워크트리를 지웠다가 같은 경로에 다시 만들면 새 ID를 발급합니다. 외부 `.r6` 파일은 워크트리 전용 사본으로 편집합니다.
 - 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 두 앱과 전용 서버를 종료합니다. 작업 폴더를 지워도 출력된 데이터 폴더와 미전송 편집은 남습니다.
 
+### 동기화용 개발 앱의 조직 초대 메일
+
+`./script/build_and_run.sh --with-sync --build`로 만든 **dotbeam Dev Sync**에서 조직 초대나 재전송을 확정하면 `invite@r6.opqr.app`에서 실제 이메일을 보냅니다. 기존에 저장된 초대는 자동 발송하지 않습니다. **조직 관리 → 해당 조직 → 멤버**에서 초대받은 주소 옆 **⋯ → 초대 재전송…**을 누르고 `재전송`을 입력하세요.
+
+- 초대를 보낸 Mac에서 메일의 **개발 앱에서 받은 초대 열기**를 누르면 해당 워크트리의 앱이 열립니다. 메일 서비스가 앱 링크를 차단하면 표시된 전용 주소를 브라우저 주소창에 붙여 넣거나, 앱을 실행한 뒤 **실행 중인 개발 앱에서 열기**를 누르세요. 두 번째 링크는 이 앱의 전용 서버가 실행 중이어야 작동합니다.
+- 수신자는 초대를 받은 Google 계정으로 로그인해 참여를 확정합니다. 링크는 계정이나 초대 ID, 로그인 정보 없이 앱과 패널만 지정합니다. 다른 Mac이나 다른 워크트리에는 이 서버의 초대가 없습니다.
+- 빌드에는 전용 URL 스킴과 `fnox` 실행 경로만 기록합니다. 전용 서버는 발송할 때 workkit의 `projects/r6/dev-email/fnox.toml`에서 `R6_EMAIL_ACCOUNT_ID`와 `R6_EMAIL_API_TOKEN`을 읽어 [Cloudflare Email Service](https://developers.cloudflare.com/email-service/get-started/send-emails/)를 호출합니다. `~/prjs/personal/workkit/workkit env check r6 -e dev-email`로 설정을 확인하세요. `fnox` 설치 경로가 바뀌면 앱을 다시 빌드하세요.
+- 로컬 편집 앱, 검증용 빌드와 원본 체크아웃의 개발 서버는 초대 메일을 발송하지 않습니다. 문서나 워크스페이스를 직접 공유할 때도 메일이 발송되지 않습니다.
+
 ## 운영자 설정
 
 로컬 도구에는 Python 3.11 이상, uv, Go 1.27, OpenSSL, workkit의 fnox와 age가 필요합니다. VM에는 Python 3.11 이상과 SQLite 3.37 이상, systemd, flock이 필요합니다. 기존 workkit 설정은 `~/prjs/personal/workkit`에서 `./workkit env check r6`로 확인합니다.

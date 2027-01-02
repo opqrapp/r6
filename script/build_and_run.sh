@@ -113,7 +113,11 @@ cp .build/r6 "$binary"
 if [[ -n $profile_id ]]; then
   helper="$bundle/Contents/Helpers/r6-sync-server"
   mkdir -p "$bundle/Contents/Helpers"
-  (cd apps/server && go build -o "$helper" .)
+  flags=
+  if [[ $linked_dev == true && $with_sync == true && $mode != --verify ]]; then
+    flags=$(sync_invitation_flags "$scheme")
+  fi
+  (cd apps/server && go build -o "$helper" -ldflags "$flags" .)
   codesign --force --sign - "$helper"
 fi
 codesign --force --sign - "$bundle"

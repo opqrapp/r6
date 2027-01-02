@@ -68,7 +68,16 @@ unlink "$1/active"
 STOP
       chmod +x "$7"
     fi ;;
-  go) [[ $1 == build && $2 == -o ]]; touch "$3" ;;
+  go)
+    [[ $1 == build && $2 == -o && $4 == -ldflags && $6 == . ]]
+    if [[ $3 == */dev-sync/*.app/Contents/Helpers/r6-sync-server ]]; then
+      scheme=$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "${3%/Helpers/*}/Info.plist")
+      [[ $scheme == r6-com.opqrapp.r6.dev.*.sync ]]
+      [[ $5 == "-X main.developmentScheme=$scheme -X 'main.developmentFnox=${PWD%/apps/server}/bin/fnox'" ]]
+    else
+      [[ -z $5 ]]
+    fi
+    touch "$3" ;;
   codesign) [[ -e $4 ]]; echo "$4" >> signed ;;
   fnox) exit 1 ;;
 esac

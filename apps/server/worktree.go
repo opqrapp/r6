@@ -30,6 +30,7 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 		return err
 	}
 	defer listener.Close()
+	s.configureDevelopmentMail(listener.Addr().String(), developmentScheme, developmentFnox)
 	if err := s.open(); err != nil {
 		return err
 	}

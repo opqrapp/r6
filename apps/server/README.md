@@ -127,7 +127,7 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 
 두 목록 응답의 `invitations` 배열에는 `id`, `organizationID`, `organizationName`, `email`, `inviterEmail`, `expiresAt`(Unix 초), `replacesShares`, `mailStatus`가 들어갑니다. 기존 개별 공유의 유무는 수신자에게만 표시합니다. `mailStatus`는 발송 중(`sending`), 서비스 접수(`sent`), 실패(`failed`), 미설정(`disabled`)을 나타냅니다. 접수해도 받은편지함 도착은 보장되지 않습니다. 발송이 중단되면 2분 후부터 실패로 표시합니다. 메일 상태는 참여 권한에 영향을 주지 않습니다.
 
-[베타 메일 설정](../../docs/sync-environments.md#조직-초대-메일)을 적용한 서버에서만 메일을 보냅니다. 개발 서버에서는 외부 발송을 하지 않습니다.
+[베타 메일 설정](../../docs/sync-environments.md#조직-초대-메일)을 적용한 베타 서버와 [동기화용 개발 앱의 전용 서버](../../docs/sync-environments.md#동기화용-개발-앱의-조직-초대-메일)가 조직 초대 메일을 보냅니다. 동기화용 개발 앱에서 초대를 보내면 해당 워크트리의 전용 앱 링크가 포함됩니다.
 
 ### 조직 에이전트
 

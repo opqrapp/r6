@@ -187,3 +187,45 @@ test "organization rename follows the same ID to its new sorted position and pre
         assert StoreScript.finish() == 0
     }
 }
+
+test "invitation links wait for login and edits then refresh and reveal an already open directory" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        app.ready = false
+        assert !invitation_ready(app)
+        app.ready = true
+        app.locked = true
+        assert !invitation_ready(app)
+        app.locked = false
+        assert click_directory(mut app, .OrganizationMore, .Value(3))
+        assert click_directory(mut app, .RenameOrganization, .Value(41))
+        app.docs[0].input = field_input("미완성")
+        assert !invitation_ready(app)
+        assert !invoke(mut app, .Sidebar, .ShortcutsTool, .ShowInvitations, "")
+        assert !invoke(mut app, .Sidebar, .Organizations, .ShowInvitations, "")
+        assert app.shell.field == .RenameOrganization && app.docs[0].input.base.text == "미완성"
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+
+        app.unbound = true
+        app.shell.orgTree.filter = .Member
+        let mode = panel_code(.Organizations)
+        assert invitation_ready(app) && tool_visible(app.shell, mode)
+        expect_directory_write(app, .Idle, 0, "")
+        assert !invoke(mut app, .Sidebar, .Inbox, .ShowInvitations, "")
+        assert invoke(mut app, .Sidebar, .Organizations, .ShowInvitations, "")
+        assert app.panel_pending && !invitation_ready(app) && tool_visible(app.shell, mode)
+        let data = OrganizationResult {}
+        let node = OrganizationNode {}
+        directory_row(mut data, node, .Create, PanelRow { title: "새 조직" })
+        directory_row(mut data, node, .Root, PanelRow { title: "개인" })
+        directory_row(mut data, node, .Invitations, PanelRow { title: "받은 초대" }, 1)
+        directory_row(mut data, node, .Invitation, PanelRow { title: "여백", op: .AcceptInvite, a: .Value(9) })
+        expect_store(.PollPanel, 2, .Panel(.Organizations), "")
+        reply_store(remote_rows(move data.rows))
+        assert poll_panel(mut app) && invitation_ready(app)
+        assert app.shell.orgTree.filter == .All && dock_offset(app.shell, mode) == 1
+        assert frame_hits(directory_frame(app.shell), .AcceptInvite)
+        assert !app.shell.orgTree.revealInvitations && StoreScript.finish() == 0
+    }
+}

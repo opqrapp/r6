@@ -84,7 +84,8 @@ test "unsupported options stay invalid and retain their original wire value" {
     assert command_arg(.ImageField, 296) == .Field(.ImageCaption)
     assert command_arg(.ImageField, 299) == .Invalid(299)
     assert command_option(.Sidebar, 3) == .RestoreTool
-    assert command_option(.Sidebar, 4) == .Invalid(4)
+    assert command_option(.Sidebar, 4) == .ShowInvitations && arg_code(.ShowInvitations) == 4
+    assert command_option(.Sidebar, 5) == .Invalid(5)
     assert arg_code(command_option(.Sidebar, u64.MAX)) == u64.MAX
 }
 

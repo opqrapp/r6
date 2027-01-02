@@ -50,7 +50,7 @@ priv enum CommandArg {
     FullStyleList,
     MoveBefore, MoveAfter, MoveInside, CopyBefore, CopyAfter, CopyInside,
     NewDocument,
-    ToggleTool, ShowTool, HideTool, RestoreTool,
+    ToggleTool, ShowTool, HideTool, RestoreTool, ShowInvitations,
     CloseOverlay,
     NumberedDocument, ExplicitTarget,
     OtherDock,

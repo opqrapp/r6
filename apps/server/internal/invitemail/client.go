@@ -1,4 +1,4 @@
-// Package invitemail sends organization invitations through the beta mail proxy.
+// Package invitemail sends organization invitations.
 package invitemail
 
 import (
@@ -28,9 +28,12 @@ const (
 
 var accountPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
+var tokenPattern = regexp.MustCompile(`^[!-~]+$`)
+
 type Client struct {
-	url  string
-	http http.Client
+	token, app, callback string
+	url                  string
+	http                 http.Client
 }
 
 // New returns nil without error when mail is disabled. Only the beta proxy
@@ -42,16 +45,30 @@ func New(endpoint, accountID string) (*Client, error) {
 	if strings.TrimSuffix(endpoint, "/") != betaProxy || !accountPattern.MatchString(accountID) {
 		return nil, errors.New("invalid R6_EMAIL_ENDPOINT or R6_EMAIL_ACCOUNT_ID")
 	}
+	return newClient(betaProxy, accountID), nil
+}
+
+// NewDevelopment uses the fixed Cloudflare endpoint and links from the sync helper.
+func NewDevelopment(accountID, token, app, callback string) (*Client, error) {
+	if !accountPattern.MatchString(accountID) || !tokenPattern.MatchString(token) {
+		return nil, errors.New("invalid development email credentials")
+	}
+	c := newClient("https://api.cloudflare.com", accountID)
+	c.token, c.app, c.callback = token, app, callback
+	return c, nil
+}
+
+func newClient(endpoint, accountID string) *Client {
 	return &Client{
-		url: betaProxy + "/client/v4/accounts/" + accountID + "/email/sending/send",
+		url: endpoint + "/client/v4/accounts/" + accountID + "/email/sending/send",
 		http: http.Client{
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}, nil
+	}
 }
 
-func invitation(i catalog.Invitation) ([]byte, error) {
+func (c *Client) invitation(i catalog.Invitation) ([]byte, error) {
 	to, inviter, organization := i.Email, i.InviterEmail, i.OrganizationName
 	if len(to) > 512 || len(inviter) > 512 || len(organization) > 180 ||
 		inviter == "" || organization == "" || strings.IndexFunc(inviter, unicode.IsControl) >= 0 ||
@@ -70,11 +87,28 @@ func invitation(i catalog.Invitation) ([]byte, error) {
 	if i.Role == catalog.InviteAdmin {
 		role = "관리자"
 	}
-	textIntro := fmt.Sprintf("%s님이 닷빔 베타 서버의 ‘%s’ 조직에 %s로 초대했습니다.", inviter, organization, role)
+	server := "베타 서버"
+	if c.token != "" {
+		server = "개발 서버"
+	}
+	textIntro := fmt.Sprintf("%s님이 닷빔 %s의 ‘%s’ 조직에 %s로 초대했습니다.", inviter, server, organization, role)
 	htmlIntro := "<p>" + html.EscapeString(textIntro) + "</p>"
 	if message != "" {
 		textIntro += "\n\n> " + strings.ReplaceAll(message, "\n", "\n> ")
 		htmlIntro += "<blockquote>" + strings.ReplaceAll(html.EscapeString(message), "\n", "<br>") + "</blockquote>"
+	}
+	if c.token != "" {
+		steps := fmt.Sprintf("초대를 보낸 Mac에서 동기화용 개발 앱을 열고 초대받은 Google 계정 %s로 로그인하세요. ‘조직 관리’에서 ‘참여’를 누르세요.", to)
+		const fallback = "웹메일에서 첫 링크가 열리지 않으면 개발 앱을 실행한 뒤 아래 링크를 누르세요."
+		return json.Marshal(map[string]string{
+			"from":    "invite@r6.opqr.app",
+			"to":      to,
+			"subject": "[닷빔 · 개발 서버] ‘" + organization + "’ 조직 초대",
+			"text":    textIntro + "\n\n" + steps + "\n" + c.app + "\n\n" + fallback + "\n" + c.callback,
+			"html": htmlIntro + "<p>" + html.EscapeString(steps) +
+				`</p><p><a href="` + html.EscapeString(c.app) + `">개발 앱에서 받은 초대 열기</a><br>` + html.EscapeString(c.app) + `</p><p>` + fallback +
+				`</p><p><a href="` + html.EscapeString(c.callback) + `">실행 중인 개발 앱에서 열기</a></p>`,
+		})
 	}
 	steps := fmt.Sprintf("Mac에서 닷빔을 열고 베타 서버에서 Google 계정 %s로 로그인하세요. 서버를 전환했다면 앱이 다시 열린 뒤 링크를 한 번 더 여세요. ‘조직 관리’에서 ‘참여’를 누르세요.", to)
 	const install = "처음 사용하시면 닷빔의 최신 .pkg 파일을 받아 설치하세요."
@@ -91,7 +125,7 @@ func invitation(i catalog.Invitation) ([]byte, error) {
 
 // Send reports acceptance for the requested address, not final inbox delivery.
 func (c *Client) Send(ctx context.Context, i catalog.Invitation) error {
-	payload, err := invitation(i)
+	payload, err := c.invitation(i)
 	if err != nil {
 		return err
 	}
@@ -100,6 +134,9 @@ func (c *Client) Send(ctx context.Context, i catalog.Invitation) error {
 		return errors.New("invalid invitation request")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.New("invitation request failed")
