@@ -4,7 +4,7 @@ namespace outline
 // pane edits an earlier row or the user folds an unrelated branch.
 priv struct NavigationLocation {
     focus: u64 = 0
-    trail: Vec<u64> = []
+    trail: Vec<FocusReturn> = []
     row: u64 = 0
     column: u64 = 0
     end_row: u64 = 0

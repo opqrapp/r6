@@ -47,7 +47,7 @@ priv struct Mark {
 priv struct Input {
     completion_clock: Vec<HideDeadline> = []
     expansion: Vec<Selection> = []
-    focus_trail: Vec<u64> = []
+    focus_trail: Vec<FocusReturn> = []
     branches: BranchSelection = BranchSelection {}
     saved: Snapshot
     base: Page

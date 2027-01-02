@@ -50,6 +50,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if close_search { let _ = send_search(mut app, .Closing { escape: op == .Dismiss }) }
     let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
     take_explorer_navigation(mut app.shell, op)
+    let focus = returning_focus(app, op, a)
     let ok = run_command(mut app, op, a, b, text)
     if ok && (is_dock_op(op) || (op == .Sidebar && a != .TrashTool) || op == .ToggleNavigation) {
         load_docked_trash(mut app)
@@ -82,6 +83,10 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         preferences(mut app, true)
     }
     reflow(mut app)
+    if ok && tab == current_tab(app.shell) && before == app.shell.catalog.selected &&
+       focus is .Some((root, row, offset)) {
+        if restore_focus_scroll(mut app, root, row, offset) { return true }
+    }
     // Escape restores the document viewport, even when its caret is offscreen.
     if returning && app.shell.catalog.activeOrganization == arg_value(a) { return ok }
     if organization_field(field) && app.shell.field == .Idle { return ok }

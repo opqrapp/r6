@@ -237,7 +237,9 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         let .Some(i) = selected_index(app) else { return false }
         if !app.writable && op != .Fold && op != .FocusBranch && op != .SelectRelative { return false }
         if is_paste_or_delete_op(op) && !resume_edit_target(mut app, i) { return false }
-        return timed_edit_command(mut app, i, op, a, b, text)
+        let ok = timed_edit_command(mut app, i, op, a, b, text)
+        if ok && op == .FocusBranch { commit_focus(mut app, i, a) }
+        return ok
     }
     if op == .SwitchServer && app.shell.sidebar == UPDATE_PANEL && (a == .Beta || a == .Production) {
         let name = if a == .Beta { "베타" } else { "운영" }

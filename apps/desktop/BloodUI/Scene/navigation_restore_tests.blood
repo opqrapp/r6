@@ -37,7 +37,8 @@ test "a history jump in one tab restores branch focus without rolling back the d
         reflow(mut app)
         assert restore_navigation(mut app, visit)
         assert app.active == 1 && app.docs[1].input.saved.focus == 2
-        assert app.docs[1].input.base.text == "나\n다" && app.docs[1].input.focus_trail == [0]
+        assert app.docs[1].input.base.text == "나\n다"
+        assert app.docs[1].input.focus_trail.len() == 1 && app.docs[1].input.focus_trail[0].root == 0
         assert app.docs[1].input.prior.is_empty() && app.docs[1].input.version == 0
     }
 }
