@@ -317,6 +317,12 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if index == 0 { continue }
         if index > handles.len() { fail invalid_account() }
         reply.rows[i].a = value_arg(handles[index - 1])
+        if reply.rows[i].share is .Some(info) && info.revoke != 0 {
+            if info.revoke > handles.len() { fail invalid_account() }
+            let mapped = info.clone()
+            mapped.revoke = handles[info.revoke - 1]
+            reply.rows[i].share = .Some(move mapped)
+        }
     }
     std.json.encode(PanelState {
         notice: move reply.invitationNotice, rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed, agentCreated: move reply.agentCreated

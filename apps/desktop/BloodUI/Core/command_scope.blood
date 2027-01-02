@@ -7,7 +7,7 @@ priv fn native_command(op: CommandOp) -> bool {
         .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
         .ToggleNameNotice | .OpenPanePublication | .BodyThumb | .SheetThumb | .ShortcutThumb |
         .OrganizationFilter | .OrganizationToggle | .OrganizationMore | .OrganizationResume |
-        .OrganizationConfirm | .RenameOrganization | .Wizard | .WizardInvite | .CopyDirectoryEmail => false
+        .OrganizationConfirm | .RenameOrganization | .ShareModal | .Wizard | .WizardInvite | .CopyDirectoryEmail => false
         _ => true
     }
 }

@@ -56,3 +56,38 @@ test "workspace invites are distinct from organization memberships and ordinary 
     invite.role = "admin"
     assert (try check_invitation(invite, "")) is .Err(_)
 }
+
+test "delivery diagnostics travel with only their own invitation and do not invalidate unchanged invitations" {
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: "프로젝트",
+        workspaceID: .Some(ACCOUNT_SPACE), workspaceName: .Some("발표"), role: "editor",
+        email: "guest@example.invalid", inviterEmail: "owner@example.invalid", mailStatus: "failed",
+        mailFailure: .Some("발송 요청 횟수 제한 · HTTP 429"), expiresAt: 10, replacesShares: false
+    }
+    let result = OrganizationResult {}
+    space_invite_rows(mut result, invite, "version")
+    let old = invite.clone()
+    old.mailFailure = .None
+    assert still_invited([old.clone()], invite)
+    old.id = ACCOUNT_ALICE
+    assert !still_invited([old.clone()], invite)
+    old.email = "other@example.invalid"
+    space_invite_rows(mut result, old, "version")
+    let .Ok(reply) = try std.json.decode<OrganizationResult>(std.json.encode(result)) else { assert false; return }
+    assert reply.rows.len() == 4 && reply.rows[1].share.is_none() && reply.rows[3].share.is_none()
+    let .Some(first) = reply.rows[0].share else { assert false; return }
+    let .Some(second) = reply.rows[2].share else { assert false; return }
+    assert first.key != second.key && first.name == invite.email && second.name == old.email
+    assert first.mail == .Failed && first.role == .Editor && first.failure.contains("HTTP 429") && second.failure.is_empty()
+    assert value_arg(first.revoke) == reply.rows[1].a && value_arg(second.revoke) == reply.rows[3].a
+}
+
+test "grant impact separates removed access from a retained or changed role" {
+    let effects: Vec<AccessEffect> = [
+        AccessEffect { email: "one@example.invalid", before: "viewer", after: "" },
+        AccessEffect { email: "two@example.invalid", before: "viewer", after: "viewer" },
+        AccessEffect { email: "three@example.invalid", before: "editor", after: "viewer" },
+        AccessEffect { email: "four@example.invalid", before: "", after: "editor" }
+    ]
+    assert effect_summary(effects) == "공간 접근 해제 1명 · 새로 접근 1명 · 권한 변경 1명 · 권한 유지 1명"
+}

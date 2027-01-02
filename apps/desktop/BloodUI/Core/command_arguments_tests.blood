@@ -1,5 +1,15 @@
 namespace outline
 
+test "space sharing actions are local and preserve a target key" {
+    assert !native_command(.ShareModal) && command_op(command_code(.ShareModal)) == .Some(.ShareModal)
+    for action in [ShareControl.All, .Active, .Pending, .Failed, .Email, .Role, .Search,
+                   .Failure, .Confirm, .Back, .More] {
+        assert command_arg(.ShareModal, arg_code(.Share(action))) == .Share(action)
+    }
+    assert command_option(.ShareModal, 184) == .Value(184)
+    assert command_arg(.ShareModal, 0) == .Invalid(0) && command_arg(.ShareModal, u64.MAX) == .Invalid(u64.MAX)
+}
+
 test "wizard actions are local controls with typed arguments" {
     for op in [CommandOp.Wizard, .WizardInvite] {
         assert !native_command(op) && command_op(command_code(op)) == .Some(op)

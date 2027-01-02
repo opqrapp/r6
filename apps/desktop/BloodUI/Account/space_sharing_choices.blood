@@ -98,6 +98,9 @@ priv fn review_space_grant(key: u64, task: OrganizationTask, profile: AccountPro
     edit.preview = .Some(token.clone())
     if preview.effects is .Some(effects) {
         if effects.len() > 256 { fail invalid_account() }
+        if edit.before.is_some() || (edit.after is .Some(recipient) && recipient.organizationID.is_some()) {
+            result.rows[0].detail = effect_summary(effects)
+        }
         for effect in effects {
             let before = effect_label(effect.before)?
             let after = effect_label(effect.after)?
@@ -105,11 +108,11 @@ priv fn review_space_grant(key: u64, task: OrganizationTask, profile: AccountPro
             if edit.before.is_none() && effect.before.is_empty() && edit.after is .Some(next) && next.email.is_some() { continue }
             result.rows.push(PanelRow { title: grant_label(current, effect.email, effect.grantID), detail })
         }
-    } else if edit.before.is_some() {
-        result.rows.push(PanelRow { title: "다른 조직과 직접 공유한 권한은 유지됩니다." })
+    } else if edit.before.is_some() || (edit.after is .Some(recipient) && recipient.organizationID.is_some()) {
+        result.rows[0].detail = "개인별 영향을 확인할 수 없습니다. 다른 경로로 받은 권한은 유지됩니다."
     }
     edit.command = .CommitGrant
-    space_edit_row(mut result, "변경 적용", "", move edit)
+    grant_review_row(mut result, task, profile, current, move edit)
     space_edit_back(mut result, task)
     result
 }
@@ -121,4 +124,25 @@ priv fn effect_label(role: str) -> str fails { Issue } {
         "" => "공간 권한 없음"
         _ => { fail invalid_account() }
     }
+}
+
+// The server omits effects when some memberships are private or the list is too large.
+// An omitted list must never be presented as zero people affected.
+priv fn effect_summary(effects: Vec<AccessEffect>) -> str {
+    let removed = 0u64
+    let added = 0u64
+    let changed = 0u64
+    let kept = 0u64
+    for effect in effects {
+        if effect.before == effect.after { kept += 1 }
+        else if effect.after.is_empty() { removed += 1 }
+        else if effect.before.is_empty() { added += 1 }
+        else { changed += 1 }
+    }
+    let notes = Vec.new<str>()
+    if removed != 0 { notes.push("공간 접근 해제 ${removed}명") }
+    if added != 0 { notes.push("새로 접근 ${added}명") }
+    if changed != 0 { notes.push("권한 변경 ${changed}명") }
+    if kept != 0 { notes.push("권한 유지 ${kept}명") }
+    if notes.is_empty() { "현재 멤버의 공간 권한은 바뀌지 않습니다." } else { std.text.join(notes, " · ") }
 }

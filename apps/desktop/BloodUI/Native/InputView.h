@@ -36,13 +36,20 @@ static inline BOOL fieldAllowsNewline(HGAction field, NSEventType type, unsigned
            (type == NSEventTypeKeyDown && (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter));
 }
 
+static inline BOOL spaceShareInput(HGAction field) {
+    return field == HGShareModal || field == HGWorkspaceRead || field == HGWorkspaceWrite ||
+           field == HGReplaceWithViewer || field == HGReplaceWithEditor;
+}
+
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
     return inlineNameInput(field) || field == HGSearch || field == HGFilterShortcuts || field == HGTrashFilter ||
-           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
+           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field) ||
+           spaceShareInput(field);
 }
 
 static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
-    return enter && repeat && (inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
+    return enter && repeat && (inlineNameInput(field) || field == HGSwitchServer || field == HGReplaceInDocument ||
+                               organizationInput(field) || spaceShareInput(field));
 }
 
 @interface HGInputView : NSView <NSTextInputClient>

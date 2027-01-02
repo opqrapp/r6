@@ -69,6 +69,12 @@ impl std.Json for KeyBinding {
 @derive(std.Json)
 priv struct WirePanelRow {
     @std.Json(omit_empty)
+    share: Option<ShareInfo> = .None
+    @std.Json(omit_empty)
+    shareAction: Option<ShareAction> = .None
+    @std.Json(omit_empty)
+    shareInvitation: Option<bool> = .None
+    @std.Json(omit_empty)
     shareKind: Option<ShareRowKind> = .None
     @std.Json(omit_empty)
     organization: Option<OrganizationNode> = .None
@@ -95,6 +101,7 @@ priv struct WirePanelRow {
 impl std.Json for PanelRow {
     fn to_json(row: Self, mut out: [u8], mut at: u64) {
         let wire = WirePanelRow {
+            share: row.share.clone(), shareAction: row.shareAction, shareInvitation: if row.shareInvitation { .Some(true) } else { .None },
             shareKind: row.shareKind, directoryMenu: row.directoryMenu.clone(),
             organization: row.organization.clone(), confirmation: row.confirmation.clone(),
             title: row.title.clone(), detail: row.detail.clone(), op: row.op, a: arg_code(row.a), b: arg_code(row.b),
@@ -112,6 +119,7 @@ impl std.Json for PanelRow {
         let wire: WirePanelRow = std.Json.from_json_at(bytes, mut at, depth)?
         let op = wire.op
         PanelRow {
+            share: move wire.share, shareAction: wire.shareAction, shareInvitation: wire.shareInvitation ?? false,
             shareKind: wire.shareKind, directoryMenu: move wire.directoryMenu,
             organization: move wire.organization, confirmation: move wire.confirmation,
             pinSpace: wire.pinSpace, pinSource: move wire.pinSource, pinOwner: move wire.pinOwner,

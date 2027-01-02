@@ -6,13 +6,24 @@ priv fn check_workspace_invites(mut b: Backend, f: SyncFixture, remote: AccountW
     let pending = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(review, .CommitGrant)?.a, "", key)?
     assert read_space_sharing(b.api, remote.id)?.access.is_empty()
     let resend = fixture_command(pending, .ReviewGrant)?
-    assert resend.title == "초대 메일 다시 보내기…"
+    let .Some(info) = resend.share else { fail invalid_account() }
+    assert resend.title == "초대 메일 다시 보내기…" && info.name == "not-registered@example.invalid"
+    assert info.mail == .Disabled && info.role == .Viewer && info.revoke != 0 && value_arg(info.revoke) != resend.a
+    let linked = for row in pending.rows {
+        if row.op == .ReviewGrant && row.a == value_arg(info.revoke) { break row.title == "초대 취소…" }
+    } else { false }
+    assert linked
     let again = fixture_panel(mut b, .Sharing, .ReviewGrant, resend.a, "", key)?
+    let prompt = fixture_command(again, .CommitGrant)?
+    assert prompt.shareInvitation && prompt.confirmation is .Some(resend_info) && resend_info.impact.contains("교체") && resend_info.member.contains(info.name)
     let resent = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(again, .CommitGrant)?.a, "", key)?
     let cancel = for row in resent.rows {
         if row.op == .ReviewGrant && row.title == "초대 취소…" { break row.a.clone() }
     } else { fail invalid_account() }
+    assert fixture_command(resent, .ReviewGrant)?.share is .Some(replacement) &&
+           value_arg(replacement.revoke) == cancel && replacement.revoke != info.revoke
     let revoke = fixture_panel(mut b, .Sharing, .ReviewGrant, cancel, "", key)?
+    assert fixture_command(revoke, .CommitGrant)?.shareAction == .Some(.Remove)
     let refreshed = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(revoke, .CommitGrant)?.a, "", key)?
     assert (try fixture_command(refreshed, .ReviewGrant)) is .Err(_)
     let address = "not-registered@example.invalid"
@@ -44,11 +55,14 @@ priv fn check_workspace_invites(mut b: Backend, f: SyncFixture, remote: AccountW
     assert account_workspace(peer, remote.id)?.role == .Some("editor") && organization_invitations(peer, "")?.is_empty()
     assert guest.available.len() == 1 && guest.available[0].id == remote.id
     let current = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert fixture_command(current, .InspectGrant)?.share is .Some(active) && active.mail == .Active &&
+           active.role == .Editor && active.name == address && active.revoke == 0
     let edit = fixture_panel(mut b, .Sharing, .InspectGrant, fixture_command(current, .InspectGrant)?.a, "", key)?
     let remove = for row in edit.rows {
         if row.op == .ReviewGrant && row.title == "공유 해제…" { break row.a.clone() }
     } else { fail invalid_account() }
     let remove_review = fixture_panel(mut b, .Sharing, .ReviewGrant, remove, "", key)?
+    assert fixture_command(remove_review, .CommitGrant)?.shareAction == .Some(.Remove)
     let _ = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(remove_review, .CommitGrant)?.a, "", key)?
     assert read_space_sharing(b.api, remote.id)?.access.is_empty()
 }

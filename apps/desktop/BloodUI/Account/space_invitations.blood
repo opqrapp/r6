@@ -18,6 +18,10 @@ priv fn space_invitations(task: OrganizationTask) -> Vec<OrganizationInvitation>
     let seen = Set.new<str>()
     for invite in directory.invitations {
         check_invitation(invite, task.org)?
+        if invite.mailFailure is .Some(reason) {
+            if reason.len() > 96 { fail invalid_account() }
+            for c in reason.chars() { if account_control(c) { fail invalid_account() } }
+        }
         if invite.workspaceID != .Some(task.workspace.clone()) || !seen.insert(invite.id.clone()) { fail invalid_account() }
     }
     std.mem.take(mut directory.invitations)
@@ -37,14 +41,7 @@ priv fn pending_space_rows(mut result: OrganizationResult, task: OrganizationTas
         }
     }
     for invite in pending {
-        let role = access_label(invite.role)
-        result.rows.push(PanelRow { title: "${invite.email} · $role 초대 대기", detail: invitation_mail_result(invite) })
-        space_edit_row(mut result, "초대 메일 다시 보내기…", "", SpaceEdit {
-            revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Resend(invite.clone()))
-        })
-        space_edit_row(mut result, "초대 취소…", "", SpaceEdit {
-            revision: revision.clone(), command: .ReviewGrant, invitation: .Some(.Revoke(invite.clone()))
-        })
+        space_invite_rows(mut result, invite, revision)
     }
 }
 
@@ -60,14 +57,15 @@ priv fn review_space_invitation(task: OrganizationTask, move edit: SpaceEdit) ->
             ("초대 메일 보내기", address.clone(), entry.role.clone(),
              "아직 가입하지 않았습니다. 이 이메일로 로그인하고 초대를 수락하면 권한이 생깁니다.")
         }
-        .Resend(invite) => ("초대 메일 다시 보내기", invite.email.clone(), invite.role.clone(),
-                            "기존 초대를 새 초대로 바꿉니다. 수락하면 권한이 생깁니다.")
+        .Resend(invite) => ("다시 보내기", invite.email.clone(), invite.role.clone(),
+                            "기존 초대를 새 초대로 교체합니다. 7일 안에 수락하면 권한이 생깁니다.")
         .Revoke(invite) => ("초대 취소", invite.email.clone(), invite.role.clone(),
                             "이 초대로는 더 이상 공간에 참여할 수 없습니다.")
     }
-    result.rows.push(PanelRow { title: "$email · ${access_label(role)}", detail: impact })
+    let target = "$email · ${access_label(role)}"
+    result.rows.push(PanelRow { title: target.clone(), detail: impact.clone() })
     edit.command = .CommitGrant
-    space_edit_row(mut result, title, "", move edit)
+    share_commit_row(mut result, task, title, target, impact, move edit)
     result.rows.push(PanelRow { title: "돌아가기", op: .WorkspaceAccess, a: value_arg(task.document) })
     result
 }
@@ -99,7 +97,7 @@ priv fn commit_space_invitation(key: u64, task: OrganizationTask, edit: SpaceEdi
             invitation_mail_result(sent)
         }
         .Resend(invite) => {
-            if !pending.contains(invite) { fail stale_space_invitation() }
+            if !still_invited(pending, invite) { fail stale_space_invitation() }
             let bytes = invitation_request(task.api, "POST", "$path/${invite.id}/resend", "")?
             let sent = sent_invitation(bytes, task.org, invite.email)?
             if sent.workspaceID != invite.workspaceID || sent.role != invite.role ||
@@ -107,7 +105,7 @@ priv fn commit_space_invitation(key: u64, task: OrganizationTask, edit: SpaceEdi
             invitation_mail_result(sent)
         }
         .Revoke(invite) => {
-            if !pending.contains(invite) { fail stale_space_invitation() }
+            if !still_invited(pending, invite) { fail stale_space_invitation() }
             let _ = invitation_request(task.api, "DELETE", "$path/${invite.id}", "")?
             "초대를 취소했습니다."
         }

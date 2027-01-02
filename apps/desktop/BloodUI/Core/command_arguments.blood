@@ -67,7 +67,7 @@ priv enum CommandArg {
     RecentSearch, PinnedSearch,
     ChildMenu,
     OrgFilter(OrganizationFilter), OrgMembers, OrgAgents, OrgSpaces, OrgInvitations, OrgTransfers,
-    Wizard(WizardAction)
+    Share(ShareControl), Wizard(WizardAction)
 }
 
 priv fn value_arg(value: u64) -> CommandArg {

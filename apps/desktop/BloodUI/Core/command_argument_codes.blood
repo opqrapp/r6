@@ -17,6 +17,19 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .Value(value) => value
         .Invalid(raw) => raw
         .Field(op) => command_code(op)
+        .Share(action) => match action {
+            .All => 1
+            .Active => 2
+            .Pending => 3
+            .Failed => 4
+            .Email => 5
+            .Role => 7
+            .Search => 8
+            .Failure => 9
+            .Confirm => 10
+            .Back => 11
+            .More => 12
+        }
         .Wizard(action) => match action {
             .Name => 1
             .Email => 2

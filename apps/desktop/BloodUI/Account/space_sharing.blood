@@ -61,17 +61,6 @@ priv fn space_edit_op(op: CommandOp) -> bool {
     }
 }
 
-priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, move edit: SpaceEdit) {
-    let op = edit.command
-    assert space_edit_op(op)
-    let shareKind: Option<ShareRowKind> = .None
-    if op == .InspectGrant && edit.before is .Some(entry) {
-        shareKind = if entry.organizationID.is_some() { .Some(.Organization) } else { .Some(.Person) }
-    }
-    let handle = organization_key(mut result, OrganizationAction { kind: .Access, edit: .Some(move edit) })
-    result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), shareKind, op, a: value_arg(handle) })
-}
-
 priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bool = false,
                            change: ShareChange = .Existing) -> SpaceSharing needs { HTTP } fails { Issue } {
     if !is_uuid(id) { fail invalid_account() }

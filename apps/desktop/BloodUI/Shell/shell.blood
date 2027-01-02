@@ -8,6 +8,9 @@ priv struct Entry {
 }
 
 priv struct PanelRow {
+    share: Option<ShareInfo> = .None
+    shareAction: Option<ShareAction> = .None
+    shareInvitation: bool = false
     shareKind: Option<ShareRowKind> = .None
     organization: Option<OrganizationNode> = .None
     directoryMenu: Option<DirectoryMenu> = .None

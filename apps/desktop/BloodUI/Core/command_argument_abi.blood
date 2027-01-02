@@ -11,6 +11,20 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             _ => .Invalid(raw)
         }
         .Poll => optional_flag(raw, .ClassicScroll)
+        .ShareModal => match raw {
+            1 => .Share(.All)
+            2 => .Share(.Active)
+            3 => .Share(.Pending)
+            4 => .Share(.Failed)
+            5 => .Share(.Email)
+            7 => .Share(.Role)
+            8 => .Share(.Search)
+            9 => .Share(.Failure)
+            10 => .Share(.Confirm)
+            11 => .Share(.Back)
+            12 => .Share(.More)
+            _ => .Invalid(raw)
+        }
         .Wizard => match raw {
             1 => .Wizard(.Name)
             2 => .Wizard(.Email)

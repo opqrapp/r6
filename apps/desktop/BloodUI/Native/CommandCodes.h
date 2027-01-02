@@ -402,4 +402,5 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGInspectPoint = 985,
     HGProfiler = 986,
     HGLogs = 987,
+    HGShareModal = 988,
 };
