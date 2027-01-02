@@ -128,6 +128,7 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
     }
     if p.op == .PaneItem { return pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, true) }
     if p.op == .FocusOut { return zoom_action(mut app, p) }
+    if p.op == .ChooseMention { return mention_action(mut app, p) }
     if p.op == .NewPage { return page_action(mut app, p) }
     if app.shell.gallery.active { return gallery_select(mut app, p) }
     if p.group == 90 { return format_action(mut app, p) }

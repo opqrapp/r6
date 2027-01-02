@@ -104,6 +104,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     if e.op == .OrganizationMenu && app.shell.menu.mode == .OrganizationMenu { cancel_pane_menu(mut app.shell); return true }
     if app.shell.menu.mode != .Idle && pane_menu_event(mut app, e, text) is .Some(done) { return done }
     if popover_input(mut app, e) is .Some(done) { return done }
+    if app.mention.is_some() && mention_event(mut app, e) is .Some(done) { return done }
     if format_navigation(mut app, e) { return true }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
     let had_focus = e.op == .MouseDown && app.shell.controls.active
@@ -249,7 +250,9 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
        !resume_history(mut app) { return false }
     if boundary_command(app.docs[i], e) is .Some(slide) && !slide_buffer(mut app, slide) { return false }
     let keep_fold = e.op == .FoldRow && visible_fold(app, e.a)
+    let start = mention_start(app, e, text)
     let ok = timed_command(mut app, e, text)
+    if ok && i > 0 { track_mention(mut app, start) }
     if ok && (e.op == .Undo || e.op == .Redo) && i > 0 && !app.shell.file && missing_labels(app.docs[i]) {
         let _ = save_all(mut app)
     }

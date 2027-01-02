@@ -1,0 +1,147 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum MentionKind { Document, File, Create, Person, AI }
+
+priv struct MentionChoice {
+    kind: MentionKind
+    id: u64 = 0
+    name: str
+    key: str = ""
+    detail: str = ""
+}
+
+@derive(Copy)
+priv struct BodyMention {
+    tab: u64
+    start: u64
+    version: u64
+    document: u64
+    selected: Option<u64> = .None
+    offset: u64 = 0
+}
+
+// Only an insertion at a caret opens a session. A paste, history step or
+// revisiting an existing @ can never make Return execute an action.
+priv fn mention_start(app: Editor, e: Event, text: str) -> Option<u64> {
+    if app.active == 0 || app.shell.file { return .None }
+    let s: view Input = app.docs[app.active].input
+    let selection = s.saved.selection.span
+    if e.op == .Insert && s.mark.is_none() && text == "@" &&
+       selection.len == 0 && (e.c == u64.MAX || Span { start: e.c, len: e.d } == selection) {
+        return .Some(selection.start)
+    }
+    if e.op != .Mark && e.op != .Insert && e.op != .Finish && e.op != .DeleteBackward { return .None }
+    let .Some(m) = app.mention else { return .None }
+    if !mention_active(app) { return .None }
+    .Some(m.start)
+}
+
+priv fn track_mention(mut app: Editor, start: Option<u64>) needs { Store } {
+    let .Some(at) = start else { app.mention = .None; return }
+    let fresh = app.mention.is_none()
+    let i = app.active
+    app.mention = .Some(BodyMention {
+        tab: current_tab(app.shell), start: at, document: app.docs[i].id, version: app.docs[i].input.version
+    })
+    if !mention_active(app) { app.mention = .None; return }
+    app.docs[i].input.slash = .None
+    if fresh { load_mention_people(mut app) }
+}
+
+priv fn mention_span(app: Editor) -> Option<Span> {
+    let .Some(m) = app.mention else { return .None }
+    if m.tab != current_tab(app.shell) || !body_choices_allowed(app) || app.shell.space_share.is_some() { return .None }
+    let doc: view Buffer = app.docs[app.active]
+    let s: view Input = doc.input
+    if doc.id != app.shell.catalog.selected || !tab_access_ready(app.shell) { return .None }
+    if doc.id != m.document || s.version != m.version || s.base.lines.is_empty() { return .None }
+    let cursor = s.saved.selection.span
+    if cursor.len != 0 || cursor.start <= m.start { return .None }
+    let span = Span { start: m.start, len: cursor.start - m.start }
+    let line = s.base.lines[line_at(s.base, cursor.start)]
+    if m.start < line.start || s.saved.tree.rows[line.index].style == CODE_STYLE { return .None }
+    let (left, right) = page_bytes(s.base, span)?
+    if left == right || s.base.text.byte(left) != 64 ||
+       (left > 0 && !std.text.is_whitespace(std.text.decode_char(s.base.text, std.text.prev_grapheme(s.base.text, left)).c)) { return .None }
+    if s.saved.runs.lookup(line.id) is .Some(runs) {
+        for run in runs {
+            if (run.marks & 8) != 0 && run.start <= m.start - line.start &&
+               run.start + run.len > m.start - line.start { return .None }
+        }
+    }
+    .Some(span)
+}
+
+priv fn mention_active(app: Editor) -> bool { mention_span(app).is_some() }
+
+priv fn mention_search_text(page: Page, span: Span) -> str {
+    let .Some((a, b)) = page_bytes(page, span) else { return "" }
+    page.text[a..b].trim().clone()
+}
+
+priv fn mention_query(s: Input, span: Span) -> str {
+    let start = span.start + 1
+    if s.mark is .Some(mark) && mark.range.start >= start {
+        return mention_search_text(mark.page, Span { start, len: mark.range.start + mark.range.len - start })
+    }
+    mention_search_text(s.base, Span { start, len: span.len - 1 })
+}
+
+priv fn body_mention_choices(app: Editor, span: Span) -> Vec<MentionChoice> {
+    let doc: view Buffer = app.docs[app.active]
+    let title = mention_query(doc.input, span)
+    let filter = std.text.lower(title)
+    let choices = Vec.new<MentionChoice>()
+    let matches = Vec.new<MentionChoice>()
+    let catalog: view Catalog = app.shell.catalog
+    let .Some(source) = entry_index(catalog, doc.id) else { return choices }
+    if catalog.entries[source].parent == u64.MAX { return choices }
+    let personal = catalog.entries[source].personal
+    for person in move body_mention_people(app) {
+        if filter.is_empty() || std.text.lower(person.name).contains(filter) ||
+           std.text.lower(person.detail).contains(filter) { matches.push(move person) }
+    }
+    let exact = false
+    for entry in catalog.entries {
+        if entry.parent == u64.MAX || (entry.kind != 1 && entry.kind != 3) ||
+           (entry.personal && !personal) { continue }
+        let name = if filter.is_empty() { "" } else { std.text.lower(entry.name) }
+        if !filter.is_empty() && !name.contains(filter) { continue }
+        if !filter.is_empty() && name == filter { exact = true }
+        let kind: MentionKind = if entry.kind == 1 { .Document } else { .File }
+        let item = MentionChoice { kind, id: entry.id, name: entry.name.clone(), detail: entry.tabPath.clone() }
+        if !filter.is_empty() && name == filter { choices.push(move item) }
+        else { matches.push(move item) }
+    }
+    for item in move matches { choices.push(move item) }
+    if !exact && workspace_valid_name(title) && std.text.grapheme_count(title) <= 255 && can_write_tree(app.shell) {
+        choices.push(MentionChoice { kind: .Create, name: title })
+    }
+    choices
+}
+
+priv fn mention_identity(c: MentionChoice) -> u64 {
+    let kind = match c.kind {
+        .Person => "person"
+        .AI => "agent"
+        .Create => "create"
+        .Document => "doc"
+        .File => "file"
+    }
+    ui.key(kind).index(c.id).child(c.key).child(c.name).bits
+}
+
+priv fn selected_mention(s: Input, span: Span, m: BodyMention, choices: Vec<MentionChoice>) -> Option<u64> {
+    if choices.is_empty() { return .None }
+    if choices.len() == 1 && choices[0].kind == .Create { return .Some(0) }
+    let .Some(key) = m.selected else {
+        if m.offset != 0 || (choices[0].kind != .Document && choices[0].kind != .File) ||
+           mention_query(s, span).is_empty() { return .None }
+        return .Some(0)
+    }
+    for i in 0..choices.len() {
+        if mention_identity(choices[i]) == key { return .Some(i) }
+    }
+    .None
+}

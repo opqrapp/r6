@@ -52,6 +52,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             return flag(controls) | (flag(s.recording) << 1) | (flag(s.key_panel.list_focus) << 2) |
                    (flag(s.field == .FilterShortcuts) << 3)
         }
+        if key == 99 { return flag(mention_active(app)) }
         if key == 98 { return flag(app.archive_refresh) }
         if key == 89 { return flag(app.archive_job != .Idle) }
         if key == 87 { return flag(app.shell.sections.contains(app.shell.catalog.selected)) }

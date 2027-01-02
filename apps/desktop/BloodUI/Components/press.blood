@@ -69,7 +69,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
         if !release_inside(held, p) { return .Some(true) }
         return .Some(activate_part(mut app, p))
     }
-    if held.op == .NewPage {
+    if held.op == .NewPage || held.op == .ChooseMention {
         let .Some(page) = page_frame(app) else { return .Some(true) }
         let .Some(p) = button_at(page, e.x, e.y) else { return .Some(true) }
         if !release_inside(held, p) { return .Some(true) }

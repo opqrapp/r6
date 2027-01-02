@@ -15,6 +15,8 @@ priv struct ParkedWindow {
     others: Vec<Sheet> = []
     motion: EditorMotion = EditorMotion {}
     completion_fade: Option<CompletionFade> = .None
+    mention: Option<BodyMention> = .None
+    mention_directory: BodyDirectory = BodyDirectory {}
     row_source: Option<RowDragSource> = .None
     row_pointer: Option<Event> = .None
     row_target: Option<Box> = .None
@@ -81,6 +83,8 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     std.mem.swap(mut app.focused, mut other.focused)
     std.mem.swap(mut app.motion, mut other.motion)
     std.mem.swap(mut app.completion_fade, mut other.completion_fade)
+    std.mem.swap(mut app.mention, mut other.mention)
+    std.mem.swap(mut app.mention_directory, mut other.mention_directory)
     std.mem.swap(mut app.row_source, mut other.row_source)
     std.mem.swap(mut app.row_pointer, mut other.row_pointer)
     std.mem.swap(mut app.row_target, mut other.row_target)

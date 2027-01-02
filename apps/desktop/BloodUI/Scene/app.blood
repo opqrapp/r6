@@ -47,6 +47,8 @@ priv struct Sheet {
 }
 
 priv struct Editor {
+    mention: Option<BodyMention> = .None
+    mention_directory: BodyDirectory = BodyDirectory {}
     navigation: NavigationHistory = NavigationHistory {}
     writing: Option<PendingWrite> = .None
     autosave_after: u64 = 0
@@ -320,6 +322,9 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     }
     app.bounds = bounds
     app.active = current
+    if app.mention is .Some(m) && (current == 0 || tab != m.tab || app.docs[current].id != m.document) {
+        app.mention = .None
+    }
     // show_window clears active first, so repainting a background window is not a switch.
     // Moving the typed tab to another pane ends its group now, so moving it back cannot reopen it.
     let moved = tab == app.undo_tab && app.shell.active != app.undo_pane

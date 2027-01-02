@@ -4,13 +4,18 @@ priv const PAGE_CHOICE: u64 = 96
 
 // The text engine supplies the caret anchor only. A single menu row owns
 // the visible labels, the target and the accessible action.
-priv fn page_button(app: Editor) -> Option<Box> {
+priv fn body_choices_allowed(app: Editor) -> bool {
     if app.active == 0 || !editable_area(app) || !app.writable || !app.focused ||
-       app.docs[app.active].input.slash.is_none() || app.docs[app.active].conflict ||
+       app.docs[app.active].conflict ||
        app.layout.lines.is_empty() || app.row_drag.is_some() || app.row_target.is_some() ||
        app.shell.file || app.shell.field != .Idle || app.shell.gallery.active ||
        app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed ||
-       overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return .None }
+       overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return false }
+    true
+}
+
+priv fn page_button(app: Editor) -> Option<Box> {
+    if app.docs[app.active].input.slash.is_none() || !body_choices_allowed(app) { return .None }
     let span = slash_span(app.docs[app.active].input)?
     let caret = caret_box(app.layout, span.start)
     let bounds = app.bounds
@@ -24,6 +29,7 @@ priv fn page_button(app: Editor) -> Option<Box> {
 }
 
 priv fn page_frame(app: Editor) -> Option<ShellFrame> {
+    if app.mention.is_some() { return mention_frame(app) }
     let r = page_button(app)?
     let f = control_frame(app.shell)
     f.group = PAGE_CHOICE
