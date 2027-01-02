@@ -38,6 +38,8 @@ priv struct Shell {
     update_open: bool = false
     update_settings: Option<UpdateSession> = .None
     profile: Profile = Profile {}
+    live: LivePerformance = LivePerformance {}
+    live_press: Option<Hit> = .None
     gallery: Gallery = Gallery {}
     palette: PaletteState = PaletteState {}
     menu: PaneMenu = PaneMenu {}

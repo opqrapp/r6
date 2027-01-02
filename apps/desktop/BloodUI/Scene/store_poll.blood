@@ -22,6 +22,7 @@ priv fn unavailable_store(mut app: Editor, move reason: str) -> bool {
     app.shell.publication = PublicationIndicator {}
     app.entry_delayed = false
     app.login_focus = FocusScope {}
+    clear_live_frames(mut app)
     app.locked = app.ready
     app.waiting = false
     app.login = .None
@@ -61,6 +62,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
             return unavailable_store(mut app, move reason)
         }
         app.shell.publication = PublicationIndicator {}
+        clear_live_frames(mut app)
         app.locked = app.ready
         app.waiting = state.phase == "opening"
         if state.login is .Some(value) {

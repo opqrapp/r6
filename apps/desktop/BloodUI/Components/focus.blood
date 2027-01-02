@@ -117,6 +117,7 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
 priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     app.shell.controls.active = false
+    if p.op == .Profiler && live_action(p.a) { return activate_live(mut app, p.a) }
     if trash_action(p.op) || p.op == .ArchiveList { return invoke(mut app, p.op, p.a, p.b, "") }
     if p.op == .Updates && p.a == .UpdateStatus { return invoke(mut app, p.op, p.a, p.b, "") }
     if is_navigation_button(p.op) {

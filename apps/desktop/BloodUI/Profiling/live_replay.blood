@@ -1,0 +1,84 @@
+namespace outline
+
+// Only an open monitor needs its window's last presentation for passive updates.
+priv struct LiveFrame {
+    content: DesktopContent
+    width: f64
+    height: f64
+    account: str
+    organization: u64
+    space: u64
+    tab: u64
+    document: u64
+}
+
+@derive(Copy)
+priv enum LiveSlot {
+    Static
+    Chart(LiveMetric)
+    Reading(LiveMetric)
+}
+
+priv fn live_frame(app: Editor, move content: DesktopContent) -> Option<LiveFrame> {
+    if !app.shell.live.open || !app.ready || app.locked || app.switching ||
+       window_view(app.shell, app.width, app.height).page != .Workspace { return .None }
+    let c: view Catalog = app.shell.catalog
+    .Some(LiveFrame {
+        content: move content, width: app.width, height: app.height, account: c.badge.key.clone()
+        organization: c.activeOrganization, space: scope_space(c), tab: current_tab(app.shell)
+        document: c.selected
+    })
+}
+
+priv fn clear_live_frames(mut app: Editor) {
+    app.motion.live_frame = .None
+    for w in mut app.windows { w.motion.live_frame = .None }
+}
+
+priv fn same_live_page(w: ParkedWindow, frame: LiveFrame) -> bool {
+    let c: view Catalog = w.shell.catalog
+    w.width == frame.width && w.height == frame.height && frame.account == c.badge.key &&
+        in_scope(c, frame.organization, frame.space) && current_tab(w.shell) == frame.tab &&
+        c.selected == frame.document && w.shell.live.open &&
+        window_view(w.shell, w.width, w.height).page == .Workspace
+}
+
+priv fn refresh_live_commands(mut commands: Vec<Draw>, live: LivePerformance) {
+    let sample = latest_live(live)
+    for i in 0..commands.len() {
+        match commands[i].live {
+            .Static => {}
+            .Reading(metric) => commands[i].text = live_readout(sample, metric)
+            .Chart(metric) => update_live_chart(mut commands, i, live, metric)
+        }
+    }
+}
+
+priv fn replay_live(mut w: ParkedWindow, canvas: u64) -> bool needs { Surface } {
+    if w.motion.scenes.is_empty() { return false }
+    let .Some(frame) = std.mem.replace(mut w.motion.live_frame, .None) else { return false }
+    if !same_live_page(w, frame) { return false }
+    refresh_live_commands(mut frame.content.commands, w.shell.live)
+    let now = w.motion.scenes[0].now_ns
+    let system = deskui.SystemAppearance { reduce_motion: !w.motion.enabled }
+    let pref = if w.shell.motion { system.motion_preference() } else { ui.MotionPref.Instant }
+    // A failed foreground submit can leave the slab describing another page.
+    // Rebuild it at the same clock tick before pairing it with these commands.
+    step_desktop(mut w.motion.scenes[0], mut frame.content, w.shell.pointer, w.width, w.height, now, pref)
+    let positions = Vec.new<PopoverPosition>()
+    let ok = submit_desktop(canvas, w.motion.scenes[0].slab, frame.content, w.shell.family, mut positions)
+    if ok { present_popovers(mut w.shell, move positions) }
+    w.motion.live_frame = .Some(move frame)
+    ok
+}
+
+@export("hg_render_live")
+pub fn render_live(h: u64, window: u64, canvas: u64, hangul_end: u64) -> bool needs { Surface } {
+    if canvas == 0 { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if !app.ready || app.locked || app.switching || app.shell.file || app.shell.gallery.active { return false }
+        if window == app.window { return app.shell.live.open && paint(mut app, canvas, hangul_end) }
+        let .Some(i) = window_index(app, window) else { return false }
+        replay_live(mut app.windows[i], canvas)
+    } ?? false
+}

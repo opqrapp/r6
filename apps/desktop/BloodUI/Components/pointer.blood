@@ -30,12 +30,14 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     app.shell.pointer.x = x
     app.shell.pointer.y = y
     let scrollbar_changed = !entry && (reveal_track(mut app, x, y, down) || page_hover_changed(app, old_x, old_y, x, y))
+    let live = !entry && over_live_popover(app.shell, x, y)
     let target: Option<Hit> = .None
     let help = ""
     if entry {
         let frame = entry_frame(app)
         target = shell_hit(frame, x, y)
-    } else if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != .Closed || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y))) {
+    } else if x >= 0.0 && y >= 0.0 && (live || app.shell.account_menu != .Closed ||
+              overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y)) {
         let frame = shell_frame(app.shell, app.width, app.height)
         scrollbar_changed = track_side_scrollbars(mut app, frame, old_x, old_y, down) || scrollbar_changed
         let pick = shell_pick(frame, x, y)
@@ -50,7 +52,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     if !entry && format_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         help = control_help(app.shell, p)
-    } else if !entry && page_hit(app, x, y) is .Some(p) {
+    } else if !entry && !live && page_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         help = control_help(app.shell, p)
     }

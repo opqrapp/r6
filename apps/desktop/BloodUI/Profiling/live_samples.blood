@@ -1,0 +1,65 @@
+namespace outline
+
+// A gap is different from an idle window. Only a confirmed drop can be zero FPS.
+@derive(Copy)
+priv struct LiveSample {
+    memory: f64 = -1.0
+    cpu: f64 = -1.0
+    metal: f64 = -1.0
+    fps: f64 = -1.0
+    render: f64 = -1.0
+    peak: f64 = -1.0
+    gpu: f64 = -1.0
+    idle: bool = false
+}
+
+priv struct LivePerformance {
+    open: bool = false
+    samples: Vec<LiveSample> = []
+    stamp: f64 = 0.0
+}
+
+priv const LIVE_SECONDS: u64 = 30
+
+priv fn push_live_sample(mut live: LivePerformance, sample: LiveSample) {
+    if live.samples.len() == LIVE_SECONDS { let _ = live.samples.try_remove(0) }
+    live.samples.push(sample)
+    assert live.samples.len() <= LIVE_SECONDS
+}
+
+priv fn record_live_sample(mut live: LivePerformance, now: f64, sample: LiveSample) -> bool {
+    if now <= live.stamp { return false }
+    let elapsed = now - live.stamp
+    if elapsed >= LIVE_SECONDS.to_f64() {
+        live.samples.clear()
+    } else if live.stamp > 0.0 && elapsed >= 1.5 {
+        let steps = std.f64.floor(elapsed + 0.5).to_u64()
+        for _ in 1..steps { push_live_sample(mut live, LiveSample {}) }
+    }
+    live.stamp = now
+    push_live_sample(mut live, sample)
+    // The icon is static. Keep collecting history for the next open.
+    live.open
+}
+
+// This path must not call enter_window. Binding a parked window to redraw
+// its meter would also move the active document and consume pending work.
+@export("hg_live_sample")
+pub fn live_sample(h: u64, window: u64, now: f64, values: [f64], idle: bool) -> bool {
+    if !std.f64.is_finite(now) || now <= 0.0 || values.len() != 7 { return false }
+    for v in values {
+        if !std.f64.is_finite(v) || (v < 0.0 && v != -1.0) || v > 1.0e20 { return false }
+    }
+    let sample = LiveSample {
+        memory: values[0], cpu: values[1], metal: values[2], fps: values[3]
+        render: values[4], peak: values[5], gpu: values[6], idle
+    }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if !app.ready || app.locked || app.shell.file || app.shell.gallery.active { return false }
+        if window == app.window { return record_live_sample(mut app.shell.live, now, sample) }
+        if window_index(app, window) is .Some(i) {
+            return record_live_sample(mut app.windows[i].shell.live, now, sample)
+        }
+        false
+    } ?? false
+}

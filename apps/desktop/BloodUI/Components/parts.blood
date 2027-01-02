@@ -60,6 +60,7 @@ priv fn icon_label(icon: str, op: CommandOp, a: CommandArg) -> str {
     if op == .DockTool { return side_title(sidebar_tool(a)) }
     if op == .Sidebar && a != .CloseSidebar { return side_title(sidebar_tool(a)) }
     match op {
+        .Profiler => if a == .CloseLive { "실시간 성능 닫기" } else { "실시간 성능" }
         .CloseTab => "탭 닫기"
         .NewTab => "새 탭"
         .Sidebar => "패널 닫기"

@@ -1,6 +1,7 @@
 #import "SessionSheets.h"
 #import <QuartzCore/QuartzCore.h>
 #import "InputView.h"
+#import "LiveFrames.h"
 #import "../Metal/HGCanvas.h"
 
 static uint64_t offset(NSUInteger index) {
@@ -40,7 +41,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     _sessionHandle = handle;
-    CAMetalLayer *surface = [CAMetalLayer layer];
+    HGLiveLayer *surface = [HGLiveLayer layer];
     surface.frame = self.bounds;
     _canvas = [[HGCanvas alloc] initWithLayer:surface];
     if (!_canvas) return nil;
@@ -147,7 +148,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     BOOL typed = fromIME || e.op == HGDeleteBackward || e.op == HGDeleteForward ||
                  e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
     [self scheduleCompletionAfterTyping:ok && typed];
-    [self paint];
+    [self paintMeasuring:e.op != HGBlink];
     [self scheduleBlinkKeepingDeadline:continuing || (viewOnly && e.op != HGBlink) afterInput:!viewOnly];
     [self updateMenus];
     if (hg_query(self.handle, HGEffect)) [self runEffect];
@@ -208,7 +209,17 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     }];
 }
 
-- (BOOL)present {
+// A visible background window can replay its frame without taking the
+// editor binding. These updates do not generate samples for the next tick.
+- (void)paintLiveSample {
+    if (!_measuresFrames || !_canvas || NSIsEmptyRect(self.bounds)) return;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        hg_render_live(self->_sessionHandle, self->_workspaceID,
+                       (uintptr_t)(__bridge void *)self->_canvas, self->_hangulEnd);
+    }];
+}
+
+- (BOOL)presentMeasuring:(BOOL)measure {
     if (!_canvas || !self.window.visible || NSIsEmptyRect(self.bounds)) return YES;
     uint64_t handle = self.handle;
     if (!handle) return NO;
@@ -217,7 +228,10 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     self.layer.contentsScale = self.window.backingScaleFactor;
     __block BOOL ok;
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        HGLiveLayer *meter = measure && self.measuresFrames ? (HGLiveLayer *)self.layer : nil;
+        [meter beginFrame];
         ok = hg_render_with_hangul(self.handle, (uintptr_t)(__bridge void *)self->_canvas, self->_hangulEnd);
+        [meter endFrame:ok];
     }];
     if (ok) {
         HGInputTarget target = hg_query(handle, HGReady) ? HGWorkspaceTarget :
@@ -236,19 +250,31 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 #ifdef R6_NATIVE_CHECKS
 - (BOOL)saveCheckFrame:(NSString *)path {
     extern BOOL saveCheckFrame(HGCanvas *, NSString *);
-    return self.window.visible && [self present] && saveCheckFrame(_canvas, path);
+    return self.window.visible && [self presentMeasuring:NO] && saveCheckFrame(_canvas, path);
 }
 #endif
 
 - (void)paint {
-    if ([self present] || _retryPending) return;
+    [self paintMeasuring:YES];
+}
+
+- (void)updateLiveVisibility {
+    BOOL visible = self.window.visible && !self.hiddenOrHasHiddenAncestor &&
+        (self.window.occlusionState & NSWindowOcclusionStateVisible);
+    if (_measuresFrames == visible) return;
+    _measuresFrames = visible;
+    [(HGLiveLayer *)self.layer resetSamples];
+}
+
+- (void)paintMeasuring:(BOOL)measure {
+    if ([self presentMeasuring:measure] || _retryPending) return;
     _retryPending = YES;
     __weak HGInputView *weakView = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         HGInputView *view = weakView;
         if (!view) return;
         view->_retryPending = NO;
-        if (![view present]) NSLog(@"Metal frame unavailable");
+        if (![view presentMeasuring:measure]) NSLog(@"Metal frame unavailable");
     });
 }
 
@@ -262,6 +288,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     if (!self.window) {
+        [self updateLiveVisibility];
         [self dismissControlHint];
         [self stopMotion];
     }
@@ -359,7 +386,8 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
                       ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
                       ((event.modifierFlags & NSEventModifierFlagCommand) ? HGPointerCommand : 0),
                  .c = UINT64_MAX, .x = p.x, .y = p.y};
-    if (event.clickCount == 2 && hg_query(self.handle, HGReady) && !hg_navigation_hit(self.handle, p.x, p.y)) {
+    if (event.clickCount == 2 && hg_query(self.handle, HGReady) &&
+        !hg_navigation_hit(self.handle, p.x, p.y) && !hg_live_hit(self.handle, p.x, p.y)) {
         if (![self prepareWordQuery]) return;
         uint64_t index = hg_hit(self.handle, p.x, p.y);
         NSString *text = [self textForKey:HGTextBody];

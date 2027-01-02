@@ -77,6 +77,7 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
     draw_stack(mut f, shell, other, layout.other, true)
     draw_account_badge(mut f, shell, width)
     draw_panes(mut f, shell, layout.body, tabs)
+    if shell.live.open { live_popover(mut f, shell, width, height) }
     if blocks_canvas(v) { f.scrollbars.clear() }
     else if !shell.orgTree.notice.is_empty() {
         draw_window_toast(mut f, width, height, deskui.Toast { title: shell.orgTree.notice.clone(),

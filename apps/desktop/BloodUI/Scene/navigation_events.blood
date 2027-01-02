@@ -57,6 +57,7 @@ priv fn navigation_arrival(mut app: Editor, previous: u64, focusing: bool) {
 priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
                            mut shortcut: Option<(CommandOp, CommandArg)>) -> bool needs { Store, GlyphMeasure } {
     if !app.ready || app.locked { return dispatch_entry(mut app, e, text) }
+    if live_input(mut app, e) is .Some(done) { return done }
     let focus = e.op == .Focus && e.arg == .Focused
     let reopened = focus && app.window == 0 && app.navigation.primary_closed
     if reopened { app.navigation.primary_closed = false }

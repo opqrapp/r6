@@ -1,0 +1,73 @@
+namespace outline
+
+priv fn live_action(a: CommandArg) -> bool {
+    a == .ToggleLive || a == .CloseLive || a == .OpenProfiler
+}
+
+priv fn activate_live(mut app: Editor, a: CommandArg) -> bool {
+    if app.switching || modal_surface(app.shell) { return false }
+    if a == .ToggleLive {
+        app.shell.live.open = !app.shell.live.open
+        return true
+    }
+    if !app.shell.live.open { return false }
+    if a == .OpenProfiler {
+        if app.docs[app.active].input.mark.is_some() || !set_effect(mut app, .Profiler, "") { return false }
+    } else if a != .CloseLive { return false }
+    app.shell.live.open = false
+    true
+}
+
+priv fn over_live_popover(s: Shell, x: f64, y: f64) -> bool {
+    if !s.live.open { return false }
+    for p in s.popovers {
+        if p.group == LIVE_CONTROLS { return within(p.rect, x, y - p.dy) }
+    }
+    false
+}
+
+// AppKit resolves double-click words before dispatch. It must not query the
+// document under a pinned monitor and thereby finish an IME composition.
+@export("hg_live_hit")
+pub fn native_live_hit(h: u64, x: f64, y: f64) -> bool {
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        app.ready && !app.locked && live_hit(app, x, y).is_some()
+    } ?? false
+}
+
+priv fn live_hit(app: Editor, x: f64, y: f64) -> Option<Hit> {
+    if !app.shell.live.open && y < app.height - 29.0 { return .None }
+    if app.switching || app.shell.file || app.shell.gallery.active || modal_surface(app.shell) { return .None }
+    if y < app.height - 29.0 {
+        // Wheel events away from the presented popover never rebuild the shell.
+        for p in app.shell.popovers {
+            if p.group == LIVE_CONTROLS && !within(p.rect, x, y - p.dy) { return .None }
+        }
+        if format_bar(app) is .Some(bar) && on_format_surface(app, bar, x, y) { return .None }
+    }
+    let f = shell_frame(app.shell, app.width, app.height)
+    if f.key_popup is .Some(key) && within(key, x, y) { return .None }
+    let hit = shell_hit(f, x, y)?
+    if hit.op != .Profiler || (!live_action(hit.a) && hit.a != .LiveBody) { return .None }
+    .Some(move hit)
+}
+
+// This is a pinned, nonmodal monitor. Own only gestures beginning here.
+// In particular an editor drag crossing the surface must receive its release.
+priv fn live_input(mut app: Editor, e: Event) -> Option<bool> {
+    if e.op == .Focus || e.op == .MouseDown { app.shell.live_press = .None }
+    if e.op == .Drag && app.shell.live_press.is_some() { return .Some(true) }
+    if e.op == .MouseUp {
+        let held = std.mem.replace(mut app.shell.live_press, .None)?
+        if held.a == .LiveBody { return .Some(true) }
+        let .Some(hit) = live_hit(app, e.x, e.y) else { return .Some(true) }
+        if hit.a != held.a || hit.rect != held.rect { return .Some(true) }
+        return .Some(activate_live(mut app, hit.a))
+    }
+    if e.op != .MouseDown && e.op != .ContextMenu && e.op != .Scroll { return .None }
+    let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
+    let hit = live_hit(app, e.x, y)?
+    if e.op == .MouseDown { app.shell.live_press = .Some(move hit) }
+    .Some(true)
+}
