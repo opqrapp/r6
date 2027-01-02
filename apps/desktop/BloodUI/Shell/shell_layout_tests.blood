@@ -64,3 +64,33 @@ test "narrow columns keep the focused dock and exclude clipped settings rows" {
         assert wide.main.w == 180.0 && wide.other.w == 180.0 && wide.body.w == 320.0
     }
 }
+
+priv fn rail_fill_at(f: ShellFrame, x: f64, y: f64) -> u64 {
+    let color = 0u64
+    for d in f.draws {
+        if d.text.is_empty() && d.symbol.is_empty() && within(d.rect, x, y) {
+            color = d.color
+        }
+    }
+    color
+}
+
+test "status bar edges and message background continue across open and closed docks" {
+    let s = shell_fixture()
+    for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+        s.theme.style = style
+        for left in [true, false] {
+            s.left = left
+            let f = shell_frame(s, 1300.0, 800.0)
+            let top = shell_layout(s, 1300.0, 800.0).rail.y
+            let edge = rail_fill_at(f, 650.0, top)
+            let paper = rail_fill_at(f, 650.0, top + 2.0)
+            assert edge != paper
+            for x in [0.5f64, 650.0, 1299.5] {
+                assert rail_fill_at(f, x, top) == edge
+                assert rail_fill_at(f, x, top + 2.0) == paper
+                assert rail_fill_at(f, x, 799.5) == edge
+            }
+        }
+    }
+}
