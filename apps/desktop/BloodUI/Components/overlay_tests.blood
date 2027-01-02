@@ -1,5 +1,24 @@
 namespace outline
 
+test "a short palette keeps keyboard selection on a visible complete row for every spacing" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["본문"], 0)
+        app.width = 910.0
+        app.height = 310.0
+        assert invoke(mut app, .Palette, .None, .None, "")
+        for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+            app.shell.theme.spacing = spacing
+            app.shell.cursor = 0
+            app.shell.offset = 0
+            for _ in 0..10 { assert invoke(mut app, .NextChoice, .None, .None, "") }
+            let f = shell_frame(app.shell, app.width, app.height)
+            let assert .Some(bounds) = f.side
+            let selected = tree_row(f, .Submit, app.shell.cursor + 1)
+            assert selected.y >= bounds.y + 51.0 && selected.y + selected.h <= bounds.y + bounds.h - 6.0
+        }
+    }
+}
+
 test "command palette overlays the original pane, keeps dock widths and traps hits" {
     let s = shell_fixture()
     let body = pane_bounds(s, 1120.0, 744.0)
@@ -33,7 +52,8 @@ test "inline replacement drafts survive editing but never leak into document typ
     let f = shell_frame(s, 780.0, 480.0)
     let .Some(field) = f.field else { assert false; return }
     let .Some(popover) = f.side else { assert false; return }
-    assert field.x == popover.x + 193.0 && field.y == popover.y + 142.0
+    assert field.x == popover.x + 193.0
+    assert field.y + field.h * 0.5 == popover.y + 142.0 + s.theme.spacing.row_height(.Input) * 0.5
     assert pane_bounds(s, 780.0, 480.0).y == 40.0
     assert shell_command(mut s, .Dismiss, .None, .CloseOverlay) && s.sidebar == 1 && s.field == .Idle
     assert s.replacements == saved

@@ -25,8 +25,8 @@ priv fn scroll_search(mut s: Shell, count: u64, down: bool, steps: u64) -> bool 
 
 priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { GlyphMeasure } {
     if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
-    let step = FIND_RESULT_HEIGHT
-    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + find_tools_height(app.shell, rect.w)
+    let step = app.shell.theme.spacing.row_height(.Search)
+    let header = PANEL_HEADER_HEIGHT + app.shell.theme.spacing.row_height(.Input) + find_tools_height(app.shell, rect.w)
     let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
     let top = rect.y + header + extra + find_notice_height(app.shell.find)
     let bottom = rect.y + rect.h

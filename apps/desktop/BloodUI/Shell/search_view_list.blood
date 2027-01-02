@@ -17,8 +17,8 @@ priv fn search_result_reveal(state: SearchState, ctx: SearchContext) -> Option<u
     .Some(std.num.min(index, state.rows.len() - 1))
 }
 
-priv fn search_window_view(state: SearchState, ctx: SearchContext, height: f64, style: deskui.ThemeStyle) -> Option<deskui.PanelWindow> {
-    let step = if state.history { navigation_height(style) } else { FIND_RESULT_HEIGHT }
+priv fn search_window_view(state: SearchState, ctx: SearchContext, height: f64, spacing: deskui.UISpacing) -> Option<deskui.PanelWindow> {
+    let step = spacing.row_height(if state.history { .Browse } else { .Search })
     if state.rows.is_empty() || height < step { return .None }
     let reveal: Option<u64> = if !state.history { search_result_reveal(state, ctx) }
         else if state.history_active && ctx.offset == 0 { .Some(ctx.cursor) }

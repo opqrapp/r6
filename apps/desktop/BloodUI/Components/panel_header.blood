@@ -82,9 +82,10 @@ priv fn draw_panel_input<Msg>(mut f: ShellFrame, input: deskui.PanelInput<Msg>, 
 
 priv fn draw_panel_header<Msg>(mut f: ShellFrame, header: deskui.PanelHeader<Msg>, term: str, r: Box, y: f64,
                             encode: |Msg| -> PanelCommand) -> f64 {
-    let field = panel_input_box(r, y)
+    let height = f.spacing.row_height(.Input)
+    let field = panel_input_box(r, y + (height - PANEL_INPUT_HEIGHT) * 0.5)
     draw_panel_input(mut f, header.input, field, term, encode)
-    let next = y + PANEL_INPUT_HEIGHT
+    let next = y + height
     let x = r.x + PANEL_TEXT_X
     let right = field.x + field.w
     if !header.toolbar.is_empty() || !header.caption.is_empty() {

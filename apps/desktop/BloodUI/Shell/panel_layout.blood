@@ -92,11 +92,11 @@ priv fn fit_navigation_widths(s: Shell, width: f64, a: f64, b: f64) -> (f64, f64
 }
 
 priv fn document_title_box(r: Box) -> Box {
-    area(r.x + PANEL_TEXT_X, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X, 18.0)
+    area(r.x + PANEL_TEXT_X, r.y + (r.h - 36.0) * 0.5, r.w - 2.0 * PANEL_TEXT_X, 18.0)
 }
 
 priv fn document_body_box(r: Box) -> Box {
-    area(r.x + PANEL_TEXT_X, r.y + 22.0, r.w - 2.0 * PANEL_TEXT_X, 17.0)
+    area(r.x + PANEL_TEXT_X, r.y + r.h * 0.5, r.w - 2.0 * PANEL_TEXT_X, 17.0)
 }
 
 priv fn document_meta_box(r: Box) -> Box {

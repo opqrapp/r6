@@ -83,7 +83,7 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
         fill_shell(mut f, sections[1], BORDER, 0.0)
     }
     let body = sections[3]
-    let step = if palette { 32.0 } else { 26.0 }
+    let step = f.spacing.row_height(if palette { .Input } else { .Browse })
     let window = deskui.panel_window(rows.len(), body.h, step, s.offset)
     let count = window.count
     let start = window.start
@@ -125,7 +125,7 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
         }
         caption(mut f, columns[3], label, key_size, note, false, tab)
         if selected && item.shortcut is .Some(command) {
-            let gear = area(columns[4].x + 6.0, box.y + 2.0, 28.0, 28.0)
+            let gear = area(columns[4].x + 6.0, box.y + (step - 28.0) * 0.5, 28.0, 28.0)
             selection_surface(mut f, gear, false)
             symbol(mut f, gear, "gearshape", 15.0, note)
             part(mut f, panel_hit(gear, command), "${row.title} 단축키 설정", BUTTON, false, true, .IconOnly)

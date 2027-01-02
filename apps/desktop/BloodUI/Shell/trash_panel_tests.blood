@@ -148,13 +148,13 @@ test "old trash rows remain visible but disabled until the list is confirmed" {
 test "trash reserves a bottom restore button only for a selection and keeps it clear of scrolled rows" {
     let s = trash_panel_shell()
     for r in [area(0.0, 38.0, 180.0, 192.0), area(710.0, 55.0, 312.0, 520.0)] {
-        let first = trash_layout(s.trash, r)
+        let first = trash_layout(s.trash, r, s.theme.spacing)
         assert first.restore.is_none() && first.body.y + first.body.h == r.y + r.h
         let initial = ShellFrame {}
         draw_trash_panel(mut initial, s, r)
         for p in initial.parts { assert p.op != .TrashRestore }
         assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
-        let selected = trash_layout(s.trash, r)
+        let selected = trash_layout(s.trash, r, s.theme.spacing)
         let assert .Some(action) = selected.restore
         assert action.y + action.h == r.y + r.h - PANEL_INSET
         assert selected.body.y + selected.body.h <= action.y
@@ -169,7 +169,7 @@ test "trash reserves a bottom restore button only for a selection and keeps it c
             }
         }
         assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
-        assert trash_layout(s.trash, r).restore.is_none()
+        assert trash_layout(s.trash, r, s.theme.spacing).restore.is_none()
         s.trash.offset = 0
     }
 }

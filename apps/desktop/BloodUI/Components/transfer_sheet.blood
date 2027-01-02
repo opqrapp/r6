@@ -2,8 +2,8 @@ namespace outline
 
 // Match TransferSheet's 20 pt margins and fixed 72 pt action area. Offsets
 // count review items only, excluding the pinned heading and confirmation.
-priv fn transfer_row_height(style: deskui.ThemeStyle, row: PanelRow) -> f64 {
-    if row.b == .Value(4) { 32.0 } else { navigation_height(style, 29.0) }
+priv fn transfer_row_height(spacing: deskui.UISpacing, row: PanelRow) -> f64 {
+    spacing.row_height(if row.b == .Value(4) { .Input } else { .Browse })
 }
 
 priv fn transfer_info_height(s: Shell) -> f64 {
@@ -16,7 +16,7 @@ priv fn transfer_bounds(s: Shell, width: f64, height: f64) -> Box {
     let total = 0.0f64
     if s.rows.len() > 2 {
         for i in 1..s.rows.len() - 1 {
-            total += transfer_row_height(s.theme.style, s.rows[i])
+            total += transfer_row_height(s.theme.spacing, s.rows[i])
             if total >= 232.0 { break }
         }
     }
@@ -37,7 +37,7 @@ priv fn transfer_limit(s: Shell, r: Box) -> u64 {
     if s.rows.len() <= 2 { return 0 }
     let count = s.rows.len() - 2
     let start = deskui.panel_page_begin(count, transfer_body(s, r).h,
-        |i| transfer_row_height(s.theme.style, s.rows[i + 1]))
+        |i| transfer_row_height(s.theme.spacing, s.rows[i + 1]))
     std.num.min(start, count - 1)
 }
 
@@ -144,7 +144,7 @@ priv fn draw_transfer_sheet(mut f: ShellFrame, s: Shell, rect: Box) {
     let start = std.num.min(s.offset, limit)
     let width = body.w - if limit > 0 { 16.0 } else { 0.0 }
     let cells = variable_panel_cells(Box { w: width, ..body }, start, s.rows.len() - 2,
-        |i| transfer_row_height(s.theme.style, s.rows[i + 1]))
+        |i| transfer_row_height(s.theme.spacing, s.rows[i + 1]))
     for j in 0..cells.len() {
         let i = start + 1 + j
         f.group = 1000 + i

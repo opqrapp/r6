@@ -43,7 +43,7 @@ priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
 }
 
 priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .None) -> Box {
-    if wizard_open(s) { return wizard_bounds(s.orgTree.wizard, width, height) }
+    if wizard_open(s) { return wizard_bounds(s.orgTree.wizard, width, height, s.theme.spacing) }
     if s.trash.popup != .None { return s.trash.layout.rect }
     if s.update_open { return update_bounds(width, height, trigger) }
     if s.update_settings is .Some(session) {
@@ -55,7 +55,7 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .
         let w = std.f64.min(548.0, width - 48.0)
         let y = std.f64.clamp(std.f64.floor(height * 0.1), 44.0, 100.0)
         let rows = std.num.clamp(side_count(s), 1, 9)
-        let h = std.f64.min(height - y - 18.0, 58.0 + rows.to_f64() * 32.0)
+        let h = std.f64.min(height - y - 18.0, 58.0 + rows.to_f64() * s.theme.spacing.row_height(.Input))
         return area(std.f64.floor((width - w) * 0.5), y, w, h)
     }
     if s.sidebar == 15 || s.sidebar == 22 {
@@ -75,7 +75,7 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .
     let w = 288.0
     let (main, other) = dock_widths(s, width)
     let right = width - (if s.left { other } else { main })
-    let h = std.f64.min(height - 61.0, 12.0 + std.num.max(1,side_count(s)).to_f64() * 26.0)
+    let h = std.f64.min(height - 61.0, 12.0 + std.num.max(1, side_count(s)).to_f64() * s.theme.spacing.row_height(.Browse))
     area(std.f64.max(8.0, right - w - 8.0), 36.0, w, h)
 }
 

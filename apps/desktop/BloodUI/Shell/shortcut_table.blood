@@ -42,16 +42,12 @@ priv fn shortcut_error_lines(text: str, width: f64) -> Vec<str> {
     lines
 }
 
-priv fn shortcut_line_height(line: ShortcutLine) -> f64 {
-    if line.pos.is_some() { 22.0 } else { 24.0 }
-}
-
 priv fn shortcut_end(lines: Vec<ShortcutLine>, body: Box, first: u64) -> u64 {
-    deskui.panel_page_end(first, lines.len(), body.h, |i| shortcut_line_height(lines[i]))
+    deskui.panel_page_end(first, lines.len(), body.h, |i| lines[i].height)
 }
 
 priv fn shortcut_begin(lines: Vec<ShortcutLine>, body: Box, end: u64) -> u64 {
-    deskui.panel_page_begin(std.num.min(end, lines.len()), body.h, |i| shortcut_line_height(lines[i]))
+    deskui.panel_page_begin(std.num.min(end, lines.len()), body.h, |i| lines[i].height)
 }
 
 priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
@@ -66,7 +62,7 @@ priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
 
 priv fn shortcut_cells(lines: Vec<ShortcutLine>, body: Box, first: u64) -> Vec<Box> {
     let rect = Box { w: body.w - deskui.SCROLLBAR_TRACK, ..body }
-    variable_panel_cells(rect, first, lines.len(), |i| shortcut_line_height(lines[i]))
+    variable_panel_cells(rect, first, lines.len(), |i| lines[i].height)
 }
 
 // Only a fully visible command can anchor a recorder. Scrolling never forces

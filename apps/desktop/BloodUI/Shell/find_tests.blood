@@ -238,7 +238,7 @@ test "scope and filters occupy one compact toolbar above the measured results" {
     let assert .Some(next) = shell_hit(f, panel.x + panel.w - 22.0, tools - 16.0)
     assert next.op == .MoreResults && next.a == .NextResult
     let assert .Some(result) = shell_hit(f, panel.x + 55.0, tools + 4.0)
-    assert result.op == .FindResult && result.rect.y == tools && result.rect.h == FIND_RESULT_HEIGHT
+    assert result.op == .FindResult && result.rect.y == tools && result.rect.h == s.theme.spacing.row_height(.Search)
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, f)
         let item: view FindExcerpt = s.find.rows[0].excerpt

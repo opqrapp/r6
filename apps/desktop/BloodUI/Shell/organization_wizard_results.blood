@@ -11,7 +11,7 @@ priv fn wizard_scroll_buttons(mut f: ShellFrame, r: Box, first: u64, count: u64,
 }
 
 priv fn wizard_roles(mut f: ShellFrame, row: Box, item: WizardRecipient, index: u64, enabled: bool) {
-    let track = area(row.x + row.w - 143.0, row.y + 5.0, 110.0, 24.0)
+    let track = area(row.x + row.w - 143.0, row.y + (row.h - 24.0) * 0.5, 110.0, 24.0)
     fill_shell(mut f, track, BROWSE_LINE, 5.0)
     let admin = item.role == .Admin
     segment_track(mut f, track, 2, if admin { 1 } else { 0 }, index)
@@ -31,7 +31,7 @@ priv fn wizard_rows(mut f: ShellFrame, w: OrganizationWizard, r: Box) {
     if f.panel_limits[0] > 0 {
         wizard_scroll_buttons(mut f, r, first, count, n, wizard_compact(w, r))
     }
-    let h = if members { 35.0 } else { 48.0 }
+    let h = wizard_row_height(w, list, f.spacing)
     for i in first..first + count {
         let item: view WizardRecipient = w.recipients[i]
         let row = area(list.x, list.y + (i - first).to_f64() * h, list.w, h)
@@ -40,7 +40,7 @@ priv fn wizard_rows(mut f: ShellFrame, w: OrganizationWizard, r: Box) {
             let text = area(row.x + 24.0, row.y, row.w - 173.0, h)
             caption(mut f, text, transfer_label(item.email, text.w, 12.0), 12.0, INK, false, false)
             wizard_roles(mut f, row, item, i + 1, !w.busy)
-            let remove = area(row.x + row.w - 26.0, row.y + 4.0, 26.0, 26.0)
+            let remove = area(row.x + row.w - 26.0, row.y + (h - 26.0) * 0.5, 26.0, 26.0)
             let hit = Hit { rect: remove, op: .Wizard, a: .Wizard(.Remove), b: value_arg(i + 1) }
             wizard_icon(mut f, hit, "xmark", "${item.email} 제거", !w.busy)
         } else {
@@ -74,7 +74,8 @@ priv fn wizard_result_row(mut f: ShellFrame, w: OrganizationWizard, item: Wizard
     let retry = w.step == .Result && !w.busy && !w.lost && wizard_followup(state)
     let width = r.w - (if retry { 110.0 } else { 0.0 })
     let role = invite_role_label(item.role)
-    let address = area(r.x, r.y + 3.0, width - 54.0, 21.0)
+    let y = r.y + (r.h - 40.0) * 0.5
+    let address = area(r.x, y, width - 54.0, 21.0)
     caption(mut f, address, transfer_label(item.email, address.w, 12.0), 12.0, INK, false, false)
     caption(mut f, area(r.x + width - 52.0, address.y, 52.0, 21.0), role, 11.0, SECONDARY, false, true)
     let color = match state {
@@ -83,10 +84,10 @@ priv fn wizard_result_row(mut f: ShellFrame, w: OrganizationWizard, item: Wizard
         _ => BROWSE_ALERT
     }
     let detail = if item.error.is_empty() { status.clone() } else { "$status · ${item.error}" }
-    caption(mut f, area(r.x, r.y + 23.0, width, 20.0), transfer_label(detail, width, 11.0), 11.0, color, false, false)
+    caption(mut f, area(r.x, y + 20.0, width, 20.0), transfer_label(detail, width, 11.0), 11.0, color, false, false)
     part(mut f, Hit { rect: area(r.x, r.y, width, r.h), op: .Idle }, "${item.email} · $role · $detail", LIST_ITEM, false, false)
     if retry {
-        let rect = area(r.x + r.w - 104.0, r.y + 10.0, 104.0, 28.0)
+        let rect = area(r.x + r.w - 104.0, r.y + (r.h - 28.0) * 0.5, 104.0, 28.0)
         wizard_button(mut f, rect, action, .Retry, .Ghost, true, value_arg(index), "${item.email} · $action")
     }
 }

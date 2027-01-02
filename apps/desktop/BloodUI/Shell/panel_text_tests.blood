@@ -150,7 +150,7 @@ test "UI3 collaboration separates share role, current grant, removal and the ema
     }
 }
 
-test "UI3 collaboration transfer actions and warnings share a 32 point review grid" {
+test "UI3 collaboration keeps transfer choices compact and confirmation controls separate" {
     let s = shell_fixture()
     s.sidebar = 23
     s.rows = [
@@ -159,8 +159,12 @@ test "UI3 collaboration transfer actions and warnings share a 32 point review gr
         PanelRow { title: "연결 포함", op: .MoveSpace, a: .Value(7) },
         PanelRow { title: "이동", detail: "원본이 제거됩니다.", op: .ConfirmMove, a: .Value(8) }
     ]
-    let frame = shell_frame(s, 640.0, 300.0)
-    assert tree_row(frame, .ConfirmMove, 8).h == 24.0
-    assert tree_row(frame, .MoveSpace, 7).h == 32.0
-    assert tree_row(frame, .Dismiss, 0).h == 24.0
+    for spacing in [deskui.UISpacing.Small, .Medium, .Large] {
+        s.theme.spacing = spacing
+        let frame = shell_frame(s, 640.0, 300.0)
+        let choice = tree_row(frame, .MoveSpace, 7)
+        let submit = tree_row(frame, .ConfirmMove, 8)
+        assert choice.h == spacing.row_height(.Browse) && choice.y + choice.h <= submit.y
+        assert submit.h == 24.0 && tree_row(frame, .Dismiss, 0).h == 24.0
+    }
 }

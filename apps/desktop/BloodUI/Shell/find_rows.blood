@@ -152,7 +152,7 @@ priv fn find_highlights(mut f: ShellFrame, line: Box, marks: Vec<f64>) {
 priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box) {
     let state: view SearchState = s.find
     let ctx = search_context(s)
-    let .Some(window) = search_window_view(state, ctx, r.h, f.style) else { return }
+    let .Some(window) = search_window_view(state, ctx, r.h, f.spacing) else { return }
     draw_panel_rows(mut f, .Search, r, window, state.rows.len(), |i| search_group_start(state, i),
         |mut frame, i, kind, rect| {
             let row: view PanelRow = state.rows[i]

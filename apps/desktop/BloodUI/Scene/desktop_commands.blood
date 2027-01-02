@@ -53,6 +53,11 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     if op == .CloseTab || op == .ClosePane {
         if !close_workspace_tab(mut app, op, arg_value(id)) { return false }
     } else if !shell_command(mut app.shell, op, id, b, private_source) { return false }
+    if (op == .PreviousChoice || op == .NextChoice) && app.shell.field == .Palette {
+        let bounds = overlay_rect(app.shell, app.width, app.height)
+        let count = palette_capacity(bounds, app.shell.theme.spacing)
+        reveal_command(mut app.shell, count)
+    }
     if op == .Sidebar && a == .Settings && app.shell.sidebar == 6 && b != .HideTool && !has_prompt_bar(app.shell) {
         focus_settings(mut app.shell)
     }

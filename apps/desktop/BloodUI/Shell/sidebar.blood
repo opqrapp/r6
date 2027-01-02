@@ -57,20 +57,35 @@ priv fn side_count(s: Shell) -> u64 {
 }
 
 priv fn side_hint(mut f: ShellFrame, r: Box, text: str) {
-    let height = navigation_height(f.style)
+    let height = f.spacing.row_height(.Browse)
     if r.h < height { return }
     caption(mut f, area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, height),
             text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, false, false)
 }
 
-priv fn panel_row_height(style: deskui.ThemeStyle, row: PanelRow) -> f64 {
-    if row.detail.is_empty() { navigation_height(style) } else { PANEL_DETAIL_HEIGHT }
+priv fn panel_row_height(spacing: deskui.UISpacing, row: PanelRow) -> f64 {
+    spacing.row_height(if row.detail.is_empty() { .Browse } else { .Detail })
+}
+
+priv fn rename_row_input(mut f: ShellFrame, r: Box) {
+    let edge = f.spacing.inset()
+    let plate = control_plate(f.style, area(r.x + edge, r.y, r.w - 2.0 * edge, r.h))
+    input_surface(mut f, plate, true)
+    f.field = .Some(area(plate.x + 6.0, plate.y, plate.w - 12.0, plate.h))
 }
 
 // Count back only as far as the start of one page. A detail on one row
 // must not pad every other row or hide the last item when scrolling.
 priv fn panel_page_start(rows: Vec<PanelSlice>, end: u64, height: f64) -> u64 {
     deskui.panel_page_begin(end, height, |i| rows[i].height)
+}
+
+// A row taller than the viewport has no complete cell. Keep its position
+// so it can reappear on resize without reversing the clamp bounds.
+priv fn panel_edit_start(rows: Vec<PanelSlice>, start: u64, target: u64, height: f64) -> u64 {
+    assert target < rows.len()
+    let first = std.num.min(target, panel_page_start(rows, target + 1, height))
+    std.num.clamp(start, first, target)
 }
 
 @derive(Copy, Eq)
@@ -99,7 +114,7 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
     let palette = body == .Palette
     let keys = if palette { effective_keys(s) } else { [] }
     let kind = panel_kind(mode)
-    let slices = panel_slices(f.style, rows, r, kind == .Some(.Organizations))
+    let slices = panel_slices(f.style, f.spacing, rows, r, kind == .Some(.Organizations))
     let limit = panel_page_start(slices, slices.len(), r.h)
     f.panel_limits[if mode < f.panel_limits.len() { mode } else { 0 }] = limit
     let start = std.num.min(dock_offset(s, mode), limit)

@@ -1,8 +1,14 @@
 namespace outline
 
+priv fn document_find_row(s: Shell) -> f64 {
+    s.theme.spacing.row_height(.Input) - 8.0
+}
+
 priv fn document_find_height(s: Shell) -> f64 {
     if !document_finding(s) { return 0.0 }
-    let height = if s.doc_find.expanded { 60.0 } else { 34.0 }
+    let row = document_find_row(s)
+    let height = row + 10.0
+    if s.doc_find.expanded { height += row + 2.0 }
     if !s.doc_find.notice.is_empty() || !s.doc_find.scope.is_empty() { height += 16.0 }
     height
 }
@@ -14,7 +20,10 @@ priv fn document_find_size(s: Shell, bounds: Box) -> (f64, f64) {
     if s.file || height == 0.0 { return (height, height) }
     let heading = row_height(s.font, row_font(s.font, 1), 1)
     if bounds.h >= 116.0 && bounds.h >= height + heading { return (height, height) }
-    if height - 26.0 + heading > bounds.h { height -= 12.0 }
+    if height - 26.0 + heading > bounds.h {
+        let rows = if s.doc_find.expanded { 2.0 } else { 1.0 }
+        height -= rows * (document_find_row(s) - 20.0) + 4.0
+    }
     (height, height - 26.0)
 }
 
@@ -83,7 +92,7 @@ priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
     f.hits.push(document_find_hit_target(box, .Background))
     raised_surface(mut f, box, 7.0, POPOVER)
     let inner = Box { x: box.x + 3.0, w: box.w - 6.0, ..box }
-    let row = if compact { 20.0f32 } else { 24.0f32 }
+    let row = if compact { 20.0f32 } else { document_find_row(s).to_f32() }
     let rows = shell_cells(inner, true, [
         .Fixed(if compact { 2.0 } else { 3.0 }), .Fixed(row),
         .Fixed(if search.expanded { 2.0 } else { 0.0 }), .Fixed(if search.expanded { row } else { 0.0 }),

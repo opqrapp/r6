@@ -107,7 +107,7 @@ priv fn directory_agent_target(s: Shell, a: CommandArg) -> Option<OrganizationNo
 
 priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
     let lines = Vec.new<DirectoryLine>()
-    let height = navigation_height(s.theme.style, COLLECTION_ROW_HEIGHT)
+    let height = s.theme.spacing.row_height(.Browse)
     let root = 0u64
     let id = ""
     let admin = false
@@ -177,9 +177,9 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                     if !directory_account_matches(s, node) { continue }
                     if node.role != .Admin && !member_copy_only(node, row, menu) { continue }
                     let kind = if menu.viewer && menu.email.is_empty() { DirectoryLineKind.Info } else { DirectoryLineKind.Subject }
-                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { 40.0 } })
+                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { s.theme.spacing.row_height(.Detail) } })
                 } else if directory_info(row) {
-                    lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { 40.0 } })
+                    lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { s.theme.spacing.row_height(.Detail) } })
                 } else { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
             }
         }

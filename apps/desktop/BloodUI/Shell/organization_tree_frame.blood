@@ -164,8 +164,8 @@ priv fn directory_slices(s: Shell, lines: Vec<DirectoryLine>, body: Box) -> Vec<
                 slice.count = std.num.min(capacity, row.content.lines.len())
             }
             let count = if slice.count > 0 { slice.count } else if row.detail.is_empty() { 1u64 } else { 2u64 }
-            slice.height = if count == 1 { navigation_height(s.theme.style, COLLECTION_ROW_HEIGHT) }
-                           else { 8.0 + count.to_f64() * 16.0 }
+            slice.height = if count == 1 { s.theme.spacing.row_height(.Browse) }
+                           else { 2.0 * s.theme.spacing.padding() + count.to_f64() * 16.0 }
         }
         slices.push(slice)
     }

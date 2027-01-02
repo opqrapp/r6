@@ -48,10 +48,10 @@ priv fn trash_path(item: ArchiveItem, duplicate: bool) -> str {
     "${trash_source(item)} · $path"
 }
 
-priv fn trash_row_height(t: TrashPanel, item: ArchiveItem) -> f64 {
+priv fn trash_row_height(t: TrashPanel, item: ArchiveItem, spacing: deskui.UISpacing) -> f64 {
     if t.editing == item.key { return TRASH_EDIT_HEIGHT }
     if t.failed.contains(item.key) { return TRASH_FAILURE_HEIGHT }
-    PANEL_DETAIL_HEIGHT
+    spacing.row_height(.Detail)
 }
 
 priv fn trash_draft_input(mut f: ShellFrame, s: Shell, r: Box, op: CommandOp, value: str, hint: str) {
@@ -88,9 +88,12 @@ priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
     let path = trash_path(item, duplicate)
     document_card(mut f, r, selected && enabled, false)
     let x = r.x + PANEL_TEXT_X
-    let text = area(x + PANEL_ICON_WIDTH, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH, 18.0)
-    let check = area(x, r.y + if editing { 6.0 } else { 1.0 }, 16.0, PANEL_BUTTON_SIZE)
-    let target = area(r.x + PANEL_INSET, r.y, if editing { text.x - r.x - PANEL_INSET } else { r.w - 2.0 * PANEL_INSET }, PANEL_DETAIL_HEIGHT)
+    let header = if editing || failed { 44.0 } else { r.h }
+    let top = r.y + (header - 44.0) * 0.5
+    let text = area(x + PANEL_ICON_WIDTH, top + 4.0, r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH, 18.0)
+    let check = area(x, top + if editing { 6.0 } else { 1.0 }, 16.0, PANEL_BUTTON_SIZE)
+    let width = if editing { text.x - r.x - PANEL_INSET } else { r.w - 2.0 * PANEL_INSET }
+    let target = area(r.x + PANEL_INSET, r.y, width, header)
     let name = if failed { "${item.name} · $path · 복원 실패" } else { "${item.name} · $path" }
     setting_check(mut f, check, "", selected, t.focus == item.key && enabled)
     part(mut f, Hit { rect: target, op: .TrashToggle, a: value_arg(item.key) }, name, SWITCH, selected, enabled)
@@ -102,7 +105,7 @@ priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
         let tone = if !enabled { MUTED } else if selected { BROWSE_SELECTED } else { BROWSE_INK }
         caption(mut f, text, transfer_label(item.name, text.w, size), size, tone, false, false)
     }
-    let detail = Box { y: r.y + if editing { 35.0 } else { 22.0 }, h: 17.0, ..text }
+    let detail = Box { y: top + if editing { 35.0 } else { 22.0 }, h: 17.0, ..text }
     let tone = if !enabled { MUTED } else if selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
     caption(mut f, detail, transfer_label(path, detail.w, PANEL_META_SIZE), PANEL_META_SIZE, tone, false, false)
     if failed && !editing { trash_retry_row(mut f, item, r, enabled) }
