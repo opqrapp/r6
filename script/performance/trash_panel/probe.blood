@@ -1,0 +1,74 @@
+namespace outline
+
+priv extern service TrashClock {
+    fn now() -> u64 = "dp_trash_now";
+    fn sample(count: u64, iteration: u64, load: u64, finish: u64, refresh: u64) = "dp_trash_sample";
+}
+
+priv fn bench_archive_document(space: Workspace, id: str) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let preview = local_archive(space, false, LocalArchive { op: .Preview, id: id.clone() })?
+    assert preview.len() == 1
+    let _ = local_archive(space, false, LocalArchive { op: .Archive, id: id.clone(), token: preview[0].token.clone() })?
+}
+
+test "trash panel disk benchmark" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage,
+              DocumentImages, FindText, WorktreeFixture, TrashClock } {
+        for count in [100u64, 500u64] {
+            let temp = scratch_folder()?
+            defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+            let paths = AppPaths { support: temp.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+            let directory = app_folder(paths, "Workspaces")?
+            let space = open_package("$directory/local.r6workspace", true, false)?
+            defer close_package(space)
+            let api = AccountAPI { server: "http://localhost", user: uuid(), local: true }
+            space.local_only = true
+            space.server = api.server.clone()
+            space.remote = uuid()
+            space.key = 1
+            space.org = uuid()
+            let owner = WorkspaceAccount { user: api.user.clone(), org: space.org.clone(), local_only: true }
+            enable_sync(space.db, SyncBinding { server: api.server.clone(), workspace: space.remote.clone(), account: .Some(owner) }, true)?
+            let b = Backend { phase: "ready", active: 1, next_id: 2, api, spaces: [space.clone()], available: [scope_drop_remote(space)] }
+            b.library.app = paths
+            b.profile.organizations = [AccountOrganization { name: "팀", id: space.org.clone(), role: "admin" }]
+            assert !archive_needs_worker(b)
+            for i in 0..count {
+                let doc = create_entry(space, "document", "문서 $i", .None, [workspace_text("내용")], .None)?
+                bench_archive_document(space, doc.id)?
+            }
+            let deferred = bench_defers_catalog()
+            let list = ArchiveRequest { action: "list" }
+            for iteration in 0..23 {
+                let t = TrashPanel { open: true, busy: true }
+                let start = TrashClock.now()
+                let rows = archive_test_result(mut b, list)?
+                trash_load(mut t, move rows)
+                let loaded = TrashClock.now()
+                assert !t.busy && t.rows.len() == count
+                let key = t.items[t.rows[count / 2]].key
+                assert trash_toggle(mut t, key, false)
+                let restore = TrashClock.now()
+                let assert .Some(query) = trash_restore_query(mut t, 0)
+                t.pending = .Some(query.clone())
+                t.busy = true
+                let result = archive_test_result(mut b, query)?
+                if !deferred { let _ = read_catalog(call_desktop(mut b, .Catalog)?)? }
+                trash_finish(mut t, result)
+                let finished = TrashClock.now()
+                if deferred { let _ = read_catalog(call_desktop(mut b, .Catalog)?)? }
+                let updated = archive_test_result(mut b, list)?
+                trash_load(mut t, move updated)
+                let refreshed = TrashClock.now()
+                assert result.failed.is_empty() && !result.locked && !t.busy && t.rows.len() == count - 1
+                assert start < loaded && restore < finished && finished < refreshed
+                if iteration >= 3 {
+                    TrashClock.sample(count, iteration, loaded - start, finished - restore, refreshed - restore)
+                }
+                let active = db_entries(space.db)?
+                assert active.len() == 1
+                bench_archive_document(space, active[0].id)?
+            }
+        }
+    }
+}
