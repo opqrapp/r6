@@ -1,0 +1,90 @@
+namespace outline
+
+priv extern service LiveSurfaceFixture {
+    fn contains(label: [u8]) -> bool = "hg_live_contains";
+    fn bars() -> u64 = "hg_live_bars";
+}
+
+test "live monitor resubmits the parked window without changing the active composition or binding" {
+    provide { GlyphMeasure, Surface, LiveSurfaceFixture } {
+        for open in [true, false] {
+            let app = undo_editor(["첫 창"], 0)
+            app.width = 1300.0
+            app.shell.live.open = open
+            app.shell.message = ""
+            assert record_live_sample(mut app.shell.live, 5.0, LiveSample { fps: 17.0 }) == open
+            // The last visible frame can predate the creation of the second window.
+            assert paint(mut app, 1)
+            let bars = LiveSurfaceFixture.bars()
+            assert LiveSurfaceFixture.contains(std.bytes.of_str("17 FPS")) == open
+            assert !LiveSurfaceFixture.contains(std.bytes.of_str("—  ·  CPU —  ·  17 FPS"))
+            assert app.motion.live_frame.is_some() == open
+            let second = create_window(mut app)
+            assert second != 0 && show_window(mut app, second)
+            assert shell_command(mut app.shell, .Search, .None, .None)
+            app.docs[0].input = field_input("")
+            reflow(mut app)
+            assert app.active == 0
+            mark(mut app, 1000, "ㅎ")
+            app.shell.live.open = true
+            let h = std.hot.box_new(move app)
+            defer { assert std.hot.try_box_drop<Editor>(h) }
+            assert live_sample(h, second, 6.0, [1.0f64, 7.0, 0.0, 42.0, 1.0, 2.0, 0.5], false)
+            assert render_live(h, second, 1, 0)
+            assert LiveSurfaceFixture.contains(std.bytes.of_str("42 FPS"))
+            assert live_sample(h, 0, 6.0, [312000000.0f64, 8.0, 84000000.0, 58.0, 3.4, 5.9, 1.7], false) == open
+            assert render_live(h, 0, 1, 0) == open
+            assert LiveSurfaceFixture.contains(std.bytes.of_str("58 FPS")) == open
+            assert LiveSurfaceFixture.contains(std.bytes.of_str("3.4 / 5.9 ms")) == open
+            // A closed monitor leaves the last submission from the second window intact.
+            assert LiveSurfaceFixture.contains(std.bytes.of_str("42 FPS")) == !open
+            if open { assert LiveSurfaceFixture.bars() == bars + 6 }
+            assert !render_live(h, u64.MAX, 1, 0) && !render_live(h, 0, 0, 0)
+            let kept = std.hot.try_with_box<Editor, bool>(h) { state =>
+                state.window == second && state.active == 0 && state.shell.field == .Search &&
+                    state.docs[0].input.mark.is_some() && latest_live(state.shell.live).fps == 42.0 &&
+                    state.windows[0].id == 0 && latest_live(state.windows[0].shell.live).fps == 58.0
+            } ?? false
+            assert kept
+        }
+    }
+}
+
+test "live monitor keeps recent samples while closed and releases the last frame on close" {
+    provide { GlyphMeasure, Surface, LiveSurfaceFixture } {
+        let app = undo_editor(["실시간"], 0)
+        assert !record_live_sample(mut app.shell.live, 10.0, LiveSample { fps: 24.0 })
+        assert paint(mut app, 1) && app.motion.live_frame.is_none()
+        assert !LiveSurfaceFixture.contains(std.bytes.of_str("24 FPS"))
+        assert activate_live(mut app, .ToggleLive) && paint(mut app, 1)
+        assert app.motion.live_frame.is_some() && LiveSurfaceFixture.contains(std.bytes.of_str("24 FPS"))
+        assert activate_live(mut app, .OpenProfiler) && app.effect == .Profiler
+        assert paint(mut app, 1) && app.motion.live_frame.is_none()
+        assert !LiveSurfaceFixture.contains(std.bytes.of_str("24 FPS"))
+        assert !record_live_sample(mut app.shell.live, 11.0, LiveSample { fps: 48.0 })
+        assert activate_live(mut app, .ToggleLive) && paint(mut app, 1)
+        assert app.shell.live.samples.len() == 2 && LiveSurfaceFixture.contains(std.bytes.of_str("48 FPS"))
+    }
+}
+
+test "live monitor rejects stale pages and forgets cached presentations when the store locks" {
+    provide { GlyphMeasure, Surface } {
+        let app = undo_editor(["원본"], 0)
+        app.shell.live.open = true
+        assert paint(mut app, 1)
+        let other = create_window(mut app)
+        assert show_window(mut app, other)
+        let assert .Some(frame) = app.windows[0].motion.live_frame
+        assert same_live_page(app.windows[0], frame)
+        app.windows[0].width += 1.0
+        assert !same_live_page(app.windows[0], frame)
+        app.windows[0].width -= 1.0
+        app.windows[0].shell.catalog.selected = 0
+        assert !same_live_page(app.windows[0], frame)
+        app.shell.live.open = true
+        assert paint(mut app, 1)
+        assert app.motion.live_frame.is_some()
+        assert unavailable_store(mut app, "잠김")
+        assert app.motion.live_frame.is_none() && app.windows[0].motion.live_frame.is_none()
+    }
+}

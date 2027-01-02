@@ -1,0 +1,183 @@
+namespace outline
+
+priv fn live_test_hit(app: Editor, a: CommandArg) -> Box {
+    let f = shell_frame(app.shell, app.width, app.height)
+    for hit in f.hits { if hit.op == .Profiler && hit.a == a { return hit.rect } }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn live_click(mut app: Editor, a: CommandArg) -> bool needs { Store, GlyphMeasure } {
+    let r = live_test_hit(app, a)
+    organization_click(mut app, r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+priv fn live_ax(mut app: Editor, a: CommandArg, label: str) -> bool needs { Store, GlyphMeasure } {
+    let f = interactive_frame(app)
+    for i in 0..f.parts.len() {
+        let p: view Part = f.parts[i]
+        if p.op != .Profiler || p.a != a { continue }
+        let e = Event { op: .ActivateControl, a: i, b: command_code(p.op), c: arg_code(p.a),
+                        d: arg_code(p.b), x: 0.0, y: 0.0 }
+        return dispatch(mut app, e, label)
+    }
+    false
+}
+
+test "live monitor toggles, closes and opens the profiler without changing search selection" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        assert live_click(mut app, .ToggleLive) && app.shell.live.open && kept_search(app)
+        assert live_click(mut app, .ToggleLive) && !app.shell.live.open && kept_search(app)
+        assert live_click(mut app, .ToggleLive) && app.shell.live.open
+        assert live_click(mut app, .LiveBody) && kept_search(app)
+        let r = live_test_hit(app, .LiveBody)
+        let wheel = Event { op: .Scroll, b: (r.y + 45.0).to_u64(), x: r.x + 60.0, y: 10.0, a: 0, c: 0, d: 0 }
+        assert dispatch(mut app, wheel, "") && kept_search(app)
+        assert live_click(mut app, .CloseLive) && !app.shell.live.open && kept_search(app)
+        assert live_ax(mut app, .ToggleLive, "실시간 성능") && app.shell.live.open
+        assert live_ax(mut app, .ToggleLive, "실시간 성능") && !app.shell.live.open
+        assert live_ax(mut app, .ToggleLive, "실시간 성능") && app.shell.live.open
+        assert !live_ax(mut app, .CloseLive, "성능 프로파일러 열기") && app.shell.live.open
+        assert live_ax(mut app, .CloseLive, "실시간 성능 닫기") && !app.shell.live.open && kept_search(app)
+        assert app.effect == .Idle
+        for ax in [false, true] {
+            assert live_click(mut app, .ToggleLive)
+            if ax { assert live_ax(mut app, .OpenProfiler, "성능 프로파일러 열기") }
+            else { assert live_click(mut app, .OpenProfiler) }
+            assert app.effect == .Profiler && !app.shell.live.open && kept_search(app)
+            app.effect = .Idle
+        }
+    }
+}
+
+test "live monitor survives input, IME, escape, blur, tabs and a long status message" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.width = 1024.0
+        app.height = 680.0
+        reflow(mut app)
+        assert live_click(mut app, .ToggleLive)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "a")
+        assert body(app) == "a" && app.shell.live.open
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        assert live_click(mut app, .LiveBody) && app.docs[1].input.mark.is_some()
+        assert !live_click(mut app, .OpenProfiler) && app.shell.live.open && app.effect == .Idle
+        assert app.docs[1].input.mark.is_some()
+        assert dispatch(mut app, body_event(.Finish, 0, 0, 0), "")
+        let _ = dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.live.open && split_pane(mut app.shell, .Right)
+        let _ = window_update(mut app, .Focus { active: false }, body_event(.Focus, 0, 0, 0))
+        assert app.shell.live.open && create_window(mut app) != 0 && !app.windows[0].shell.live.open
+        assert dispatch(mut app, organization_event(.Resize, .None, 490.0, 300.0), "")
+        app.shell.message = "공간을 옮기기 전에 저장이 완료될 때까지 기다려 주세요."
+        app.shell.update = UpdateIndicator { phase: .Available }
+        let r = live_test_hit(app, .LiveBody)
+        assert r.x + r.w == 482.0 && r.y >= 40.0 && r.y + r.h < 271.0
+        assert live_click(mut app, .CloseLive) && !app.shell.live.open
+    }
+}
+
+test "live monitor keeps a fixed trigger and distinguishes idle, zero and unavailable samples" {
+    let sample = LiveSample { memory: 312000000.0, cpu: 8.0, fps: 58.0, render: 3.4, peak: 5.9 }
+    assert live_readout(sample, .FPS) == "58 FPS"
+    assert live_readout(sample, .Render) == "3.4 / 5.9 ms"
+    assert live_readout(sample, .Metal) == "—"
+    assert live_readout(LiveSample { idle: true }, .GPU) == "대기"
+    assert live_readout(LiveSample { fps: 0.0 }, .FPS) == "0 FPS"
+    let s = shell_fixture()
+    for w in [30.0f64, 100.0, 139.0, 300.0] {
+        let f = control_frame(s)
+        let space = area(0.0, 0.0, w, 28.0)
+        let left = live_button(mut f, s, space)
+        if w < 31.0 { assert f.parts.is_empty() && left == space; continue }
+        assert f.parts.len() == 1 && f.parts[0].label == "실시간 성능"
+        assert f.parts[0].w == 25.0 && f.parts[0].content == .IconOnly && f.parts[0].a == .ToggleLive
+        assert f.draws[f.draws.len() - 1].symbol == "gauge"
+        assert left.w + 6.0 == f.parts[0].x
+    }
+}
+
+test "live monitor protects marked text from word queries and tracks the displayed close button" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["편집 중"], 0)
+        app.width = 1120.0
+        app.height = 744.0
+        app.shell.live.open = true
+        reflow(mut app)
+        mark(mut app, 1000, "ㅎ")
+        let r = live_test_hit(app, .LiveBody)
+        present_popovers(mut app.shell, [PopoverPosition { group: LIVE_CONTROLS, rect: r, dy: 3.0 }])
+        let close = live_test_hit(app, .CloseLive)
+        let x = close.x + 13.0
+        let y = close.y + 13.0
+        assert track_controls(mut app, x, y, false)
+        assert app.shell.pointer.help == "실시간 성능 닫기" && pointer_cursor(app, x, y, false) == 1
+        let status = live_test_hit(app, .ToggleLive)
+        let h = std.hot.box_new(move app)
+        defer { assert std.hot.try_box_drop<Editor>(h) }
+        assert native_live_hit(h, x, y) && native_live_hit(h, r.x + 40.0, r.y + 60.0)
+        assert native_live_hit(h, status.x + 4.0, status.y + 4.0)
+        assert !native_live_hit(h, r.x - 2.0, y) && !native_live_hit(h, r.x + 40.0, r.y + 1.0)
+        assert std.hot.try_with_box<Editor, bool>(h) { state => state.docs[1].input.mark.is_some() } ?? false
+    }
+}
+
+test "the gauge stays clear of updates, dock tools, messages and chord hints in both orientations" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    s.dock = DockLayout {
+        main: ToolStack { icons: [1], active: 1 },
+        other: ToolStack { icons: [2, 3, 4, 5, 6, TRASH_TOOL, SHORTCUT_TOOL] }
+    }
+    assert valid_dock(s.dock) && rail_icons(s, true).len() == 7
+    s.message = "공간을 옮기기 전에 저장이 완료될 때까지 기다려 주세요."
+    for left in [true, false] {
+        s.left = left
+        for width in [490.0f64, 630.0, 1120.0] {
+            s.update = UpdateIndicator {}
+            s.waiting_key = .None
+            let initial = control_frame(s)
+            rail(mut initial, s, width, 0.0)
+            let gauge = update_test_button(initial, .Profiler)
+            s.update = UpdateIndicator { phase: .Available }
+            for chord in [false, true] {
+                if chord {
+                    s.waiting_key = .Some(WaitingKey { key: "u", mods: 1, doc: 0, pane: 0,
+                                                      field: .Idle, context: s.key_context, candidates: [] })
+                }
+                let f = control_frame(s)
+                rail(mut f, s, width, 0.0)
+                let notice = update_test_button(f, .Updates)
+                assert update_test_button(f, .Profiler).x == gauge.x
+                assert notice.x + notice.w < gauge.x && gauge.x + gauge.w < update_test_button(f, .Save).x
+                for p in f.parts {
+                    if p.op == .DockTool { assert p.x + p.w <= notice.x || p.x >= gauge.x + gauge.w }
+                }
+                let assert .Some(clip) = f.draws[f.draws.len() - 1].clip
+                assert clip.x + clip.w <= notice.x
+            }
+        }
+    }
+}
+
+test "the live footer leaves enough space for both the legend and the profiler button" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.live.open = true
+        let f = shell_frame(s, 490.0, 300.0)
+        let legend = false
+        let button = false
+        for d in f.draws {
+            if d.text == "대기  그릴 내용 없음       —  측정 불가" {
+                assert GlyphMeasure.caption(std.bytes.of_str(d.text), d.size, d.face) <= d.rect.w
+                legend = true
+            }
+            if d.text == "성능 프로파일러 열기" {
+                assert GlyphMeasure.caption(std.bytes.of_str(d.text), d.size, caption_weight(f.style, true)) + 24.0 <= d.rect.w
+                button = true
+            }
+        }
+        assert legend && button
+    }
+}
