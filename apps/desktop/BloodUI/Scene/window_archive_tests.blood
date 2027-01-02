@@ -185,3 +185,31 @@ test "parking primary tabs keeps the front window's active folder state and rest
         assert parked_tabs(app) == .Some([tab]) && scopes_consistent(app)
     }
 }
+
+test "first launch binds Spaces over Favorites and keeps the other tools on the right" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        let catalog = organization_catalog(8, 11, 0)
+        catalog.spaces = tree_shell_fixture().catalog.spaces.clone()
+        assert apply_catalog(mut app, std.json.encode(catalog), true, true)
+        app.shell.key_revision = Store.shortcut_revision()
+        expect_store(.ListPins, 0, .None, "")
+        reply_store("[]")
+        expect_store(.LoadPreferences, 0, .None, "")
+        reply_store(r#"{"favorites":[],"collapsed":[],"opened":[]}"#)
+        preferences(mut app, false)
+        assert StoreScript.finish() == 0
+        let s = app.shell
+        assert valid_dock(s.dock) && s.left && s.sidebar == 1 && s.dock.other.active == 0
+        assert rail_icons(s, false) == [1u64, 2]
+        assert rail_icons(s, true) == [3u64, 4, 5, TRASH_TOOL, SHORTCUT_TOOL, 6]
+        let frame = shell_frame(s, 1120.0, 800.0)
+        let .Some(spaces) = tool_rect(frame, 1) else { assert false; return }
+        let .Some(favorites) = tool_rect(frame, 2) else { assert false; return }
+        assert spaces.x == 0.0 && favorites.x == spaces.x && favorites.y > spaces.y
+        assert std.f64.abs(spaces.h - 3.0 * favorites.h) < 1.0
+        assert toggle_tool(mut s, 3, .ShowTool)
+        assert tool_visible(s, 1) && tool_visible(s, 2) && tool_visible(s, 3)
+    }
+}

@@ -25,7 +25,7 @@ priv fn is_dock_tool(mode: u64) -> bool {
     dock_tool(mode) != .Unknown
 }
 
-// The status bar has its own order. Only explicit splits create groups.
+// The status bar has its own order, independent of split groups.
 // A stack's focused tool selects the entire group containing that tool.
 @derive(std.Json, Copy)
 priv struct ToolPart { mode: u64, weight: f64 = 1.0 }
@@ -47,6 +47,20 @@ priv struct DockLayout {
     main: ToolStack = ToolStack { icons: [1, 2, 3, 4, 5, 6], active: 1 }
     other: ToolStack = ToolStack { icons: [TRASH_TOOL, SHORTCUT_TOOL] }
     focus: u64 = 1
+}
+
+// Keep DockLayout {} as the baseline for legacy single-column archives.
+priv fn initial_dock() -> DockLayout {
+    let navigation = ToolGroup { parts: [
+        ToolPart { mode: 1, weight: 0.75 },
+        ToolPart { mode: 2, weight: 0.25 }
+    ] }
+    let dock = DockLayout {
+        main: ToolStack { icons: [1, 2], active: 1, groups: [navigation] },
+        other: ToolStack { icons: [3, 4, 5, TRASH_TOOL, SHORTCUT_TOOL, 6] }
+    }
+    assert valid_dock(dock)
+    dock
 }
 
 priv fn part_index(parts: Vec<ToolPart>, mode: u64) -> Option<u64> {
