@@ -291,6 +291,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.publicReader.ServeHTTP(w, r)
 		return
 	}
+	if !s.localOnly && serveHome(w, r) {
+		return
+	}
 	worktreeLogin := r.Method == http.MethodPost && r.URL.Path == "/v1/auth/worktree" &&
 		s.localOnly && validToken(s.worktreeKey)
 	if worktreeLogin || r.URL.Path == "/v1/auth/google/start" || r.URL.Path == "/v1/auth/google/finish" {
