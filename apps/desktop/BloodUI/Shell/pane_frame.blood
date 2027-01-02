@@ -61,45 +61,56 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
     0
 }
 
+@derive(Copy, Eq)
+priv enum PaneHeaderMode { Document, SearchPreview }
+
 priv struct PaneHeaderView {
     favorite: deskui.PanelButton<PanelCommand>
     completed: deskui.PanelButton<PanelCommand>
     publish: bool
 }
 
-priv fn pane_header_view(s: Shell, p: Pane) -> PaneHeaderView {
-    let focused = !p.trail.is_empty()
+priv fn pane_header_view(s: Shell, p: Pane, mode: PaneHeaderMode = .Document) -> PaneHeaderView {
+    // A search projection borrows the pane, not its document or publication state.
+    let enabled = mode == .Document
+    let focused = enabled && !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
             if pin.op == .OpenBranchPin && arg_value(pin.a) == p.document && pin.branch == arg_value(p.trail[0].a) { break true }
         } else { false }
-    } else { s.favorites.contains(p.document) }
-    let hidden = p.hide_completed
+    } else { enabled && s.favorites.contains(p.document) }
+    let hidden = enabled && p.hide_completed
     PaneHeaderView {
         favorite: .{
             command: .{ op: if focused { .ToggleBranchPin } else { .ToggleFavorite },
                         a: value_arg(p.document), b: value_arg(p.id) }
-            icon: if pinned { "star.fill" } else { "star" }, selected: pinned
+            icon: if pinned { "star.fill" } else { "star" }, selected: pinned, enabled
             label: if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }
         }
         completed: .{
             command: .{ op: .ToggleCompleted, b: value_arg(p.id) }
-            icon: if hidden { "checkmark.circle.fill" } else { "checkmark.circle" }, selected: hidden
+            icon: if hidden { "checkmark.circle.fill" } else { "checkmark.circle" }, selected: hidden, enabled
             label: if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }
         }
         publish: shows_publication_button(s, p)
     }
 }
 
-priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
-    let header = pane_header_view(s, p)
+priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box, mode: PaneHeaderMode) {
+    let header = pane_header_view(s, p, mode)
     let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false, [
         .Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(if header.publish { 26.0 } else { 0.0 }), .Fixed(6.0)
     ])
     draw_pane_action(mut f, actions[2], header.favorite, 17.0)
     draw_pane_action(mut f, actions[3], header.completed, 15.0)
-    if header.publish { publication_button(mut f, s, p, actions[4]) }
-    draw_path(mut f, s, p, actions[1])
+    if header.publish { publication_button(mut f, s, p, actions[4], mode == .Document) }
+    match mode {
+        .Document => draw_path(mut f, s, p, actions[1])
+        .SearchPreview => {
+            let context = Box { w: std.f64.max(0.0, actions[2].x - r.x), ..r }
+            draw_find_context(mut f, s.find, s.cursor, context)
+        }
+    }
 }
 
 priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
@@ -117,7 +128,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     if search && s.find.target is .Some(target) {
         let display = find_tab_display(p, target.document)
         pane_tabs(mut f, s, display, strip)
-        draw_find_context(mut f, s.find, s.cursor, header)
+        pane_header(mut f, s, p, header, .SearchPreview)
         f.panes.push(Viewport { id: p.id, tab: display.tab, document: target.document, rect, search: true })
         return
     }
@@ -143,7 +154,8 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     }
     let finding = s.active == p.id && document_finding(s)
     if !finding || document_find_clearance(s, rect) == document_find_height(s) {
-        pane_header(mut f, s, p, header)
+        let loading = s.field == .Search && s.find.fetching.is_some() && find_display_pane(s) == p.id
+        pane_header(mut f, s, p, header, if loading { .SearchPreview } else { .Document })
     }
     if !finding && s.active == p.id && s.completed_empty && rect.h >= 70.0 {
         tool(mut f, area(rect.x + 20.0, rect.y + 42.0, 144.0, 28.0),

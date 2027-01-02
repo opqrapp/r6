@@ -156,6 +156,7 @@ priv fn find_context_view(state: SearchState, index: u64) -> Option<FindContextV
 }
 
 priv fn draw_find_context(mut f: ShellFrame, state: SearchState, cursor: u64, header: Box) {
+    if header.w < 2.0 * PANEL_TEXT_X + PANEL_ICON_WIDTH { return }
     let .Some(item) = find_context_view(state, cursor) else { return }
     let line = area(header.x + PANEL_TEXT_X, header.y, std.f64.max(0.0, header.w - 2.0 * PANEL_TEXT_X), header.h)
     let r = Box { x: line.x + PANEL_ICON_WIDTH, w: std.f64.max(0.0, line.w - PANEL_ICON_WIDTH), ..line }

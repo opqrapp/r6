@@ -145,7 +145,9 @@ priv fn find_highlights(mut f: ShellFrame, line: Box, marks: Vec<f64>) {
     let yellow = SYNTAX_PAIR | (0x715923u64 << 24) | 0xffda58
     let top = line.y + std.f64.floor((line.h - 15.0) * 0.5)
     for i in 0..marks.len() / 2 {
-        fill_shell(mut f, area(line.x + marks[2 * i], top, marks[2 * i + 1], 15.0), yellow, 2.0)
+        let offset = marks[2 * i]
+        let width = std.f64.min(marks[2 * i + 1], line.w - offset)
+        if width > 0.0 { fill_shell(mut f, area(line.x + offset, top, width, 15.0), yellow, 2.0) }
     }
 }
 

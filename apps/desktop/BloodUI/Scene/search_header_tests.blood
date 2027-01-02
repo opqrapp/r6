@@ -1,0 +1,78 @@
+namespace outline
+
+priv fn search_header_frame(s: Shell) -> ShellFrame {
+    let f = ShellFrame { name_counts: tab_counts(s) }
+    draw_pane(mut f, s, s.panes[0], area(0.0, 34.0, 280.0, 400.0), area(0.0, 0.0, 160.0, 34.0))
+    f
+}
+
+priv fn search_header_icons(f: ShellFrame) -> Vec<Box> {
+    let icons: Vec<Box> = []
+    for name in ["star", "checkmark.circle", "globe"] {
+        for d in f.draws {
+            if d.symbol == name { icons.push(d.rect) }
+        }
+    }
+    assert icons.len() == 3 && icons[0].x < icons[1].x && icons[1].x < icons[2].x
+    icons
+}
+
+priv fn assert_preview_header(f: ShellFrame, icons: Vec<Box>, loaded: bool = true) {
+    assert f.panes.len() == 1 && f.panes[0].search == loaded
+    assert search_header_icons(f) == icons
+    assert f.publication_anchor.is_none() && !frame_hits(f, .Breadcrumb)
+    for r in icons { assert shell_hit(f, r.x + r.w * 0.5, r.y + r.h * 0.5).is_none() }
+    for p in f.parts {
+        if p.op == .ToggleFavorite || p.op == .ToggleCompleted || p.op == .OpenPanePublication {
+            assert !p.enabled
+        }
+    }
+}
+
+test "search keeps document actions in place while reading and previewing successive results" {
+    let s = shell_fixture()
+    let original = search_header_frame(s)
+    let icons = search_header_icons(original)
+    let assert .Some(favorite) = shell_hit(original, icons[0].x, icons[0].y)
+    assert favorite.op == .ToggleFavorite
+    assert show_field(mut s, .Search, 0)
+    s.find.rows = [
+        PanelRow { op: .FindResult, title: "댓글", excerpt: FindExcerpt {
+            kind: 2, width: 400.0, passage: "회의 댓글", marks: [0.0, 14.0, 40.0, 140.0, 200.0, 20.0]
+        } },
+        PanelRow { op: .FindResult, title: "본문", excerpt: FindExcerpt { kind: 1 } }
+    ]
+    s.cursor = 0
+    s.find.fetching = .Some(0)
+    assert_preview_header(search_header_frame(s), icons, false)
+    s.find.fetching = .None
+    s.find.target = .Some(SearchTarget { title: "읽을 책", document: 3, matches: [], selected: [],
+                                         folded: Map.new<u64, u64>() })
+    let preview = search_header_frame(s)
+    assert_preview_header(preview, icons)
+    assert frame_draws(preview, "회의 댓글")
+    let highlighted = false
+    for d in preview.draws {
+        if d.text == "회의 댓글" { assert d.rect.x + d.rect.w <= favorite.rect.x }
+        if d.color == (SYNTAX_PAIR | (0x715923u64 << 24) | 0xffda58) {
+            assert d.rect.x + d.rect.w <= favorite.rect.x
+            highlighted = true
+        }
+    }
+    assert highlighted
+    s.cursor = 1
+    s.find.fetching = .Some(1)
+    assert_preview_header(search_header_frame(s), icons)
+    s.find.fetching = .None
+    s.find.target = .Some(SearchTarget { title: "오늘 할 일", document: 2, matches: [], selected: [],
+                                         folded: Map.new<u64, u64>() })
+    let next = search_header_frame(s)
+    assert_preview_header(next, icons)
+    assert !frame_draws(next, "회의 댓글")
+    let _ = take_search_read(mut s.find)
+    blur_field(mut s)
+    let restored = search_header_frame(s)
+    assert search_header_icons(restored) == icons
+    assert frame_hits(restored, .ToggleFavorite) && frame_hits(restored, .ToggleCompleted)
+    assert frame_hits(restored, .OpenPanePublication) && s.panes[0].document == 2
+}
