@@ -27,6 +27,7 @@ priv struct PanelRow {
 }
 
 priv struct Shell {
+    feedback: FeedbackState = FeedbackState {}
     inspector: InspectOverlay = InspectOverlay {}
     trash: TrashPanel = TrashPanel {}
     navigation: NavigationButtons = NavigationButtons {}

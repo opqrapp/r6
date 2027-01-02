@@ -5,6 +5,7 @@ namespace outline
 @derive(Copy, Eq)
 priv enum CommandArg {
     Profile(ProfileAction), ToggleLive, CloseLive, LiveBody, OpenProfiler,
+    Feedback(FeedbackAction),
     None, Value(u64), Field(CommandOp), Invalid(u64),
     MoveCaret, ExtendSelection, SetAnchor, CollapseStart, CollapseEnd, MotionModifiers(u64),
     MoveBackward, MoveForward, MoveDocumentStart, MoveDocumentEnd,

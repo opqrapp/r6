@@ -1,0 +1,99 @@
+namespace outline
+
+priv fn feedback_tab(mut app: Editor, back: bool) -> bool {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let focus = app.shell.controls
+    let previous: Option<u64> = if focus.active { focus_index(frame.parts, focus.stop) } else { .None }
+    let index = if previous is .Some(i) { if back { i } else { i + 1 } }
+                else if back { frame.parts.len() } else { 0 }
+    while (back && index > 0) || (!back && index < frame.parts.len()) {
+        if back { index -= 1 }
+        if frame.parts[index].enabled {
+            remember_stop(mut app.shell.controls, frame.parts[index])
+            return true
+        }
+        if !back { index += 1 }
+    }
+    app.shell.controls.active = false
+    true
+}
+
+priv fn feedback_edit(mut app: Editor, e: Event, text: str) -> bool needs { GlyphMeasure } {
+    if !is_text_input_op(e.op) && !is_keyboard_edit_op(e.op) && e.op != .MouseDown &&
+       e.op != .Drag && e.op != .VisualMove { return false }
+    if e.op == .FoldRow || e.op == .ChangeIndent || e.op == .Tab { return false }
+    if text.len() > 8192 || (app.docs[0].input.base.text.len() >= 8192 && (!text.is_empty() || e.op == .Newline) &&
+       app.docs[0].input.saved.selection.span.len == 0 && app.docs[0].input.mark.is_none()) {
+        app.shell.feedback.error = "메시지를 8,192바이트 이내로 줄여 주세요."
+        return true
+    }
+    app.shell.controls.active = false
+    app.blink = true
+    let marked = app.docs[0].input.mark.is_some()
+    let ok = if marked && e.op == .Newline { finish_active(mut app) } else { command(mut app, e, text) }
+    if ok {
+        app.shell.query = requested_text(app.docs[0].input, false)
+        if !app.shell.feedback.id.is_empty() { app.shell.feedback.error = "" }
+        reflow(mut app)
+    }
+    ok
+}
+
+priv fn feedback_pointer(mut app: Editor, e: Event, editable: bool) -> bool needs { Store, GlyphMeasure } {
+    if e.op == .Scroll {
+        if editable && within(displayed_input(app), e.x, e.b.to_f64()) {
+            let offset = app.scroll - e.y
+            scroll_feedback_message(mut app, offset)
+            return true
+        }
+        return feedback_scroll(mut app, e.y < 0.0)
+    }
+    if app.docs[0].input.mark.is_some() { return true }
+    if e.op == .MouseDown || e.op == .ContextMenu {
+        let r = feedback_panel(app.shell.feedback, app.width, app.height)
+        if !within(displayed_popover(app.shell, FEEDBACK_GROUP, r), e.x, e.y) {
+            return feedback_action(mut app, .Close)
+        }
+        app.shell.held = .None
+        if e.op == .ContextMenu { return true }
+        if editable && inside(app, e.x, e.y) { return feedback_edit(mut app, e, "") }
+    }
+    if e.op == .Drag && app.dragging && editable { return feedback_edit(mut app, e, "") }
+    if e.op == .MouseUp && app.dragging { app.dragging = false; app.text_drag = .None; return true }
+    button_event(mut app, e) ?? true
+}
+
+priv fn feedback_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    if !app.ready || app.locked { return .None }
+    if !app.shell.feedback.open {
+        if e.op == .MouseDown && within(feedback_button(app.width), e.x, e.y) && !modal_surface(app.shell) &&
+           !app.shell.file && !app.shell.gallery.active && app.shell.field == .Idle {
+            return button_event(mut app, e)
+        }
+        if app.shell.held is .Some(p) && p.op == .Feedback { return button_event(mut app, e) }
+        return .None
+    }
+    if window_message(e).is_some() { return .None }
+    if app.shell.field != .Feedback || app.active != 0 { return .Some(false) }
+    if feedback_choices_event(mut app, e, text) is .Some(handled) { return .Some(handled) }
+    let preview = app.shell.feedback.preview != .None
+    let editable = !preview && !feedback_locked(app.shell.feedback)
+    if e.op == .KeyStroke { return .Some(false) }
+    if is_pointer_op(e.op) || e.op == .ContextMenu {
+        return .Some(feedback_pointer(mut app, e, editable))
+    }
+    if app.docs[0].input.mark.is_some() {
+        if e.op == .Tab { return .Some(feedback_edit(mut app, Event { op: .Finish, ..e }, "")) }
+        return .Some(feedback_edit(mut app, e, text))
+    }
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        if e.option == .ReleaseFocus { app.shell.controls.active = false; return .Some(true) }
+        return .Some(feedback_action(mut app, if preview { .Back } else { .Close }))
+    }
+    if e.op == .Tab || (e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup)) {
+        return .Some(feedback_tab(mut app, e.arg == .BackTab || e.arg == .ControlPreviousGroup))
+    }
+    if e.op == .ControlKey || e.op == .ActivateControl { return .Some(control_key(mut app, e, text)) }
+    if !editable { return .Some(false) }
+    .Some(feedback_edit(mut app, e, text))
+}

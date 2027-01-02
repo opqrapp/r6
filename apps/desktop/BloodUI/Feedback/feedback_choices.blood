@@ -1,0 +1,204 @@
+namespace outline
+
+priv const FEEDBACK_CHOICES_GROUP: u64 = 88
+priv const FEEDBACK_DETAIL_LINE: f64 = 26.0
+
+priv fn feedback_trigger(choices: FeedbackChoices) -> FeedbackAction {
+    if choices == .Category { .Category } else { .Details }
+}
+
+priv fn feedback_category_menu(mut f: ShellFrame, s: Shell, anchor: Box, width: f64, height: f64) {
+    let list = PaneList { style: f.style, spacing: f.spacing, width: 164.0 }
+    for kind in [FeedbackType.Unspecified, FeedbackType.Bug, FeedbackType.Performance,
+                 FeedbackType.Idea, FeedbackType.Other] {
+        let (title, _) = feedback_type(kind)
+        list.rows.push(PaneItem { title, op: .Feedback, a: .Feedback(.Choose(kind)), checked: s.feedback.kind == kind })
+    }
+    let r = pane_list_bounds(list, anchor, false, width, height)
+    r.y = std.f64.max(40.0, r.y)
+    let metrics = pane_menu_metrics(list.style, list.spacing)
+    popover_surface(mut f, r, 12.0, if f.style == .Figma { UI3_MENU_SURFACE } else { POPOVER })
+    for i in 0..list.rows.len() {
+        let item: view PaneItem = list.rows[i]
+        let rect = area(r.x + metrics.x, r.y + metrics.y + i.to_f64() * metrics.row,
+                        r.w - metrics.x * 2.0, metrics.row)
+        let hit = Hit { rect, op: .Feedback, a: item.a }
+        let active = over_control(f, rect)
+        pane_menu_item(mut f, item, hit, active)
+        f.parts[i].selected = item.checked
+        f.parts[i].checked = item.checked
+    }
+}
+
+@derive(Copy)
+priv struct FeedbackDetailWindow { total: u64, count: u64, offset: u64 }
+
+priv fn feedback_detail_window(state: FeedbackState, height: f64) -> FeedbackDetailWindow {
+    let total = 0u64
+    for item in state.metrics {
+        if item.key != "history" { total += item.lines.len() }
+    }
+    let capacity = std.f64.max(1.0, (height - 96.0) / FEEDBACK_DETAIL_LINE).to_u64()
+    let count = std.num.min(total, capacity)
+    FeedbackDetailWindow { total, count, offset: std.num.min(state.choice_offset, total - count) }
+}
+
+priv fn feedback_details(mut f: ShellFrame, state: FeedbackState, anchor: Box, width: f64, height: f64) {
+    let page = feedback_detail_window(state, height)
+    let w = std.f64.min(400.0, width - 16.0)
+    let h = 48.0 + page.count.to_f64() * FEEDBACK_DETAIL_LINE
+    let x = if anchor.x >= w + 14.0 { anchor.x - w - 6.0 } else { anchor.x + anchor.w - w }
+    let y = std.f64.clamp(anchor.y + (anchor.h - h) * 0.5, 40.0, height - h - 8.0)
+    let r = area(std.f64.clamp(x, 8.0, width - w - 8.0), y, w, h)
+    popover_surface(mut f, r, 12.0)
+    caption(mut f, area(r.x + 16.0, y + 6.0, w - 144.0, 28.0), "진단 정보 선택", 13.0, INK, true, false)
+    feedback_steps(mut f, r, page.offset, page.count, page.total)
+    let close = area(r.x + w - 40.0, y + 6.0, 26.0, 26.0)
+    pane_button(mut f, feedback_hit(close, .Details), "xmark", "진단 정보 선택 닫기", 13.0, false)
+    let line = 0u64
+    for i in 0..state.metrics.len() {
+        let item: view FeedbackMetric = state.metrics[i]
+        if item.key == "history" { continue }
+        let start = line
+        line += item.lines.len()
+        let first = std.num.max(start, page.offset)
+        let end = std.num.min(line, page.offset + page.count)
+        if first >= end { continue }
+        let top = y + 40.0 + (first - page.offset).to_f64() * FEEDBACK_DETAIL_LINE
+        let row = area(r.x + 14.0, top, w - 28.0, FEEDBACK_DETAIL_LINE)
+        setting_check(mut f, row, item.lines[first - start].clone(), item.selected, false)
+        let label = if item.value.is_empty() { "${item.label} · 미측정" } else { "${item.label} · ${item.value}" }
+        let rect = Box { h: (end - first).to_f64() * row.h, ..row }
+        part(mut f, feedback_hit(rect, .Metric(i)), label, SWITCH, item.selected, !item.value.is_empty())
+        for j in (first + 1)..end {
+            let next = area(row.x + 22.0, top + (j - first).to_f64() * row.h, row.w - 22.0, row.h)
+            caption(mut f, next, item.lines[j - start], 12.0, INK, false, false)
+        }
+    }
+}
+
+priv fn feedback_choices(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let choices = s.feedback.choices
+    if choices == .None { return }
+    let trigger = feedback_trigger(choices)
+    let anchor = for i in 0..f.parts.len() {
+        if f.parts[i].a == .Feedback(trigger) { break part_rect(logical_part(f, i)) }
+    } else { area(width - 129.0, height * 0.5, 101.0, 28.0) }
+    f.parts.clear()
+    f.hits.clear()
+    f.group = FEEDBACK_CHOICES_GROUP
+    if choices == .Category { feedback_category_menu(mut f, s, anchor, width, height) }
+    else { feedback_details(mut f, s.feedback, anchor, width, height) }
+}
+
+priv fn feedback_focus_choice(mut app: Editor, action: FeedbackAction) {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    app.shell.controls.active = false
+    for p in frame.parts {
+        if p.enabled && p.a == .Feedback(action) { remember_stop(mut app.shell.controls, p); return }
+    }
+}
+
+priv fn feedback_open_choices(mut app: Editor, choices: FeedbackChoices) -> bool {
+    app.shell.feedback.choices = choices
+    app.shell.feedback.choice_offset = 0
+    if choices == .Details { return feedback_move_metric(mut app, .ControlFirst) }
+    let kind = app.shell.feedback.kind
+    feedback_focus_choice(mut app, .Choose(kind))
+    true
+}
+
+priv fn feedback_close_choices(mut app: Editor) -> bool {
+    let trigger = feedback_trigger(app.shell.feedback.choices)
+    app.shell.feedback.choices = .None
+    app.shell.feedback.choice_offset = 0
+    app.shell.held = .None
+    feedback_focus_choice(mut app, trigger)
+    true
+}
+
+priv fn feedback_scroll_choices(mut app: Editor, down: bool) -> bool {
+    if app.shell.feedback.choices != .Details { return true }
+    let page = feedback_detail_window(app.shell.feedback, app.height)
+    let offset = if down { std.num.min(page.total - page.count, page.offset + 1) }
+                 else { page.offset - std.num.min(1, page.offset) }
+    if offset == page.offset { return true }
+    app.shell.feedback.choice_offset = offset
+    app.shell.held = .None
+    let frame = shell_frame(app.shell, app.width, app.height)
+    if focus_index(frame.parts, app.shell.controls.stop).is_none() {
+        feedback_focus_choice(mut app, .Details)
+    }
+    true
+}
+
+priv fn feedback_move_metric(mut app: Editor, direction: CommandArg) -> bool {
+    let state: view FeedbackState = app.shell.feedback
+    let page = feedback_detail_window(state, app.height)
+    let actions = Vec.new<(u64, u64, u64)>()
+    let line = 0u64
+    let current = 0u64
+    for i in 0..state.metrics.len() {
+        let item: view FeedbackMetric = state.metrics[i]
+        if item.key == "history" { continue }
+        if !item.value.is_empty() {
+            if app.shell.controls.stop.a == .Feedback(.Metric(i)) { current = actions.len() + 1 }
+            actions.push((i, line, line + item.lines.len()))
+        }
+        line += item.lines.len()
+    }
+    let n = actions.len() + 1
+    let next = match direction {
+        .ControlFirst => std.num.min(1, actions.len())
+        .ControlLast => n - 1
+        .ControlPrevious | .ControlPreviousGroup | .BackTab | .VisualUp => (current + n - 1) % n
+        _ => (current + 1) % n
+    }
+    if next == 0 { feedback_focus_choice(mut app, .Details); return true }
+    let (index, first, end) = actions[next - 1]
+    if first < page.offset || end - first > page.count { app.shell.feedback.choice_offset = first }
+    else if end > page.offset + page.count { app.shell.feedback.choice_offset = end - page.count }
+    feedback_focus_choice(mut app, .Metric(index))
+    true
+}
+
+priv fn feedback_choices_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    let choices = app.shell.feedback.choices
+    if choices == .None { return .None }
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        if e.option == .ReleaseFocus { return .Some(true) }
+        return .Some(feedback_close_choices(mut app))
+    }
+    if e.op == .Scroll { return .Some(feedback_scroll_choices(mut app, e.y < 0.0)) }
+    if e.op == .MouseDown || e.op == .ContextMenu {
+        app.shell.held = .None
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for draw in frame.draws {
+            if draw.widget is .Popover { group } && group == FEEDBACK_CHOICES_GROUP &&
+               within(displayed_popover(app.shell, group, draw.rect), e.x, e.y) {
+                if e.op == .MouseDown { app.shell.held = button_at(frame, e.x, e.y) }
+                return .Some(true)
+            }
+        }
+        return .Some(feedback_close_choices(mut app))
+    }
+    if is_pointer_op(e.op) { return .Some(button_event(mut app, e) ?? true) }
+    if e.op == .ActivateControl { return .Some(control_key(mut app, e, text)) }
+    if e.op == .Newline || (e.op == .ControlKey && e.arg == .ControlActivate) {
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg: .ControlActivate, ..e }, ""))
+    }
+    if e.op == .ControlKey && e.arg == .ControlMenu { return .Some(true) }
+    if e.op == .Tab || vertical_move(e) || e.op == .ControlKey {
+        if choices == .Details { return .Some(feedback_move_metric(mut app, e.arg)) }
+        if e.op == .Tab || e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup {
+            return .Some(feedback_close_choices(mut app))
+        }
+        let arg = match e.arg {
+            .VisualDown => CommandArg.ControlNext
+            .VisualUp => CommandArg.ControlPrevious
+            _ => e.arg
+        }
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg, ..e }, text))
+    }
+    .Some(false)
+}

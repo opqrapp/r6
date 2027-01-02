@@ -31,6 +31,14 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0, scene_target: SceneTarge
     let frame = shell_frame(app.shell, app.width, app.height)
     let expanded = present_scrollbars(mut frame, app)
     let out = std.mem.take(mut frame.draws)
+    // Submenus must cover the editable text and inherit their own popover transform.
+    let foreground = Vec.new<Draw>()
+    if frame.above_field is .Some(start) {
+        while out.len() > start {
+            let assert .Some(draw) = out.try_pop()
+            foreground.push(move draw)
+        }
+    }
     let shell_end = out.len()
     for sheet in app.others {
         let show = scrollbar_shown(app, sheet_scrollbar(app, sheet))
@@ -68,6 +76,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0, scene_target: SceneTarge
         }
         if out[i].popup_layer != .Field { out[i].popup_layer = .Detached }
     }
+    while foreground.try_pop() is .Some(draw) { out.push(move draw) }
     if editor_controls(app) is .Some(tools) {
         for draw in tools.draws { out.push(draw.clone()) }
         for part in tools.parts { frame.parts.push(part.clone()) }

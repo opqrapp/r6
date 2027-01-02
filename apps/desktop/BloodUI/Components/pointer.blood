@@ -37,7 +37,8 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
         let frame = entry_frame(app)
         target = shell_hit(frame, x, y)
     } else if x >= 0.0 && y >= 0.0 && (live || app.shell.account_menu != .Closed ||
-              overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y)) {
+              overlay_mode(app.shell) || editing_shortcut(app.shell) || app.shell.feedback.choices != .None ||
+              !within(displayed_input(app), x, y)) {
         let frame = shell_frame(app.shell, app.width, app.height)
         scrollbar_changed = track_side_scrollbars(mut app, frame, old_x, old_y, down) || scrollbar_changed
         let pick = shell_pick(frame, x, y)

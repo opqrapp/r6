@@ -116,6 +116,7 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
 
 priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
+    if p.op == .Feedback && p.a is .Feedback(action) { return feedback_action(mut app, action) }
     if p.op == .Setting && p.a == .SpacingMenu { return invoke(mut app, p.op, p.a, p.b, "") }
     app.shell.controls.active = false
     if p.op == .ToggleNameNotice { return toggle_name_notice(mut app) }

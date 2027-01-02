@@ -1,6 +1,7 @@
 namespace outline
 
 priv const FONT_SIZE: f64 = 18.0
+priv const EDITOR_VERTICAL_INSET: f64 = 6.0
 
 // The host returns a suggested UTF-16 count and glyph offsets for a chosen
 // slice. Only a measuring pass in this file holds an opaque platform handle.
@@ -64,7 +65,7 @@ priv struct Layout {
     length: u64
     cache: Map<u64, CachedRow>
     font: f64 = FONT_SIZE
-    inset: f64 = 6.0
+    inset: f64 = EDITOR_VERTICAL_INSET
     hover_row: u64 = 0
     family: str = ""
     font_ready: bool = false
@@ -160,7 +161,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         let gutter = row_gutter(mut counts, page, tree, i, width, row.index < completed_end)
         if style == 10 && row.parent && !gutter.completed { completed_end = after(tree.rows, row.index) }
         let x = gutter.left + marker_width(style, gutter.number)
-        if i > 0 {
+        if i > 0 && !request.compact_rows {
             next.height += if previous == CODE_STYLE { 14.0 }
                            else if style == CODE_STYLE { 6.0 } else { paragraph_gap(font) }
         }

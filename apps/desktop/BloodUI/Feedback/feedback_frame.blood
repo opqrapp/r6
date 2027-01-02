@@ -1,0 +1,208 @@
+namespace outline
+
+priv const FEEDBACK_GROUP: u64 = 87
+
+priv fn feedback_hit(rect: Box, action: FeedbackAction) -> Hit {
+    Hit { rect, op: .Feedback, a: .Feedback(action) }
+}
+
+priv const FEEDBACK_ROW: f64 = 31.0
+priv const FEEDBACK_HEADER: f64 = 38.0
+priv const FEEDBACK_HINT: f64 = 24.0
+priv const FEEDBACK_FOOTER: f64 = 54.0
+
+priv fn feedback_rows(state: FeedbackState) -> Vec<FeedbackAction> {
+    let rows: Vec<FeedbackAction> = [.Category, .Diagnostics]
+    for i in 0..state.metrics.len() {
+        if state.metrics[i].key == "history" { rows.push(.Metric(i)); break }
+    }
+    rows.push(.Photo)
+    rows.push(.Text)
+    rows
+}
+
+priv fn feedback_message_box(state: FeedbackState, r: Box) -> Box {
+    let room = r.h - FEEDBACK_HEADER - FEEDBACK_HINT - FEEDBACK_FOOTER
+    // Keep the attachment rows in view when possible. On short windows page them separately.
+    let available = room - FEEDBACK_ROW * feedback_rows(state).len().to_f64()
+    let limit = std.f64.min(room - FEEDBACK_ROW, std.f64.max(FEEDBACK_MIN_MESSAGE, available))
+    let h = std.f64.min(state.message_height, std.f64.max(24.0, limit))
+    area(r.x + 16.0, r.y + FEEDBACK_HEADER, r.w - 32.0, h)
+}
+
+priv fn feedback_panel(state: FeedbackState, width: f64, height: f64) -> Box {
+    if state.preview == .Photo { return area(16.0, 16.0, width - 32.0, height - 32.0) }
+    let rows = FEEDBACK_ROW * feedback_rows(state).len().to_f64()
+    let h = std.f64.min(height - 48.0, FEEDBACK_HEADER + state.message_height + FEEDBACK_HINT + rows + FEEDBACK_FOOTER)
+    area(width - 428.0, 40.0, 416.0, h)
+}
+
+priv fn feedback_window(state: FeedbackState, r: Box) -> (u64, u64) {
+    let box = feedback_message_box(state, r)
+    let room = r.h - FEEDBACK_HEADER - box.h - FEEDBACK_HINT - FEEDBACK_FOOTER
+    let count = std.f64.max(1.0, room / FEEDBACK_ROW).to_u64()
+    (feedback_rows(state).len(), count)
+}
+
+priv fn feedback_scroll(mut app: Editor, down: bool) -> bool {
+    let state: view FeedbackState = app.shell.feedback
+    if state.preview == .Photo { return true }
+    let (total, count) = feedback_window(state, feedback_panel(state, app.width, app.height))
+    let limit = total - std.num.min(count, total)
+    let old = std.num.min(state.offset, limit)
+    app.shell.feedback.offset = if down { std.num.min(limit, old + 1) } else { old - std.num.min(old, 1) }
+    true
+}
+
+priv fn feedback_steps(mut f: ShellFrame, r: Box, offset: u64, count: u64, total: u64) {
+    if count >= total { return }
+    let up = area(r.x + r.w - 122.0, r.y + 7.0, 26.0, 26.0)
+    font_button(mut f, feedback_hit(up, .Up), "위로 스크롤", offset > 0, "chevron.up")
+    font_button(mut f, feedback_hit(Box { x: up.x + 32.0, ..up }, .Down),
+                "아래로 스크롤", offset + count < total, "chevron.down")
+}
+
+priv fn feedback_preview_frame(mut f: ShellFrame, state: FeedbackState, r: Box) {
+    let x = r.x + 18.0
+    caption(mut f, area(x, r.y + 6.0, 262.0, 28.0), "현재 닷빔 창 사진 · 전송 전 미리보기", 13.0, INK, true, false)
+    let body = area(x, r.y + 42.0, r.w - 36.0, r.h - 104.0)
+    let w = std.f64.min(body.w, body.h * state.aspect)
+    let h = w / state.aspect
+    let rect = area(body.x + (body.w - w) * 0.5, body.y + (body.h - h) * 0.5, w, h)
+    f.draws.push(Draw { rect, document: u64.MAX, picture: state.photo, clip: .Some(rect), color: CANVAS })
+    let note = "탭 이름과 다른 분할의 내용도 사진에 담깁니다."
+    caption(mut f, area(x, r.y + r.h - 48.0, r.w - 144.0, 28.0), note, 11.0, BROWSE_ALERT, false, false)
+    draw_action_button(mut f, area(r.x + r.w - 102.0, r.y + r.h - 48.0, 84.0, 28.0),
+                       .{ command: .{ op: .Feedback, a: .Feedback(.Back) }, title: "돌아가기" })
+}
+
+priv fn feedback_check_row(mut f: ShellFrame, rect: Box, action: FeedbackAction, title: str,
+                           selected: bool, enabled: bool) {
+    setting_check(mut f, rect, title, selected, false)
+    part(mut f, feedback_hit(rect, action), title, SWITCH, selected, enabled)
+}
+
+priv fn feedback_option_button(mut f: ShellFrame, hit: Hit, icon: str, title: str, enabled: bool) {
+    let r = hit.rect
+    draw_action_button(mut f, r, .{ command: panel_command(hit), title: "", label: title.clone(), enabled })
+    let ink = if enabled { INK } else { MUTED }
+    symbol(mut f, area(r.x + 12.0, r.y, 14.0, r.h), icon, 14.0, ink)
+    caption(mut f, area(r.x + 32.0, r.y, r.w - 38.0, r.h), title, f.style.font_size().to_f64(), ink, false, false)
+}
+
+priv fn feedback_row(mut f: ShellFrame, state: FeedbackState, action: FeedbackAction, r: Box) {
+    let enabled = !feedback_locked(state)
+    let main = Box { w: r.w - 104.0, ..r }
+    let more = Box { x: r.x + r.w - 101.0, w: 101.0, ..r }
+    match action {
+        .Category => {
+            let (name, _) = feedback_type(state.kind)
+            caption(mut f, main, "유형 (선택)", 12.0, INK, false, false)
+            picker_trigger(mut f, feedback_hit(more, action), name, "유형 · $name", enabled, false)
+        }
+        .Diagnostics => {
+            feedback_check_row(mut f, main, action, "진단 정보 포함", feedback_selected(state), enabled)
+            feedback_option_button(mut f, feedback_hit(more, .Details), "slider.horizontal.3", "항목별 선택", enabled)
+        }
+        .Metric(i) => {
+            let item: view FeedbackMetric = state.metrics[i]
+            setting_check(mut f, r, item.lines[0].clone(), item.selected, false)
+            let label = "${item.label} · ${item.value}"
+            part(mut f, feedback_hit(r, action), label, SWITCH, item.selected, enabled && !item.value.is_empty())
+        }
+        .Photo => {
+            let on = state.photo != 0
+            feedback_check_row(mut f, main, action, "닷빔 창 사진 첨부 (다른 노트·탭 포함)", on, enabled)
+            if on { feedback_option_button(mut f, feedback_hit(more, .Enlarge), "plus.magnifyingglass", "크게 보기", enabled) }
+        }
+        .Text => feedback_check_row(mut f, r, action, "활성 노트에서 보이는 글자만 따로 첨부", !state.text.is_empty(), enabled)
+        _ => {}
+    }
+}
+
+priv fn feedback_send_title(state: FeedbackState) -> str {
+    if state.status == .Some(.Unknown) { return "다시 확인" }
+    if state.status == .Some(.Checking) { return "확인 중…" }
+    if state.status == .Some(.Sending) { return "보내는 중…" }
+    if state.status == .Some(.Failed) { return "다시 보내기" }
+    for item in state.metrics {
+        if item.key == "history" && item.selected {
+            if state.photo != 0 && !state.text.is_empty() { return "사진·CSV·글자와 함께 보내기" }
+            if state.photo != 0 { return "사진·CSV와 함께 보내기" }
+            if !state.text.is_empty() { return "CSV·글자와 함께 보내기" }
+            return "CSV와 함께 보내기"
+        }
+    }
+    if state.photo != 0 && !state.text.is_empty() { return "사진·글자와 함께 보내기" }
+    if state.photo != 0 { return "사진 1장과 함께 보내기" }
+    if !state.text.is_empty() { return "글자와 함께 보내기" }
+    "보내기"
+}
+
+priv fn feedback_footer(mut f: ShellFrame, s: Shell, r: Box) {
+    let state: view FeedbackState = s.feedback
+    let send = area(r.x + r.w - 184.0, r.y + r.h - 44.0, 168.0, 30.0)
+    let enabled = !feedback_busy(state) && !state.id.is_empty() && feedback_valid(s.query)
+    draw_action_button(mut f, Box { x: send.x - 68.0, w: 60.0, ..send },
+                       .{ command: .{ op: .Feedback, a: .Feedback(.Close) }, title: "닫기" })
+    draw_action_button(mut f, send, .{ command: .{ op: .Feedback, a: .Feedback(.Send) },
+                       title: feedback_send_title(state), kind: .Primary, enabled })
+}
+
+priv fn feedback_form(mut f: ShellFrame, s: Shell, r: Box) {
+    let state: view FeedbackState = s.feedback
+    let x = r.x + 16.0
+    let (total, count) = feedback_window(state, r)
+    let offset = std.num.min(state.offset, total - std.num.min(total, count))
+    if state.choices == .Category { offset = 0 }
+    if state.choices == .Details { offset = std.num.clamp(offset, if count == 1 { 1 } else { 0 }, 1) }
+    caption(mut f, area(x, r.y + 5.0, 220.0, 28.0), "피드백 보내기", 14.0, INK, true, false)
+    feedback_steps(mut f, r, offset, count, total)
+    let close = area(r.x + r.w - 41.0, r.y + 6.0, 26.0, 26.0)
+    pane_button(mut f, feedback_hit(close, .Dismiss), "xmark", "피드백 닫기", 13.0, false)
+    let box = feedback_message_box(state, r)
+    input_surface(mut f, box, state.choices == .None && !s.controls.active && !feedback_locked(state))
+    f.field = .Some(wizard_input_bounds(box))
+    if s.query.is_empty() {
+        let size = navigation_size(s.theme.style, 13.0)
+        caption(mut f, feedback_placeholder(box, size), "어떤 일이 있었나요?", size, SECONDARY, false, false)
+    }
+    let note = if s.query.len() > 8192 { "메시지를 8,192바이트 이내로 줄여 주세요." }
+        else if !state.error.is_empty() { state.error.clone() }
+        else if feedback_busy(state) { "닫아도 접수 여부를 계속 확인합니다." }
+        else { "메시지에 개인정보나 비밀번호를 쓰지 마세요." }
+    let color = if s.query.len() > 8192 || !state.error.is_empty() { BROWSE_ALERT } else { SECONDARY }
+    caption(mut f, area(x, box.y + box.h + 1.0, box.w, 20.0), note, 11.0, color, false, false)
+    let rows = feedback_rows(state)
+    for i in offset..std.num.min(total, offset + count) {
+        let y = box.y + box.h + FEEDBACK_HINT + (i - offset).to_f64() * FEEDBACK_ROW
+        feedback_row(mut f, state, rows[i], area(x, y, box.w, 28.0))
+    }
+    feedback_footer(mut f, s, r)
+}
+
+priv fn draw_feedback(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let start = f.draws.len()
+    f.group = FEEDBACK_GROUP
+    f.hits.clear()
+    f.parts.clear()
+    f.entries.clear()
+    f.tools.clear()
+    f.strips.clear()
+    f.scrollbars.clear()
+    f.explorer = .None
+    f.field = .None
+    let r = feedback_panel(s.feedback, width, height)
+    f.side = .Some(r)
+    popover_surface(mut f, r, 12.0)
+    f.block_hover = s.feedback.choices != .None
+    if s.feedback.preview == .None { feedback_form(mut f, s, r) }
+    else { feedback_preview_frame(mut f, s.feedback, r) }
+    if s.feedback.choices != .None {
+        f.block_hover = false
+        f.above_field = .Some(f.draws.len())
+        feedback_choices(mut f, s, width, height)
+    }
+    show_focus(mut f, s.controls)
+    for i in start..f.draws.len() { f.draws[i].floating = true }
+}

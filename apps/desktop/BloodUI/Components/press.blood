@@ -70,6 +70,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
     if !release_inside(held, p) { return .Some(true) }
     if entry { return .Some(login_action(mut app, p.op)) }
+    if p.op == .Feedback { return .Some(activate_part(mut app, p)) }
     if p.op == .Setting && p.a == .SpacingMenu { return .Some(activate_part(mut app, p)) }
     if trash_action(p.op) || p.op == .ArchiveList { return .Some(activate_part(mut app, p)) }
     let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar

@@ -1,0 +1,33 @@
+namespace outline
+
+priv fn feedback_placeholder(box: Box, size: f64) -> Box {
+    let bounds = wizard_input_bounds(box)
+    let h = line_height(size)
+    // caption_face centers its baseline. Match the first shaped fragment exactly.
+    let y = bounds.y + EDITOR_VERTICAL_INSET + row_baseline(h, size, 0)
+    area(bounds.x, y - std.f64.floor((h + size * 0.72) / 2.0), bounds.w, h)
+}
+
+priv fn scroll_feedback_message(mut app: Editor, offset: f64) {
+    let limit = scroll_limit(app.layout, app.bounds.h, false)
+    app.scroll = std.f64.clamp(offset, 0.0, limit)
+    app.docs[0].offset = app.scroll
+}
+
+priv fn resize_feedback_message(mut app: Editor) {
+    assert app.active == 0 && app.layout.field && !app.layout.lines.is_empty()
+    // The full field layout includes soft wraps and the current marked text.
+    let count = std.num.clamp(app.layout.lines.len(), 3u64, 8u64)
+    let content = count.to_f64() * app.layout.lines[0].h + 2.0 * app.layout.inset
+    let height = std.f64.ceil(content) + 4.0
+    if height != app.shell.feedback.message_height {
+        app.shell.feedback.message_height = height
+        let r = feedback_panel(app.shell.feedback, app.width, app.height)
+        app.bounds = wizard_input_bounds(feedback_message_box(app.shell.feedback, r))
+    }
+    let selection = current_selection(app.docs[0].input)
+    let caret = caret_box(app.layout, active_end(selection), selection.affinity)
+    let limit = scroll_limit(app.layout, app.bounds.h, false)
+    let offset = reveal_offset(app.scroll, caret, app.bounds.h, limit, 4.0)
+    scroll_feedback_message(mut app, offset)
+}

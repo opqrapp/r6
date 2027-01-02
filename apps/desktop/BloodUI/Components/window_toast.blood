@@ -6,7 +6,8 @@ priv fn draw_window_toast(mut f: ShellFrame, width: f64, height: f64, notice: de
     let first = f.draws.len()
     let success = notice.tone == .Success
     let icon = if success { 22.0 } else { 0.0 }
-    let w = std.f64.min(width - 16.0, 186.0 + icon)
+    let content = if notice.title.len() > 44 { 444.0 } else { 186.0 }
+    let w = std.f64.min(width - 16.0, content + icon)
     let r = area(std.f64.floor((width - w) * 0.5), height - 54.0, w, 36.0)
     fill_shell(mut f, r, UI3_MENU_SURFACE, 8.0, .Some(.Toast))
     if success {
