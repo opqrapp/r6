@@ -83,7 +83,7 @@ test "inspection counts visible rows and distinguishes checkbox, bullet and unre
 test "inspection keeps disabled navigation and a presented slash menu above the underlying editor" {
     provide { GlyphMeasure } {
         let app = page_choice_fixture()
-        let account = inspect_point(app, WINDOW_BUTTONS_END + 17.0, 20.0)
+        let account = inspect_point(app, app.width - 22.0, 20.0)
         assert inspection_contains(account, .Account)
         let back = inspect_point(app, NAVIGATION_START + 13.0, 20.0)
         assert inspection_contains(back, .Back) && inspection_contains(back, .Disabled)
@@ -117,4 +117,17 @@ test "Trash belongs to the status tool icons and opens beside the explorer in th
     assert inspection_contains(path, .RightSidebar) && inspection_contains(path, .Trash)
     assert shell_command(mut app.shell, .Sidebar, icon.a, icon.b)
     assert tool_visible(app.shell, 1) && !tool_visible(app.shell, TRASH_TOOL)
+}
+
+test "the account belongs to the title bar even above the right explorer" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        app.shell.left = false
+        app.width = 1120.0
+        let account = inspect_point(app, app.width - 22.0, 20.0)
+        assert inspection_contains(account, .Titlebar) && inspection_contains(account, .Account)
+        assert !inspection_contains(account, .RightSidebar)
+        let close = inspect_point(app, app.width - 59.0, 20.0)
+        assert inspection_contains(close, .RightSidebar) && inspection_contains(close, .ToolHeader)
+    }
 }

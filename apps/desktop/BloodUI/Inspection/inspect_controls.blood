@@ -123,13 +123,14 @@ priv fn inspect_sidebar(mut path: Inspection, f: ShellFrame, pick: ShellPick,
                         layout: ShellLayout, x: f64, y: f64) -> bool {
     for tool in f.tools {
         if !within(tool.rect, x, y) { continue }
+        let header = Box { w: dock_title_width(tool.rect), h: PANEL_HEADER_HEIGHT, ..tool.rect }
+        if y < header.y + header.h && !within(header, x, y) { return false }
         let side = if within(layout.main, x, y) { layout.main } else { layout.other }
         if within(side, x, y) {
             inspect_add(mut path, if side.x == 0.0 { .LeftSidebar } else { .RightSidebar }, side)
         }
         let mode = tool_arg(arg_value(tool.a))
         inspect_add(mut path, inspect_tool(mode), tool.rect)
-        let header = Box { h: PANEL_HEADER_HEIGHT, ..tool.rect }
         if within(header, x, y) {
             inspect_add(mut path, .ToolHeader, header)
             if pick.part is .Some(i) && f.parts[i].op == .DockTool { return true }

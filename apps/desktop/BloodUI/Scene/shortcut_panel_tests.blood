@@ -129,7 +129,7 @@ test "panel clicks commit Hangul in the document or shortcut search only for the
         assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
         mark(mut app, 1000, "한")
         let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-        let close = marker_event(.MouseDown, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
+        let close = marker_event(.MouseDown, 0, panel.x + dock_title_width(panel) - 20.0, panel.y + 20.0)
         assert finish_shortcut_click(mut app, close)
         assert body(app) == "한" && app.docs[1].input.mark.is_none()
         assert focus_shortcut_search(mut app)

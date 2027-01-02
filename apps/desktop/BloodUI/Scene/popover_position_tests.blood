@@ -159,10 +159,11 @@ test "popup hover selects the menu without revealing explorer actions and restor
 
 test "popup hover highlights an account action above the explorer" {
     let s = tree_shell_fixture()
+    s.left = false
     s.account_menu = .Home
     let account = shell_frame(s, 1100.0, 740.0)
     let rect = part_rect(account.parts[0])
-    let x = rect.x + 24.0
+    let x = rect.x + 120.0
     let y = rect.y + rect.h * 0.5
     s.pointer = ControlPointer { x, y }
     let menu = shell_frame(s, 1100.0, 740.0)

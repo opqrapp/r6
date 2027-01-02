@@ -68,7 +68,7 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     if e.op != .Scroll && navigation_hit(app.shell, app.width, app.height, e.x, e.y) { return .None }
     let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-    let in_panel = view_contains(panel, e.x, y)
+    let in_panel = view_contains(panel, e.x, y) && !within(account_rect(app.width), e.x, y)
     let popup = !in_panel && inside_shortcut_popup(app, e.x, y)
     if in_panel && e.op != .Scroll {
         let frame = shell_frame(app.shell, app.width, app.height)

@@ -8,7 +8,7 @@ priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slo
 
 priv fn editing_account(s: Shell) -> bool { s.field == .DisplayName }
 
-priv fn account_bounds(s: Shell) -> Box {
+priv fn account_bounds(s: Shell, width: f64) -> Box {
     let height: f64 = match s.account_menu {
         .Appearance => 149.0
         .Profile => 145.0
@@ -19,7 +19,9 @@ priv fn account_bounds(s: Shell) -> Box {
         if s.account_menu == .Appearance { height = 128.0 }
         if s.account_menu == .Home { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
     }
-    area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
+    let w = 248.0f64
+    if !s.account_error.is_empty() { height += 20.0 }
+    area(width - ACCOUNT_MARGIN - w, TITLE_BAR_HEIGHT, w, height)
 }
 
 priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
@@ -208,12 +210,12 @@ priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     assert i == rows.len()
 }
 
-priv fn draw_account(mut f: ShellFrame, s: Shell) {
+priv fn draw_account(mut f: ShellFrame, s: Shell, width: f64) {
     let start = f.draws.len()
     f.parts.clear()
     f.hits.clear()
     f.group = 5
-    let r = account_bounds(s)
+    let r = account_bounds(s, width)
     let menu = f.style == .Figma && (s.account_menu == .Home || s.account_menu == .Appearance)
     popover_surface(mut f, r, 13.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
     let body = inset_box(r, if menu { 8.0 } else { 6.0 })

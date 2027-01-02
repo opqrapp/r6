@@ -32,7 +32,7 @@ test "a shortcut panel click accepts a committed Korean search with leading spac
         reflow(mut app)
         assert mark_input(mut app.docs[0].input, "굵게", caret_at(2), caret_at(1))
         let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-        let close = marker_event(.MouseDown, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
+        let close = marker_event(.MouseDown, 0, panel.x + dock_title_width(panel) - 20.0, panel.y + 20.0)
         assert finish_shortcut_click(mut app, close)
         assert app.shell.query == " 굵게" && app.shell.key_filter == "굵게"
     }

@@ -555,11 +555,13 @@ uint64_t test_control_events(uint64_t app) {
     entryActions(app);
     uint64_t collection = spaceTreeChecks(app);
     NSDictionary *tab = findPart(app,HGSelectTab,(NSInteger)hg_query(app,HGCurrentTab));
-    assert(tab && hg_title_drag(app, 180, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
-    assert(!hg_navigation_hit(app, 105, 20) && !hg_title_drag(app, 105, 20));
-    assert(hg_navigation_hit(app, 137, 20) && !hg_title_drag(app, 137, 20));
-    assert(hg_navigation_hit(app, 163, 20) && !hg_title_drag(app, 163, 20));
-    assert(!hg_title_drag(app, 180, 40));
+    assert(tab && hg_title_drag(app, 144, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
+    NSDictionary *account = findPart(app,HGAccount,HGAccountRoot);
+    double center = [account[@"x"] doubleValue] + 17;
+    assert(account && !hg_navigation_hit(app, center, 20) && !hg_title_drag(app, center, 20));
+    assert(hg_navigation_hit(app, 101, 20) && !hg_title_drag(app, 101, 20));
+    assert(hg_navigation_hit(app, 127, 20) && !hg_title_drag(app, 127, 20));
+    assert(!hg_title_drag(app, 144, 40));
     assert(!focused(app) && command(app,HGControlNextGroup));
     assert([focused(app)[@"group"] unsignedLongLongValue] == 1);
     assert(command(app,HGControlFirst));

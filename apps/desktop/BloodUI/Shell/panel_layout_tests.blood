@@ -51,9 +51,10 @@ test "all dock titles and first rows stay aligned in either column and below a s
                 else { draw_sidebar(mut f, s, panel, mode) }
                 let assert .Some(drag) = shell_hit(f, panel.x + 16.0, panel.y + 20.0)
                 assert drag.op == .DockTool && drag.a == tool_arg(mode)
-                let assert .Some(close) = shell_hit(f, panel.x + panel.w - 20.0, panel.y + 20.0)
+                let end = panel.x + panel.w - if panel.y == 0.0 { 39.0 } else { 0.0 }
+                let assert .Some(close) = shell_hit(f, end - 20.0, panel.y + 20.0)
                 assert close.op == .Sidebar && close.b == .HideTool
-                assert close.rect.y == panel.y + 8.0 && close.rect.x + close.rect.w == panel.x + panel.w - 8.0
+                assert close.rect.y == panel.y + 8.0 && close.rect.x + close.rect.w == end - 8.0
                 let title = for d in f.draws {
                     if d.text.is_empty() || d.clip is .None { continue }
                     let assert .Some(box) = d.clip

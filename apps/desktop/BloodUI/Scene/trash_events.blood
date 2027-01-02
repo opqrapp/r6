@@ -133,7 +133,7 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll {
         let .Some(r) = trash_frame(app) else { return .None }
         let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
-        let panel = within(r, e.x, y)
+        let panel = within(r, e.x, y) && !within(account_rect(app.width), e.x, y)
         if e.op == .Scroll {
             if !panel { return .None }
             if app.shell.field == .TrashName || app.shell.field == .TrashParent { return .Some(true) }

@@ -7,8 +7,10 @@ priv struct NavigationButtons {
 }
 
 priv const WINDOW_BUTTONS_END: f64 = 88.0
+priv const NAVIGATION_START: f64 = WINDOW_BUTTONS_END
 priv const ACCOUNT_SIZE: f64 = 34.0
-priv const NAVIGATION_START: f64 = WINDOW_BUTTONS_END + ACCOUNT_SIZE + 2.0
+priv const ACCOUNT_MARGIN: f64 = 5.0
+priv const TITLE_ACCOUNT_SPACE: f64 = ACCOUNT_SIZE + ACCOUNT_MARGIN
 priv const NAVIGATION_SIZE: f64 = 26.0
 priv const NAVIGATION_END: f64 = NAVIGATION_START + 2.0 * NAVIGATION_SIZE
 priv const TITLE_TABS_START: f64 = NAVIGATION_END + 8.0
@@ -84,16 +86,19 @@ priv fn draw_pane_action(mut f: ShellFrame, rect: Box, button: deskui.PanelButto
     pane_button(mut f, panel_hit(rect, button.command), button.icon, button.label, size, button.selected)
 }
 
-priv fn account_button(mut f: ShellFrame, s: Shell) {
-    let account = panel_hit(area(WINDOW_BUTTONS_END, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE), .{ op: .Account, a: .AccountMenu })
-    let icon = inset_box(account.rect, 5.0)
-    if s.account_menu != .Closed || over_control(f, account.rect) {
+priv fn account_rect(width: f64) -> Box {
+    area(width - TITLE_ACCOUNT_SPACE, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE)
+}
+
+priv fn draw_account_badge(mut f: ShellFrame, s: Shell, width: f64) {
+    let rect = account_rect(width)
+    let icon = inset_box(rect, 5.0)
+    if s.account_menu != .Closed || over_control(f, rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
         fill_shell(mut f, inset_box(icon, -1.75), FOOTER, 13.75)
     }
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
-    part(mut f, account, "계정 메뉴", BUTTON, false, true, .IconOnly)
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
@@ -107,16 +112,20 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
         fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0)
     }
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
-    account_button(mut f, s)
+    // Keep the first keyboard stop here. Paint its badge above the dock background.
+    let account = panel_hit(account_rect(width), .{ op: .Account, a: .AccountMenu })
+    part(mut f, account, "계정 메뉴", BUTTON, false, true, .IconOnly)
+    // A dock sharing this row already reserves the account space in its header.
+    let tools_end = std.f64.min(end, width - TITLE_ACCOUNT_SPACE)
     if s.rename.is_none() { navigation_buttons(mut f, s) }
     let start = std.f64.max(body.x, TITLE_TABS_START)
     if s.catalog.synced {
-        let rect = area(end - TITLE_SHARE_SPACE, 7.0, 26.0, 26.0)
+        let rect = area(tools_end - TITLE_SHARE_SPACE, 7.0, 26.0, 26.0)
         draw_pane_action(mut f, rect, .{
             command: .{ op: .Sidebar, a: .Sharing, b: .ToggleTool }, icon: "person.2", label: "공유"
         }, 17.0)
     }
-    area(start, 0.0, std.f64.max(0.0, title_tabs_end(s, end) - start), TITLE_BAR_HEIGHT)
+    area(start, 0.0, std.f64.max(0.0, title_tabs_end(s, tools_end) - start), TITLE_BAR_HEIGHT)
 }
 
 // Align the strips with the dividers until the window controls crowd a column.

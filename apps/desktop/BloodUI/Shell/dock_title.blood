@@ -31,12 +31,19 @@ priv fn dock_title_buttons(s: Shell, mode: u64) -> Vec<deskui.PanelButton<PanelC
     buttons
 }
 
+// Only the first right-hand panel shares the title bar with the account button.
+priv fn dock_title_width(r: Box) -> f64 {
+    if r.y == 0.0 && r.x > 0.0 { r.w - TITLE_ACCOUNT_SPACE } else { r.w }
+}
+
 priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let y = r.y + (PANEL_HEADER_HEIGHT - PANEL_BUTTON_SIZE) * 0.5
     let kind = dock_tool(mode)
-    let compact = kind == .Explorer && r.w < 192.0 && (can_restore_tool(s, mode) || s.catalog.organizationChoices.len() > 1)
+    let width = dock_title_width(r)
+    let compact = width < 152.0 || (kind == .Explorer && width < 192.0 &&
+                  (can_restore_tool(s, mode) || s.catalog.organizationChoices.len() > 1))
     let slot = if compact { 20.0 } else { PANEL_BUTTON_SIZE }
-    let end = r.x + r.w - PANEL_INSET
+    let end = r.x + width - PANEL_INSET
     for button in dock_title_buttons(s, mode) {
         end -= slot
         draw_panel_button(mut f, area(end, y, slot, PANEL_BUTTON_SIZE), button, |command| command)
@@ -47,7 +54,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         if kind == .Shortcuts { end = shortcut_title_actions(mut f, s, r, end, y) }
         if kind == .Find {
             title = if (s.find.options.flags & 1) == 0 { "검색" } else { "찾기" }
-            if find_tools_height(s, r.w) == 0.0 {
+            if find_tools_height(s, width) == 0.0 {
                 end = find_toolbar(mut f, s, end, y, true)
             } else if !s.find.history {
                 end -= 2.0 * PANEL_BUTTON_SIZE
@@ -66,7 +73,9 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, PANEL_BUTTON_SIZE)
         part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
     }
-    let x = r.x + PANEL_TEXT_X
-    let label = area(x, y, end - x - 4.0, PANEL_BUTTON_SIZE)
+    let tight = end - r.x < 40.0
+    let x = r.x + if tight { PANEL_INSET } else { PANEL_TEXT_X }
+    let gap = if tight { 0.0 } else { 4.0 }
+    let label = area(x, y, end - x - gap, PANEL_BUTTON_SIZE)
     caption(mut f, label, title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
 }

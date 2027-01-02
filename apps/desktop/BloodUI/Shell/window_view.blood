@@ -75,6 +75,7 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
     fill_shell(mut f, layout.body, CANVAS, 0.0)
     draw_stack(mut f, shell, main, layout.main, false)
     draw_stack(mut f, shell, other, layout.other, true)
+    draw_account_badge(mut f, shell, width)
     draw_panes(mut f, shell, layout.body, tabs)
     if blocks_canvas(v) { f.scrollbars.clear() }
     else if !shell.orgTree.notice.is_empty() {
@@ -116,7 +117,7 @@ priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f6
         f.group = 4
         draw_attachment_form(mut f, shell, layout.body)
     }
-    if v.account { draw_account(mut f, shell) }
+    if v.account { draw_account(mut f, shell, width) }
     else { show_focus(mut f, shell.controls) }
     if v.preview && shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
 }

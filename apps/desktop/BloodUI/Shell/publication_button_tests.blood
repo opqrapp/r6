@@ -29,7 +29,7 @@ test "the active content header ends with an icon-only publication control at ev
             assert globe
             let picker = tree_row(f, .OrganizationMenu, 0)
             let share = tree_row(f, .Sidebar, sidebar_tool(.Sharing))
-            let end = if left || width == 490.0 { width } else { body.x + body.w }
+            let end = if left || width == 490.0 { width - TITLE_ACCOUNT_SPACE } else { body.x + body.w }
             assert picker.y > share.y && share.x + share.w == end - 5.0
         }
     }

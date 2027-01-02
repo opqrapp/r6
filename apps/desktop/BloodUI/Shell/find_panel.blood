@@ -150,7 +150,7 @@ priv fn find_toolbar(mut f: ShellFrame, s: Shell, right: f64, top: f64, inline: 
 }
 
 priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
-    let header = search_header_view(s.find, search_context(s), r.w)
+    let header = search_header_view(s.find, search_context(s), dock_title_width(r))
     if header.input.active { draw_panel_header(mut f, header, s.query, r, y, search_command) }
     else { draw_panel_header(mut f, header, s.find.options.term, r, y, search_command) }
 }

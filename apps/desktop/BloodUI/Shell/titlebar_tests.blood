@@ -10,11 +10,11 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     let body = frame.panes[0].rect
     assert body.x == 0.0 && body.y == 68.0 && body.w == 888.0 && body.h == 647.0
     let strip = frame.strips[0].rect
-    assert strip.x == 184.0 && strip.y == 0.0 && strip.w == 704.0 && strip.h == 40.0
+    assert strip.x == 148.0 && strip.y == 0.0 && strip.w == 740.0 && strip.h == 40.0
     assert unclaimed(frame, 87.0, 20.0)
-    let .Some(tab) = shell_hit(frame, 196.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 188.0 && tab.rect.y == 3.0 && tab.rect.w == 110.0
-    let .Some(close) = shell_hit(frame, 284.0, 20.0) else { assert false; return }
+    let .Some(tab) = shell_hit(frame, 160.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 152.0 && tab.rect.y == 3.0 && tab.rect.w == 110.0
+    let .Some(close) = shell_hit(frame, 248.0, 20.0) else { assert false; return }
     assert close.op == .CloseTab && close.a == tab.a
     let .Some(split) = shell_hit(frame, 845.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
@@ -27,10 +27,10 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert globe.op == .OpenPanePublication && globe.a == value_arg(current_tab(s)) && globe.b == .Value(1)
     let assert .Some(down) = shell_hit(frame, 871.0, 20.0)
     assert down.op == .SplitPane && down.a == .Down && down.rect.x + down.rect.w == body.w - 4.0
-    let assert .Some(account) = shell_hit(frame, 88.0, 20.0)
+    let assert .Some(account) = shell_hit(frame, 1098.0, 20.0)
     assert account.op == .Account && account.a == .AccountMenu
-    assert account.rect.x == 88.0 && account.rect.y == 3.0 && account.rect.w == 34.0 && account.rect.h == 34.0
-    let .Some(panel) = shell_hit(frame, 1098.0, 12.0) else { assert false; return }
+    assert account.rect.x == 1081.0 && account.rect.y == 3.0 && account.rect.w == 34.0 && account.rect.h == 34.0
+    let .Some(panel) = shell_hit(frame, 1059.0, 12.0) else { assert false; return }
     assert panel.op == .Sidebar && panel.a == .Spaces && panel.b == .HideTool
     let .Some(tree) = frame.tree_body else { assert false; return }
     assert tree.y == strip.y + strip.h
@@ -40,8 +40,8 @@ test "right dock shares a single strip with its tab, pane tools and account butt
         }
     } else { false }
     assert centered
-    let popup = account_bounds(s)
-    assert popup.x == account.rect.x && popup.y == 40.0
+    let popup = account_bounds(s, 1120.0)
+    assert popup.x + popup.w == account.rect.x + account.rect.w && popup.y == 40.0
     let title = for d in frame.draws {
         if d.text == "디자인 회의" { break d.rect.x == 22.0 && d.size == 11.0 && d.face == caption_weight(.Figma, true) }
     } else { false }
@@ -78,7 +78,7 @@ test "title bar shares its top row across wide and narrow splits" {
     assert split_pane(mut s, .Right)
     let wide = shell_frame(s, 1380.0, 780.0)
     assert wide.strips.len() == 2 && wide.strips[0].rect.h == 40.0
-    assert wide.strips[0].rect.w == 388.0 && wide.strips[1].rect.x == 577.0
+    assert wide.strips[0].rect.w == 424.0 && wide.strips[1].rect.x == 577.0
     assert wide.strips[1].rect.w == 571.0 && wide.panes[1].rect.y == 68.0
     s.catalog.synced = true
     let small = shell_frame(s, 766.0, 620.0)
@@ -106,7 +106,7 @@ test "account popup keeps app and appearance actions isolated from editor hits" 
     assert home.parts[1].op == .Account && home.parts[1].a == .AccountAppearance
     let arrow = for d in home.draws { if d.floating && d.symbol == "chevron.right" { break true } } else { false }
     assert arrow
-    assert shell_hit(home, 96.0, 20.0).is_none()
+    assert shell_hit(home, 1098.0, 20.0).is_none()
     s.account_menu = .Appearance
     let theme = shell_frame(s, 1120.0, 744.0)
     assert theme.parts.len() == 4 && theme.parts[1].selected
@@ -208,11 +208,11 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     let share = tree_row(frame, .Sidebar, 8)
     let account = tree_row(frame, .Account, 0)
     assert share.x == panel.x - 31.0 && panel.y == 0.0
-    assert account.x + account.w < panel.x
+    assert account.x == 461.0 && account.x + account.w == 495.0
     let .Some(hit) = shell_hit(frame, account.x + 17.0, account.y + 17.0) else { assert false; return }
     assert hit.op == .Account
-    let popup = account_bounds(s)
-    assert popup.x == account.x && popup.x + popup.w <= 500.0
+    let popup = account_bounds(s, 500.0)
+    assert popup.x + popup.w == account.x + account.w
 }
 
 test "UI3 preview and pinned tabs share title metrics and hit targets" {
@@ -283,7 +283,7 @@ test "a search preview and an unselected temporary tab use their own selection w
     }
 }
 
-test "a narrow sidebar divider stops below the title bar before it crosses navigation" {
+test "a narrow sidebar divider stays between navigation and the tabs" {
     let s = shell_fixture()
     s.catalog.account = "test@example.com"
     s.catalog.badge.initial = "김"
@@ -291,16 +291,16 @@ test "a narrow sidebar divider stops below the title bar before it crosses navig
     for width in [490.0f64, 499.0, 500.0] {
         let frame = shell_frame(s, width, 540.0)
         let edge = width - 320.0
-        assert frame.panes[0].rect.x == edge && frame.strips[0].rect.x == 184.0
-        let assert .Some(next) = shell_hit(frame, 175.0, 20.0)
-        assert next.op == .NavigateForward && unclaimed(frame, 181.0, 20.0)
+        assert frame.panes[0].rect.x == edge && frame.strips[0].rect.x == edge
+        let assert .Some(next) = shell_hit(frame, 139.0, 20.0)
+        assert next.op == .NavigateForward && unclaimed(frame, 145.0, 20.0)
         let badge = false
         let line = false
         for d in frame.draws {
             let r = d.rect
-            if r.x == 93.0 && r.y == 8.0 && d.radius == 12.0 { badge = r.w == 24.0 && r.h == 24.0 }
+            if r.x == width - 34.0 && r.y == 8.0 && d.radius == 12.0 { badge = r.w == 24.0 && r.h == 24.0 }
             if r.x == edge - 0.5 && r.y == 0.0 && r.w == 1.0 && r.h == TITLE_BAR_HEIGHT { line = true }
         }
-        assert badge && line == (edge >= 180.0)
+        assert badge && line
     }
 }

@@ -136,3 +136,22 @@ test "login effects require an explicit server choice and consume its confirmati
     assert login_update(mut menu, prompt, true, .Confirm) == .ResetFocus(false)
     assert login_update(mut menu, .None, true, .Submit) == .Start
 }
+
+test "the right shortcut panel passes account clicks through to the window" {
+    provide { Store, GlyphMeasure } {
+        let app = window_editor()
+        app.shell = shortcut_table_fixture()
+        app.shell.left = app.shell.dock.other.icons.contains(SHORTCUT_TOOL)
+        app.width = 980.0
+        app.height = 540.0
+        reflow(mut app)
+        let x = app.width - 22.0
+        assert view_contains(shortcut_panel_rect(app.shell, app.width, app.height), x, 20.0)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, pointer_at(op, x, 20.0), "")
+        }
+        assert app.shell.account_menu == .Home
+        assert dispatch(mut app, pointer_at(.MouseDown, x, 20.0), "")
+        assert app.shell.account_menu == .Closed && tool_visible(app.shell, SHORTCUT_TOOL)
+    }
+}

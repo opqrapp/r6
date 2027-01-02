@@ -79,3 +79,30 @@ test "closing the palette beside trash leaves composition available across the n
         assert app.docs[1].input.base.text == "한" && StoreScript.finish() == 0
     }
 }
+
+test "the account button over trash keeps Return in the editor with checked items" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        app.writable = true
+        app.width = 1120.0
+        trash_test_list(mut app)
+        trash_press(mut app, .TrashToggle, 2)
+        let body = displayed_input(app)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            let _ = dispatch(mut app, pointer_at(op, body.x + body.w * 0.5, body.y + body.h * 0.5), "")
+        }
+        assert !trash_owns_input(app.shell) && app.shell.trash.checked.contains(2)
+        let assert .Some(panel) = trash_frame(app)
+        let x = app.width - 22.0
+        assert within(panel, x, 20.0)
+        trash_press(mut app, .Account)
+        assert app.shell.account_menu == .Home
+        assert dispatch(mut app, pointer_at(.MouseDown, x, 20.0), "")
+        assert app.shell.account_menu == .Closed && !trash_owns_input(app.shell)
+        let rows = app.docs[1].input.saved.tree.rows.len()
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.docs[1].input.saved.tree.rows.len() > rows
+        assert app.archive_job == .Idle && app.shell.trash.checked.contains(2) && StoreScript.finish() == 0
+    }
+}

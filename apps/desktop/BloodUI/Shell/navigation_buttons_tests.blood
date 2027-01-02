@@ -36,23 +36,23 @@ test "one pair precedes all split tabs and a disabled arrow still owns its point
         assert navigation_hit(s, 1380.0, 744.0, p.x + 13.0, 20.0)
         let pick = shell_pick(frame, p.x + 13.0, 20.0)
         if p.op == .NavigateBack {
-            assert p.x == 124.0 && p.enabled
+            assert p.x == 88.0 && p.enabled
             assert p.label == "뒤로 가기 — 회의록 › 결정 사항" && control_help(s, p) == p.label
             let assert .Some(hit) = pick.hit
             assert hit.op == .NavigateBack && hit.a == .None && hit.b == .None
         } else {
-            assert p.x == 150.0 && !p.enabled && disabled_scope(pick)
+            assert p.x == 114.0 && !p.enabled && disabled_scope(pick)
             assert p.label == "앞으로 가기" && control_help(s, p).is_empty()
         }
     }
     assert count == 2 && frame.strips.len() == 2
     assert frame.strips[0].rect.x == DEFAULT_SPACE_WIDTH
-    assert !navigation_hit(s, 1380.0, 744.0, 100.0, 20.0)
+    assert !navigation_hit(s, 1380.0, 744.0, 1358.0, 20.0)
     s.gallery.active = true
-    assert !navigation_hit(s, 1380.0, 744.0, 137.0, 20.0)
+    assert !navigation_hit(s, 1380.0, 744.0, 101.0, 20.0)
     s.gallery.active = false
     s.file = true
-    assert !navigation_hit(s, 1380.0, 744.0, 137.0, 20.0)
+    assert !navigation_hit(s, 1380.0, 744.0, 101.0, 20.0)
 }
 
 test "a narrow right dock yields the full title row to navigation, drag space and account tools" {
@@ -67,14 +67,14 @@ test "a narrow right dock yields the full title row to navigation, drag space an
     let next = tree_row(f, .NavigateForward, 0)
     let share = tree_row(f, .Sidebar, 8)
     let account = tree_row(f, .Account, 0)
-    assert next.x == 150.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
-    assert share.x == 599.0 && account.x + account.w == 122.0
+    assert next.x == 114.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
+    assert share.x == 560.0 && account.x + account.w == 625.0
     assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w == share.x - 6.0
-    let popup = account_bounds(s)
-    assert popup.x == account.x && popup.y == 40.0
+    let popup = account_bounds(s, 630.0)
+    assert popup.x + popup.w == account.x + account.w && popup.y == 40.0
     for synced in [true, false] {
         s.catalog.synced = synced
-        let width = if synced { 705.0f64 } else { 668.0f64 }
+        let width = if synced { 669.0f64 } else { 632.0f64 }
         assert shell_layout(s, width - 1.0, 540.0).main.y == TITLE_BAR_HEIGHT
         assert shell_layout(s, width, 540.0).main.y == 0.0 && s.side_width == 310.0
         assert shell_frame(s, width, 540.0).strips[0].rect.w == MIN_TAB_STRIP
@@ -86,15 +86,15 @@ test "a replaced destination cannot activate or keep a stale tooltip" {
         let app = control_hint_fixture()
         app.shell.navigation.forward = "일정 › 출시일"
         let f = shell_frame(app.shell, app.width, app.height)
-        let assert .Some(first) = button_at(f, 163.0, 20.0)
-        assert track_controls(mut app, 163.0, 20.0, false)
-        assert reveal_control_hint(mut app, 163.0, 20.0)
+        let assert .Some(first) = button_at(f, 127.0, 20.0)
+        assert track_controls(mut app, 127.0, 20.0, false)
+        assert reveal_control_hint(mut app, 127.0, 20.0)
         let out = Vec.new<Draw>()
         draw_control_hint(mut out, app, f.parts)
         assert out.len() == 2 && out[1].text == "앞으로 가기 — 일정 › 출시일"
         app.shell.navigation.forward = "예산"
         let next = shell_frame(app.shell, app.width, app.height)
-        let assert .Some(replacement) = button_at(next, 163.0, 20.0)
+        let assert .Some(replacement) = button_at(next, 127.0, 20.0)
         assert !release_inside(first, replacement)
         out.clear()
         draw_control_hint(mut out, app, next.parts)
@@ -115,12 +115,12 @@ test "cancelling the visit menu keeps a live rename and its reversed selection" 
                                PanelRow { title: "예산", op: .NavigateForward, a: .Value(89) }]
     let before = shell_frame(app.shell, app.width, app.height)
     let assert .Some(field) = before.field
-    assert navigation_hit(app.shell, app.width, app.height, 163.0, 20.0)
+    assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
     assert present_navigation_menu(mut app.shell, .NavigateForward, rows)
     let menu = shell_frame(app.shell, app.width, app.height)
     assert menu.field.is_some() && menu.parts.len() == 2 && menu.parts[1].label == "예산"
-    assert menu.parts[0].x == 158.0 && menu.parts[0].y == 48.0
-    assert !navigation_hit(app.shell, app.width, app.height, 163.0, 20.0)
+    assert menu.parts[0].x == 122.0 && menu.parts[0].y == 48.0
+    assert !navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
     assert pane_menu_select(mut app.shell, 1, false, false) && app.shell.menu.main.rows[1].a == .Value(89)
     assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
     assert app.shell.field == .Rename && app.shell.query == "2분기 계획" && app.shell.menu.mode == .Idle
@@ -128,7 +128,7 @@ test "cancelling the visit menu keeps a live rename and its reversed selection" 
     let after = shell_frame(app.shell, app.width, app.height)
     let assert .Some(restored) = after.field
     assert restored.x == field.x && restored.y == field.y
-    assert navigation_hit(app.shell, app.width, app.height, 163.0, 20.0)
+    assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
 }
 
 test "a marked field consumes the navigation menu gesture without committing its text" {
@@ -139,7 +139,7 @@ test "a marked field consumes the navigation menu gesture without committing its
         app.shell.navigation.back = "회의록"
         app.docs[0].input = field_input("계획")
         assert mark_input(mut app.docs[0].input, "ㅎ", caret_at(1), caret_at(0))
-        let e = organization_focus_event(.ContextMenu, 137.0, 20.0)
+        let e = organization_focus_event(.ContextMenu, 101.0, 20.0)
         assert shell_pointer(mut app, e) == .Some(true)
         assert app.shell.menu.mode == .Idle && app.docs[0].input.mark.is_some()
         assert app.docs[0].input.base.text == "계획" && app.shell.field == .Rename
@@ -158,7 +158,7 @@ test "a context click lists the nearest visit first and an outside click keeps t
         }
         app.navigation.trails[0].cursor = 0
         refresh_navigation(mut app)
-        let open = organization_focus_event(.ContextMenu, 163.0, 20.0)
+        let open = organization_focus_event(.ContextMenu, 127.0, 20.0)
         assert shell_pointer(mut app, open) == .Some(true)
         assert app.shell.menu.mode == .NavigateForward && app.shell.menu.main.rows.len() == 2
         assert app.shell.menu.main.rows[0].a == .Value(2) && app.shell.menu.main.rows[1].a == .Value(3)
@@ -171,26 +171,51 @@ test "a context click lists the nearest visit first and an outside click keeps t
 test "the navigation group keeps separate hover and click targets on both sides of its divider" {
     let s = shell_fixture()
     s.navigation = NavigationButtons { back: "이전", forward: "다음" }
-    for x in [149.0f64, 151.0] {
+    for x in [113.0f64, 115.0] {
         let f = control_frame(s)
         f.pointer = ControlPointer { x, y: 20.0 }
         navigation_buttons(mut f, s)
         let assert .Some(hit) = shell_hit(f, x, 20.0)
-        assert hit.op == (if x < 150.0 { CommandOp.NavigateBack } else { CommandOp.NavigateForward })
+        assert hit.op == (if x < 114.0 { CommandOp.NavigateBack } else { CommandOp.NavigateForward })
         let group = false
         let divider = false
         let hover = false
         for d in f.draws {
             let r = d.rect
             if d.color == NAVIGATION_SURFACE {
-                group = r.x == 124.0 && r.y == 7.0 && r.w == 52.0 && r.h == 26.0 && d.radius == 6.0
+                group = r.x == 88.0 && r.y == 7.0 && r.w == 52.0 && r.h == 26.0 && d.radius == 6.0
             } else if d.color == NAVIGATION_DIVIDER {
-                divider = r.x == 149.5 && r.y == 14.0 && r.w == 1.0 && r.h == 12.0
+                divider = r.x == 113.5 && r.y == 14.0 && r.w == 1.0 && r.h == 12.0
             } else if d.color == HOVER {
                 assert !hover && r.x == hit.rect.x + 1.0 && r.w == 24.0
                 hover = true
             }
         }
         assert group && divider && hover
+    }
+}
+
+test "the account button stays at the window corner when the explorer moves or closes" {
+    let s = tree_shell_fixture()
+    for width in [490.0f64, 1120.0] {
+        for synced in [false, true] {
+            s.catalog.synced = synced
+            for left in [true, false] {
+                s.left = left
+                for visible in [true, false] {
+                    let f = shell_frame(s, width, 744.0)
+                    let assert .Some(account) = shell_hit(f, width - 22.0, 20.0)
+                    assert account.op == .Account && account.a == .AccountMenu
+                    assert account.rect == area(width - 39.0, 3.0, 34.0, 34.0)
+                    for p in f.parts {
+                        if p.y < TITLE_BAR_HEIGHT && p.op != .Account { assert p.x + p.w <= account.rect.x }
+                    }
+                    let strip = f.strips[0].rect
+                    let end = if visible && !left { f.panes[0].rect.w } else { account.rect.x }
+                    assert strip.x + strip.w == end - (if synced { 37.0 } else { 0.0 })
+                    assert toggle_columns(mut s)
+                }
+            }
+        }
     }
 }
