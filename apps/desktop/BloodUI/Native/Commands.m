@@ -297,10 +297,11 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
             return NO;
     }
 #endif
+    if (item.action == @selector(performCommand:) && (op == HGInspectUI || op == HGInspectPoint))
+        return self.canInspect;
     if (hg_query(self.handle, HGGalleryActive) && item.action != @selector(performEdit:))
         return item.action == @selector(performCommand:) && op == HGCloseTab;
     if (item.action == @selector(performCommand:)) {
-        if (op == HGInspectUI || op == HGInspectPoint) return self.canInspect;
         if (op == HGToggleCompleted) {
             item.title = hg_query(self.handle, HGCompletedHidden) ? @"완료된 항목 보기" : @"완료된 항목 숨기기";
         }

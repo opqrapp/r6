@@ -64,6 +64,15 @@ priv fn inspect_document(mut path: Inspection, app: Editor, f: ShellFrame, pick:
             let bar = area(rect.x, rect.y - 28.0, rect.w, 28.0)
             if within(bar, x, y) {
                 inspect_add(mut path, .DocumentBar, bar)
+                // The home and ancestor hits cover just one target in the same trail.
+                if pick.hit is .Some(target) && (target.op == .NavigatePath || target.op == .PathMenu) {
+                    for trail in f.hits {
+                        if trail.op == .Breadcrumb && trail.b == target.b && within(trail.rect, x, y) {
+                            inspect_add(mut path, .Breadcrumb, trail.rect)
+                            return
+                        }
+                    }
+                }
                 inspect_control(mut path, f, pick)
                 return
             }

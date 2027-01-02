@@ -50,15 +50,17 @@ priv fn find_indent(row: PanelRow) -> f64 {
 priv fn document_search_heading(mut f: ShellFrame, row: PanelRow, r: Box) {
     let e: view FindExcerpt = row.excerpt
     let icon = if e.icon.is_empty() { "doc.text" } else { e.icon.clone() }
-    symbol(mut f, area(r.x + PANEL_INSET, r.y, 16.0, r.h), icon, 13.0, BROWSE_META)
+    let kind: UITerm = if icon == "paperclip" { .FileIcon } else if icon == "person.2" { .SharedIcon }
+                       else if icon == "lock" { .PrivateIcon } else { .DocumentIcon }
+    symbol(mut f, area(r.x + PANEL_INSET, r.y, 16.0, r.h), icon, 13.0, BROWSE_META, .Some(kind))
     let inset = PANEL_INSET + PANEL_ICON_WIDTH
     let width = r.w - inset - PANEL_TEXT_X
     let measured = if e.width == r.w { e.heading_width } else { width }
     let title = if row.detail.is_empty() { width } else { std.f64.min(width * 0.6, measured) }
     let label = area(r.x + inset, r.y, title, r.h)
-    caption(mut f, label, e.heading, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, true, false)
+    caption(mut f, label, e.heading, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, true, false, .Some(.TitleCell))
     let path = area(label.x + title + PANEL_INSET, r.y, width - title - PANEL_INSET, r.h)
-    caption(mut f, path, row.detail.replace(" › ", " / "), 10.0, BROWSE_NOTE, false, false)
+    caption(mut f, path, row.detail.replace(" › ", " / "), 10.0, BROWSE_NOTE, false, false, .Some(.PinPath))
 }
 
 priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowView) {
@@ -74,6 +76,8 @@ priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowVie
     let size = navigation_size(f.style, PANEL_BODY_SIZE)
     if cell.measured {
         find_highlights(mut f, text, e.marks)
-        caption(mut f, text, e.passage, size, BROWSE_INK, false, false)
-    } else { caption(mut f, text, row.title, size, BROWSE_INK, false, false) }
+        caption(mut f, text, e.passage, size, BROWSE_INK, false, false, .Some(.SearchExcerpt))
+    } else {
+        caption(mut f, text, row.title, size, BROWSE_INK, false, false, .Some(.SearchExcerpt))
+    }
 }

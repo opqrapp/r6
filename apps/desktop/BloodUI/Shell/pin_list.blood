@@ -88,8 +88,11 @@ priv fn draw_pin_row(mut f: ShellFrame, s: Shell, pin: PanelRow, rect: Box) {
     let y = rect.y
     let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
     navigation_card(mut f, rect, chosen)
-    let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
-    symbol(mut f, area(rect.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
+    let branch = pin.op == .OpenBranchPin
+    let icon = if branch { "arrow.triangle.branch" } else { "doc.text" }
+    let kind: UITerm = if branch { .BranchIcon } else { .DocumentIcon }
+    symbol(mut f, area(rect.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0,
+           if chosen { BROWSE_TINT } else { BROWSE_NOTE }, .Some(kind))
     let hover = over_control(f, rect)
     let right = PANEL_INSET + PANEL_BUTTON_SIZE
     let w = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
@@ -98,14 +101,15 @@ priv fn draw_pin_row(mut f: ShellFrame, s: Shell, pin: PanelRow, rect: Box) {
         label.extent + 6.0
     } else { std.f64.min(w * 0.52, units(path).to_f64() * PANEL_META_SIZE + 6.0) }
     let title = area(rect.x + PANEL_TEXT_X + PANEL_ICON_WIDTH, y, w - extra, rect.h)
-    caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
+    caption(mut f, title, pin.title, navigation_size(f.style),
+            if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false, .Some(.TitleCell))
     let name = if path.is_empty() { pin.title.clone() } else { "${pin.title} · $path" }
     part(mut f, panel_row_hit(pin, rect), name, LIST_ITEM, chosen, true)
     let x = title.x + title.w + 3.0
     if !path.is_empty() {
         let note = if pin.pinLabel is .Some(label) && label.width == rect.w { label.text.clone() } else { move path }
         caption(mut f, area(x, y, extra - 3.0, rect.h), note, PANEL_META_SIZE,
-                if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
+                if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false, .Some(.PinPath))
     }
     if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
 }

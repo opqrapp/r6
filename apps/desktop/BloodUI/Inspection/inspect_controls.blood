@@ -25,6 +25,8 @@ priv fn inspect_tool(arg: CommandArg) -> UITerm {
 // Only typed commands cross into the vocabulary. A control label can contain document text.
 priv fn inspect_command(hit: Hit) -> Option<UITerm> {
     match hit.op {
+        .RemovePin => .Some(.RemovePin)
+        .ChangeShortcut => .Some(.ChangeShortcut)
         .ToggleFavorite => .Some(.DocumentStar)
         .ToggleBranchPin => .Some(.BranchStar)
         .ToggleCompleted => .Some(.CompletedFilter)
@@ -46,9 +48,14 @@ priv fn inspect_command(hit: Hit) -> Option<UITerm> {
         .NewDocument | .SpaceNewDocument => .Some(.NewDocument)
         .NewCollection | .SpaceNewCollection => .Some(.NewCollection)
         .DiscloseCollection | .DisclosePreview | .ToggleSpace => .Some(.TreeDisclosure)
-        .ExplorerMenu | .CreateEntryMenu => .Some(.TreeMenu)
+        .CreateEntryMenu => .Some(.TreeCreateMenu)
+        .ExplorerMenu => .Some(.TreeMenu)
         .PaneItem => .Some(.MenuItem)
-        .FocusDocumentFind => .Some(.InputField)
+        .FocusDocumentFind => match hit.a {
+            .FindField => .Some(.FindField)
+            .ReplaceField => .Some(.ReplaceField)
+            _ => .Some(.InputField)
+        }
         .DockDivider => .Some(.ToolDivider)
         .ResizeSidebar => .Some(.SidebarDivider)
         .Save => .Some(.Save)
@@ -62,33 +69,71 @@ priv fn inspect_command(hit: Hit) -> Option<UITerm> {
     }
 }
 
+priv fn inspect_part_term(p: Part, parent: UITerm) -> UITerm {
+    if parent == .ToolIcons && p.op == .DockTool {
+        return if p.a == .Favorites { .FavoritesPanelToggle } else { inspect_tool(p.a) }
+    }
+    let hit = Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b }
+    let row = p.role == LIST_ITEM || (parent == .Palette && p.op == .Submit)
+    let fallback: UITerm = if row { .ListRow } else { .Button }
+    inspect_command(hit) ?? fallback
+}
+
 priv fn inspect_part(mut path: Inspection, f: ShellFrame, index: u64, term: UITerm) {
     let p: view Part = f.parts[index]
-    let ordinal = 0u64
-    if term == .Button { path.detail_missing = true }
+    let item = InspectItem { term, rect: part_rect(p) }
     if term == .ListRow || term == .MenuItem {
+        item.ordinal = 1
         for i in 0..index {
             let prev: view Part = f.parts[i]
-            if prev.group == p.group && prev.role == p.role { ordinal += 1 }
+            if prev.group != p.group || prev.role != p.role { continue }
+            if p.op == .ShortcutOptions && p.b == .SelectShortcut && prev.b != .SelectShortcut { continue }
+            if term == .MenuItem && prev.op != .PaneItem { continue }
+            if term == .ListRow && p.op == .Submit && prev.op != .Submit { continue }
+            item.ordinal += 1
         }
-        ordinal += 1
         path.detail_missing = true
+    } else {
+        let parent = path.items[path.items.len() - 1]
+        let order = InspectOrder {}
+        // Gallery sections share a window-level path. Popovers and panels own separate groups.
+        let window = parent.term == .Gallery || parent.term == .Profiler
+        for other in f.parts {
+            if !window && other.group != p.group { continue }
+            if !within(parent.rect, other.x + other.w * 0.5, other.y + other.h * 0.5) { continue }
+            if inspect_part_term(other, parent.term) != term { continue }
+            inspect_sibling(mut order, item.rect, part_rect(other))
+        }
+        inspect_number(mut item, order)
+        if term == .Button { path.detail_missing = true }
     }
-    inspect_add(mut path, term, part_rect(p), ordinal)
+    path.items.push(item)
     if !p.enabled && p.role != LIST_ITEM { inspect_add(mut path, .Disabled, part_rect(p)) }
 }
 
-priv fn inspect_control(mut path: Inspection, f: ShellFrame, pick: ShellPick, rail: bool = false) {
+// Row actions are siblings in the input table, but children in the inspection path.
+// Resolve the painted row within this group, including legacy and account favorites.
+priv fn inspect_enclosing_row(mut path: Inspection, f: ShellFrame, index: u64) {
+    let p: view Part = f.parts[index]
+    if p.role == LIST_ITEM { return }
+    let palette = path.items[path.items.len() - 1].term == .Palette
+    let i = index
+    while i > 0 {
+        i -= 1
+        let row: view Part = f.parts[i]
+        if row.group != p.group || (row.role != LIST_ITEM && !(palette && row.op == .Submit)) { continue }
+        if row.x > p.x || row.y > p.y || row.x + row.w < p.x + p.w || row.y + row.h < p.y + p.h { continue }
+        inspect_part(mut path, f, i, .ListRow)
+        path.detail_missing = false
+        return
+    }
+}
+
+priv fn inspect_control(mut path: Inspection, f: ShellFrame, pick: ShellPick) {
     if pick.part is .Some(i) {
-        let p: view Part = f.parts[i]
-        if rail && p.op == .DockTool {
-            let term: UITerm = if p.a == .Favorites { .FavoritesPanelToggle } else { inspect_tool(p.a) }
-            inspect_part(mut path, f, i, term)
-            return
-        }
-        let hit = Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b }
-        let fallback: UITerm = if p.role == LIST_ITEM { .ListRow } else { .Button }
-        inspect_part(mut path, f, i, inspect_command(hit) ?? fallback)
+        inspect_enclosing_row(mut path, f, i)
+        let term = inspect_part_term(f.parts[i], path.items[path.items.len() - 1].term)
+        inspect_part(mut path, f, i, term)
         return
     }
     if pick.hit is .Some(hit) && inspect_command(hit) is .Some(term) {
@@ -98,22 +143,63 @@ priv fn inspect_control(mut path: Inspection, f: ShellFrame, pick: ShellPick, ra
     path.detail_missing = true
 }
 
+// Floating notices inherit the preceding popover's animation until a detached layer resets it.
+priv fn inspect_notice_offset(s: Shell, f: ShellFrame, index: u64) -> f64 {
+    let i = index
+    while i > 0 {
+        let d: view Draw = f.draws[i]
+        if !d.floating || d.popup_layer == .Detached { break }
+        i -= 1
+        let previous: view Draw = f.draws[i]
+        if previous.widget is .Popover { group } { return popover_offset(s.popovers, group, previous.rect) }
+    }
+    0.0
+}
+
+// Only the floating editor field belongs to the last popover. Search can keep
+// focus in the sidebar while a monitor covers its input.
+priv fn inspect_popup_input(app: Editor, box: Box, x: f64, y: f64) -> bool {
+    if app.active != 0 || app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed { return false }
+    let .Some(page) = active_page_view(app, false) else { return false }
+    if page.plane != .Field { return false }
+    let input = displayed_input(app)
+    within(box, input.x + input.w * 0.5, input.y + input.h * 0.5) && within(input, x, y)
+}
+
 priv fn inspect_popup(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y: f64, term: UITerm) -> bool {
+    let end = f.draws.len()
+    let front = true
     for offset in 0..f.draws.len() {
-        let d: view Draw = f.draws[f.draws.len() - 1 - offset]
+        let i = f.draws.len() - 1 - offset
+        let d: view Draw = f.draws[i]
+        if d.inspect == .Some(.Toast) {
+            let dy = inspect_notice_offset(app.shell, f, i)
+            let box = Box { y: d.rect.y + dy, ..d.rect }
+            if !within(box, x, y) { end = i; continue }
+            inspect_add(mut path, .Toast, box)
+            path.popup_dy = dy
+            inspect_elements(mut path, f, InspectSurface { start: i + 1, end, dy }, x, y)
+            return true
+        }
         let .Popover { group } = d.widget else { continue }
         let box = displayed_popover(app.shell, group, d.rect)
-        if !within(box, x, y) { continue }
-        inspect_add(mut path, term, box)
-        if app.active == 0 && app.shell.menu.mode == .Idle && app.shell.account_menu == .Closed &&
-           within(displayed_input(app), x, y) {
+        if !within(box, x, y) {
+            end = i
+            front = false
+            continue
+        }
+        let surface = InspectSurface { start: i + 1, end, dy: box.y - d.rect.y }
+        inspect_add(mut path, d.inspect ?? term, box)
+        path.popup_dy = surface.dy
+        if front && inspect_popup_input(app, box, x, y) {
             inspect_add(mut path, .InputField, displayed_input(app))
             return true
         }
         let pick = shell_pick(f, x, y)
-        if pick.part is .Some(i) && (f.parts[i].group == group || group == PAGE_CHOICE) {
+        if pick.part is .Some(i) && (f.parts[i].group == group || term == .SlashMenu) {
             inspect_control(mut path, f, pick)
         } else { path.detail_missing = true }
+        inspect_elements(mut path, f, surface, x, y)
         return true
     }
     false
@@ -154,7 +240,8 @@ priv fn inspect_sidebar(mut path: Inspection, f: ShellFrame, pick: ShellPick,
                     _ => {}
                 }
                 if pick.hit is .Some(hit) && hit.op != entry.op && inspect_command(hit) is .Some(term) {
-                    inspect_add(mut path, term, hit.rect)
+                    if pick.part is .Some(i) { inspect_part(mut path, f, i, term) }
+                    else { inspect_add(mut path, term, hit.rect) }
                 }
                 return true
             }

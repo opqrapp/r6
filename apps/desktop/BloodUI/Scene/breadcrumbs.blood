@@ -63,7 +63,7 @@ priv fn navigate_path(mut app: Editor, row: u64) -> bool {
 }
 
 priv fn crumb_separator(mut f: ShellFrame, x: f64, rect: Box, gap: f64) {
-    symbol(mut f, area(x, rect.y, gap, rect.h), "chevron.right", 12.0, SECONDARY)
+    symbol(mut f, area(x, rect.y, gap, rect.h), "chevron.right", 12.0, SECONDARY, .Some(.BreadcrumbSeparator))
 }
 
 @derive(Copy)
@@ -104,14 +104,15 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
                 let kind = "나만의 문서"
                 title = if entry.parent == u64.MAX { kind } else { "$kind · ${shell.catalog.workspace}" }
             }
-            caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title, navigation_size(f.style), INK, true, false)
+            caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title,
+                    navigation_size(f.style), INK, true, false, .Some(.DocumentHeading))
         }
         return
     }
     let compact = bar.compact
     let gap = bar.gap
     let home = Box { w: 26.0, ..rect }
-    symbol(mut f, home, "smallcircle.filled.circle", 16.0, SECONDARY)
+    symbol(mut f, home, "smallcircle.filled.circle", 16.0, SECONDARY, .Some(.BreadcrumbHome))
     f.hits.push(panel_hit(home, .{ op: .NavigatePath, b: bar.owner }))
     let x = home.x + home.w
     let end = rect.x + rect.w
@@ -122,7 +123,7 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     let n = path.len()
     if bar.hidden {
         let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
-        symbol(mut f, more, "ellipsis", 14.0, SECONDARY)
+        symbol(mut f, more, "ellipsis", 14.0, SECONDARY, .Some(.BreadcrumbMenu))
         f.hits.push(panel_hit(more, .{ op: .PathMenu, b: bar.owner }))
         x += more.w
         if !compact {
@@ -139,11 +140,12 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
             w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - bar.title_width)))
         }
         let link = area(x, rect.y, w, rect.h)
-        caption(mut f, link, path[n].title, navigation_size(f.style), SECONDARY, false, true)
+        caption(mut f, link, path[n].title, navigation_size(f.style), SECONDARY, false, true, .Some(.BreadcrumbAncestor))
         f.hits.push(panel_hit(link, .{ op: .NavigatePath, a: path[n].a, b: bar.owner }))
         crumb_separator(mut f, x + w, rect, gap)
         x += w + gap
     }
     if !compact { x += 3.0 }
-    caption(mut f, area(x + 2.0, rect.y + 3.0, end - x - 4.0, 18.0), path[0].title, navigation_size(f.style), INK, true, false)
+    caption(mut f, area(x + 2.0, rect.y + 3.0, end - x - 4.0, 18.0), path[0].title,
+            navigation_size(f.style), INK, true, false, .Some(.BreadcrumbCurrent))
 }

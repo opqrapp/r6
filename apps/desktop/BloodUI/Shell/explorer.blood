@@ -93,6 +93,15 @@ priv fn entry_symbol(entry: Entry, current: bool) -> str {
     "doc"
 }
 
+priv fn entry_icon_term(op: CommandOp, icon: str) -> UITerm {
+    if icon == "lock" { return .PrivateIcon }
+    match op {
+        .ToggleCollection | .PreviewCollection => .CollectionIcon
+        .OpenDocument | .PreviewDocument => .DocumentIcon
+        _ => .FileIcon
+    }
+}
+
 priv fn displayed_collection(s: Shell) -> u64 {
     let .Some(i) = entry_index(s.catalog, displayed_document(s)) else { return u64.MAX }
     s.catalog.entries[i].parent
@@ -108,12 +117,14 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let cut = s.files.cut.contains(entry.id)
     let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else { BROWSE_INK }
     let icon = area(rect.x + PANEL_TEXT_X, rect.y, 16.0, rect.h)
-    symbol(mut f, icon, entry_symbol(entry, current), 14.0, if current { BROWSE_TINT } else { BROWSE_NOTE })
+    let op: CommandOp = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 3 { .OpenFile } else { .OpenDocument }
+    let symbol_name = entry_symbol(entry, current)
+    symbol(mut f, icon, symbol_name, 14.0,
+           if current { BROWSE_TINT } else { BROWSE_NOTE }, .Some(entry_icon_term(op, symbol_name)))
     let hover = over_control(f, rect)
     let right = rect.x + rect.w - PANEL_INSET - PANEL_BUTTON_SIZE
     let x = icon.x + PANEL_ICON_WIDTH
-    caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, navigation_size(f.style), ink, current, false)
-    let op: CommandOp = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 3 { .OpenFile } else { .OpenDocument }
+    caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, navigation_size(f.style), ink, current, false, .Some(.TitleCell))
     let hit = panel_hit(rect, .{ op, a: value_arg(entry.id) })
     part(mut f, hit, entry.name, LIST_ITEM, selected || current, true)
     f.entries.push(hit)

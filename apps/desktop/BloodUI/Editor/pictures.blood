@@ -50,12 +50,16 @@ priv fn picture_height(labels: Vec<InlineLabel>, width: f64, height: f64) -> f64
     h
 }
 
-priv fn draw_picture(mut out: Vec<Draw>, label: InlineLabel, photo: Picture,
-                     x: f64, bottom: f64, width: f64) {
+priv fn picture_rect(photo: Picture, x: f64, bottom: f64, width: f64) -> Box {
     let (_, height) = picture_size(photo, width)
     let h = std.f64.min(height, width * photo.height.to_f64() / photo.width.to_f64())
     let w = std.f64.min(width, h * photo.width.to_f64() / photo.height.to_f64())
-    let rect = area(x + (width - w) * 0.5, bottom - h - 24.0, w, h)
+    area(x + (width - w) * 0.5, bottom - h - 24.0, w, h)
+}
+
+priv fn draw_picture(mut out: Vec<Draw>, label: InlineLabel, photo: Picture,
+                     x: f64, bottom: f64, width: f64) {
+    let rect = picture_rect(photo, x, bottom, width)
     let text = if photo.caption.is_empty() { label.title.clone() } else {
         std.text.replace(normalize(photo.caption), "\n", " ")
     }

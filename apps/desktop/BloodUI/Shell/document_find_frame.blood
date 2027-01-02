@@ -105,7 +105,7 @@ priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
     ])
     draw_panel_button(mut f, controls[0], bar.toggle, document_find_command)
     document_find_field(mut f, s, controls[1], search.term, false)
-    caption(mut f, controls[2], bar.count, 11.0, SECONDARY, false, true)
+    caption(mut f, controls[2], bar.count, 11.0, SECONDARY, false, true, .Some(.FindCount))
     draw_panel_button(mut f, controls[3], bar.previous, document_find_command)
     draw_panel_button(mut f, controls[4], bar.next, document_find_command)
     draw_panel_button(mut f, controls[5], bar.close, document_find_command)

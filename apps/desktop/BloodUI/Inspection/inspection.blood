@@ -6,16 +6,42 @@ priv struct InspectItem {
     term: UITerm
     rect: Box
     ordinal: u64 = 0
+    horizontal: bool = false
 }
 
 priv struct Inspection {
     items: Vec<InspectItem> = []
     detail_missing: bool = false
+    popup_dy: f64 = 0.0
 }
 
 priv fn inspect_name(item: InspectItem) -> str {
     let name = ui_term_name(item.term)
     if item.ordinal == 0 { return name }
-    let direction = if item.term == .Tab || item.term == .ToolIcons { "왼쪽" } else { "위" }
+    let direction = if item.horizontal || item.term == .Tab || item.term == .ToolIcons { "왼쪽" } else { "위" }
     "$name (${direction}에서 ${item.ordinal}번째)"
+}
+
+// Use left-to-right ordinals when every sibling shares a line. Otherwise
+// order by top edge, breaking ties from the left.
+@derive(Copy)
+priv struct InspectOrder {
+    horizontal: bool = true
+    repeated: bool = false
+    above: u64 = 0
+    left: u64 = 0
+}
+
+priv fn inspect_sibling(mut order: InspectOrder, a: Box, b: Box) {
+    if a == b || b.w <= 0.0 || b.h <= 0.0 { return }
+    order.repeated = true
+    if b.y + b.h <= a.y || b.y >= a.y + a.h { order.horizontal = false }
+    if b.y < a.y || (b.y == a.y && b.x < a.x) { order.above += 1 }
+    if b.x < a.x { order.left += 1 }
+}
+
+priv fn inspect_number(mut item: InspectItem, order: InspectOrder) {
+    if !order.repeated { return }
+    item.horizontal = order.horizontal
+    item.ordinal = if order.horizontal { order.left + 1 } else { order.above + 1 }
 }

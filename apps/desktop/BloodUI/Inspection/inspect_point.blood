@@ -35,7 +35,7 @@ priv fn inspect_rail(mut path: Inspection, f: ShellFrame, pick: ShellPick, rail:
         rect.w = end - rect.x
         inspect_add(mut path, .ToolIcons, rect)
     }
-    inspect_control(mut path, f, pick, true)
+    inspect_control(mut path, f, pick)
 }
 
 priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
@@ -57,28 +57,53 @@ priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
         inspect_add(mut path, .RenameField, displayed_input(app))
         return path
     }
+    let _ = present_scrollbars(mut f, app)
     if inspect_popup(mut path, app, f, x, y, inspect_popup_term(s)) { return path }
     if over_presented_popover(s, x, y) {
         path.detail_missing = true
         return path
     }
+    let end = f.draws.len()
+    for i in 0..f.draws.len() {
+        let d: view Draw = f.draws[i]
+        if d.widget is .Popover || d.inspect == .Some(.Toast) { end = i; break }
+    }
+    inspect_window(mut path, app, f, x, y)
+    inspect_elements(mut path, f, InspectSurface { end }, x, y)
+    path
+}
+
+priv fn inspect_window(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y: f64) {
+    let s: view Shell = app.shell
     let pick = shell_pick(f, x, y)
+    if f.gallery {
+        let window = area(0.0, 0.0, app.width, app.height)
+        inspect_add(mut path, if s.profile.active { .Profiler } else { .Gallery }, window)
+        for strip in f.strips {
+            if !within(strip.rect, x, y) { continue }
+            inspect_strip(mut path, f, pick, strip.rect, x, y)
+            return
+        }
+        if f.field is .Some(r) && within(r, x, y) { inspect_add(mut path, .InputField, r) }
+        else { inspect_control(mut path, f, pick) }
+        return
+    }
     if s.file {
         let bar = area(0.0, app.height - 36.0, app.width, 36.0)
         if within(bar, x, y) { inspect_rail(mut path, f, pick, bar, x, y) }
         else { inspect_document(mut path, app, f, pick, x, y) }
-        return path
+        return
     }
     let layout = shell_layout(s, app.width, app.height)
     if within(layout.rail, x, y) {
         inspect_rail(mut path, f, pick, layout.rail, x, y)
-        return path
+        return
     }
     if pick.hit is .Some(hit) && (hit.op == .ResizeSidebar || hit.op == .DockDivider) {
         inspect_control(mut path, f, pick)
-        return path
+        return
     }
-    if inspect_sidebar(mut path, f, pick, layout, x, y) { return path }
+    if inspect_sidebar(mut path, f, pick, layout, x, y) { return }
     for strip in f.strips {
         if !within(strip.rect, x, y) { continue }
         let geometry = pane_geometry(s, layout.body)
@@ -89,7 +114,7 @@ priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
             break
         }
         inspect_strip(mut path, f, pick, strip.rect, x, y)
-        return path
+        return
     }
     if y < TITLE_BAR_HEIGHT {
         inspect_add(mut path, .Titlebar, area(0.0, 0.0, app.width, TITLE_BAR_HEIGHT))
@@ -103,5 +128,4 @@ priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
             inspect_document(mut path, app, f, pick, x, y)
         }
     } else { path.detail_missing = true }
-    path
 }

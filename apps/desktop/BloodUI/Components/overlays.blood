@@ -79,11 +79,12 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .
     area(std.f64.max(8.0, right - w - 8.0), 36.0, w, h)
 }
 
-priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64, color: u64 = POPOVER) {
+priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64, color: u64 = POPOVER,
+                        inspect: Option<UITerm> = .None) {
     f.lift = popover_offset(f.popovers, f.group, r)
     let surface = deskui.popover_metrics(f.style, f.dark)
     let radius = if f.style == .Desk { default_radius } else { surface.radius.to_f64() }
-    f.draws.push(Draw { rect: r, color, radius, widget: .Popover { group: f.group } })
+    f.draws.push(Draw { rect: r, color, radius, inspect, widget: .Popover { group: f.group } })
 }
 
 priv fn dialog_button(mut f: ShellFrame, hit: Hit, label: str, raised: bool) {

@@ -10,11 +10,20 @@ priv fn inspection_rect(app: Editor) -> Option<Box> {
     .Some(r)
 }
 
+// The isolated capture scene renders popovers at their final layout positions.
+// Translate only its crop. The live outline stays at the point the user pinned.
+priv fn inspection_crop(app: Editor) -> Option<Box> {
+    let r = inspection_rect(app)?
+    let s: view InspectOverlay = app.shell.inspector
+    if s.count <= 1 || s.pick.popup_dy == 0.0 { return .Some(r) }
+    .Some(Box { y: r.y - s.pick.popup_dy, ..r })
+}
+
 @export("hg_inspection_bounds")
 pub fn inspection_bounds(h: u64, mut out: [f64]) -> bool {
     if out.len() < 4 { return false }
     let result = std.hot.try_with_box<Editor, Vec<f64>>(h) { app =>
-        let .Some(r) = inspection_rect(app) else { return [] }
+        let .Some(r) = inspection_crop(app) else { return [] }
         [r.x, r.y, r.w, r.h]
     } ?? []
     result.len() == 4 && std.slice.copy_from(mut out, result) == 4

@@ -174,20 +174,21 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
     if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
     let text = x + 28.0
     if !root {
-        symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, if collection { 14.0 } else { 13.0 }, tint)
+        symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, if collection { 14.0 } else { 13.0 },
+               tint, .Some(entry_icon_term(hit.op, icon)))
         text = x + 45.0
     }
     let right = tree_actions(mut f, s, hit, id, name, location || current, focused, text)
     if shared {
         right = std.f64.min(right - 17.0, text + units(name).to_f64() * PANEL_TITLE_SIZE)
-        symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META)
+        symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META, .Some(.SharedIcon))
     }
     let size = navigation_size(f.style, if root || collection { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE })
     let title = area(text, r.y, right - text, r.h)
     // The renderer measures actual graphemes. Keep the original name on the row for focus and VoiceOver.
     let long_name = units(name).to_f64() * size > title.w
     if long_name && row_part < f.parts.len() { f.parts[row_part].content = .LongName }
-    caption_face(mut f, title, name, size, ink, caption_weight(f.style, root || current), false, false, long_name)
+    caption_face(mut f, title, name, size, ink, caption_weight(f.style, root || current), false, false, long_name, .Some(.EntryName))
 }
 
 // Resolve a document or attachment to its enclosing folder. If the parent

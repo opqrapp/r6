@@ -87,9 +87,10 @@ priv fn draw_shortcut_group(mut f: ShellFrame, s: Shell, line: Box, item: Shortc
     selection_surface(mut f, line, false)
     symbol(mut f, area(line.x + 3.0, line.y, 10.0, line.h), arrow, 10.0, BROWSE_NOTE)
     symbol(mut f, area(line.x + 16.0, line.y, 12.0, line.h), "square.3.layers.3d", 12.0, BROWSE_NOTE)
-    caption(mut f, area(line.x + 31.0, line.y, line.w - 66.0, line.h), title, f.style.font_size().to_f64(), BROWSE_INK, true, false)
+    caption(mut f, area(line.x + 31.0, line.y, line.w - 66.0, line.h), title,
+            f.style.font_size().to_f64(), BROWSE_INK, true, false, .Some(.GroupName))
     let count = area(line.x + line.w - 32.0, line.y, 30.0, line.h)
-    caption(mut f, count, "${item.count}", 11.0, BROWSE_META, false, true)
+    caption(mut f, count, "${item.count}", 11.0, BROWSE_META, false, true, .Some(.ItemCount))
     part(mut f, hit, "$title ${item.count}개", BUTTON, open, true)
 }
 
@@ -147,13 +148,13 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
                      label.width == title.w && label.full == row.title {
         label.visible.clone()
     } else { row.title.clone() }
-    caption(mut f, title, visible, command_key_size(f.style), ink, false, false)
+    caption(mut f, title, visible, command_key_size(f.style), ink, false, false, .Some(.CommandName))
     caption(mut f, key_box, key, if empty { 11.0 } else { command_key_size(f.style) },
-            if empty { note } else { ink }, false, false)
+            if empty { note } else { ink }, false, false, .Some(.ShortcutKey))
     let change = area(line.x + 3.0, line.y, 36.0, line.h)
     if row.fixed || row.chord {
         let state = if row.fixed { "고정" } else { "두 단계" }
-        caption(mut f, change, state, 10.0, note, false, true)
+        caption(mut f, change, state, 10.0, note, false, true, .Some(.ShortcutState))
         return
     }
     let draft = shortcut_draft_for(s, index).is_some()

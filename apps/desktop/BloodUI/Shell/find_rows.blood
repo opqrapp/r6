@@ -175,19 +175,20 @@ priv fn draw_search_heading(mut f: ShellFrame, history: bool, row: PanelRow, r: 
     }
     let title = if row.b == .PinnedSearch { "고정한 검색" } else { "최근 검색" }
     let label = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, r.h)
-    caption(mut f, label, title, PANEL_META_SIZE, BROWSE_NOTE, true, false)
+    caption(mut f, label, title, PANEL_META_SIZE, BROWSE_NOTE, true, false, .Some(.GroupName))
 }
 
 priv fn history_row(mut f: ShellFrame, row: PanelRow, r: Box, chosen: bool) {
     document_card(mut f, r, chosen, chosen)
     let meta = if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_META }
     let ink = if row.b == .PinnedSearch { BROWSE_TINT } else { BROWSE_META }
-    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h), find_icon(row), 13.0, ink)
+    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h), find_icon(row), 13.0, ink, .Some(.SearchHistoryIcon))
     let detail = if row.detail.is_empty() { 0.0 } else { r.w * 0.26 }
     let x = r.x + PANEL_TEXT_X + PANEL_ICON_WIDTH
     let width = r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH
     let label = area(x, r.y, width - detail, r.h)
-    caption(mut f, label, row.title, navigation_size(f.style, PANEL_BODY_SIZE), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, false, false)
+    caption(mut f, label, row.title, navigation_size(f.style, PANEL_BODY_SIZE),
+            if chosen { BROWSE_SELECTED } else { BROWSE_INK }, false, false, .Some(.SearchQuery))
     let location = area(x + width - detail, r.y, detail, r.h)
-    caption(mut f, location, row.detail, PANEL_META_SIZE, meta, false, false)
+    caption(mut f, location, row.detail, PANEL_META_SIZE, meta, false, false, .Some(.SearchDetail))
 }

@@ -133,13 +133,13 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
     }
     let label = if item.visible.is_empty() { item.title.clone() } else { item.visible.clone() }
     let box = columns[1]
-    if item.detail.is_empty() { caption(mut f, box, label, size, ink, false, false) }
+    if item.detail.is_empty() { caption(mut f, box, label, size, ink, false, false, .Some(.MenuTitle)) }
     else {
         let y = r.y + (r.h - 32.0) * 0.5
-        caption(mut f, Box { y, h: 17.0, ..box }, label, size, ink, false, false)
-        caption(mut f, Box { y: y + 17.0, h: 15.0, ..box }, item.detail, 11.0, note, false, false)
+        caption(mut f, Box { y, h: 17.0, ..box }, label, size, ink, false, false, .Some(.MenuTitle))
+        caption(mut f, Box { y: y + 17.0, h: 15.0, ..box }, item.detail, 11.0, note, false, false, .Some(.MenuDetail))
     }
-    if item.child { symbol(mut f, area(right - 21.0, r.y, 17.0, r.h), "chevron.right", 11.0, ink) }
+    if item.child { symbol(mut f, area(right - 21.0, r.y, 17.0, r.h), "chevron.right", 11.0, ink, .Some(.SubmenuArrow)) }
     // VoiceOver reads the name, then the detail that tells equal names apart.
     let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
     part(mut f, hit, name, BUTTON, active, enabled)
@@ -147,7 +147,8 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
 
 priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: bool, height: f64) -> Option<Box> {
     let metrics = pane_menu_metrics(list.style, list.spacing)
-    popover_surface(mut f, rect, 12.0, if f.style == .Figma { UI3_MENU_SURFACE } else { POPOVER })
+    popover_surface(mut f, rect, 12.0, if f.style == .Figma { UI3_MENU_SURFACE } else { POPOVER },
+                    if nested { .Some(.Submenu) } else { .None })
     let anchor: Option<Box> = .None
     let last = pane_list_end(list, height)
     let sizes = Vec.new<ui.Sizing>()
